@@ -11,6 +11,7 @@ import {
   pauseTaskInFirebase,
   suspendTaskInFirebase,
   resumeTaskInFirebase,
+  rejectTaskInFirebase,
   completeTaskInFirebase, 
   updateTaskInFirebase,
   resendExistingTaskInFirebase,
@@ -221,6 +222,11 @@ export default function App() {
       const now = Date.now();
       const overdueTasks = tasks.filter(
         (t) =>
+          t.status !== 'rejected' &&
+          t.status !== 'paused' &&
+          t.status !== 'suspended' &&
+          t.status !== 'completed' &&
+          !t.rejectedAt &&
           (t.status === 'pending' || (!t.acceptedAt && !t.completedAt)) &&
           isTaskUnacceptedOverdue(t.createdAt, 15, now)
       );
@@ -252,6 +258,7 @@ export default function App() {
 
       tasks.forEach((task) => {
         if (!task.assignedToId || task.assignedToId === 'all') return;
+        if (task.status === 'rejected' || !!task.rejectedAt) return;
 
         // Enforce: ONLY first active task is eligible; secondary tasks are exempt
         if (isTaskSecondaryOrExempt(task, tasks)) return;
@@ -369,7 +376,9 @@ export default function App() {
           (t) =>
             t.assignedToId === taskData.assignedToId &&
             t.status !== 'completed' &&
-            !t.completedAt
+            t.status !== 'rejected' &&
+            !t.completedAt &&
+            !t.rejectedAt
         )
       : false;
 
@@ -395,7 +404,9 @@ export default function App() {
               t.id !== taskId &&
               t.assignedToId === currentUser.id &&
               t.status !== 'completed' &&
-              !t.completedAt
+              t.status !== 'rejected' &&
+              !t.completedAt &&
+              !t.rejectedAt
           )
         : false;
 
@@ -433,6 +444,17 @@ export default function App() {
   // Technician resumes paused or suspended task
   const handleResumeTask = async (taskId: string) => {
     await resumeTaskInFirebase(taskId);
+    playSuccessSound();
+  };
+
+  // Technician rejects and closes task with mandatory reason -> moves to "المهام المغلقه"
+  const handleRejectTask = async (task: MaintenanceTask, rejectReason: string) => {
+    if (!currentUser) return;
+    await rejectTaskInFirebase(
+      task,
+      { id: currentUser.id, fullName: currentUser.fullName },
+      rejectReason
+    );
     playSuccessSound();
   };
 
@@ -503,7 +525,9 @@ export default function App() {
             t.id !== task.id &&
             t.assignedToId === overrides.assignedToId &&
             t.status !== 'completed' &&
-            !t.completedAt
+            t.status !== 'rejected' &&
+            !t.completedAt &&
+            !t.rejectedAt
         )
       : false;
 
@@ -526,7 +550,9 @@ export default function App() {
           (t) =>
             t.assignedToId === data.assignedToId &&
             t.status !== 'completed' &&
-            !t.completedAt
+            t.status !== 'rejected' &&
+            !t.completedAt &&
+            !t.rejectedAt
         )
       : false;
 
@@ -598,10 +624,16 @@ export default function App() {
 
   const technicians = users.filter((u) => u.role === 'technician');
   const pendingCount = tasks.filter(
-    (t) => t.status === 'pending' || (!t.acceptedAt && !t.completedAt && t.status !== 'paused' && t.status !== 'suspended')
+    (t) =>
+      t.status !== 'rejected' &&
+      !t.rejectedAt &&
+      (t.status === 'pending' || (!t.acceptedAt && !t.completedAt && t.status !== 'paused' && t.status !== 'suspended'))
   ).length;
   const inProgressCount = tasks.filter(
-    (t) => t.status === 'in_progress' || (!!t.acceptedAt && !t.completedAt && t.status !== 'paused' && t.status !== 'suspended')
+    (t) =>
+      t.status !== 'rejected' &&
+      !t.rejectedAt &&
+      (t.status === 'in_progress' || (!!t.acceptedAt && !t.completedAt && t.status !== 'paused' && t.status !== 'suspended'))
   ).length;
 
   // Active unaccepted tasks overdue by >= 15 minutes that haven't been dismissed by the manager
@@ -611,6 +643,7 @@ export default function App() {
           t.status === 'pending' &&
           !t.acceptedAt &&
           !t.completedAt &&
+          !t.rejectedAt &&
           isTaskUnacceptedOverdue(t.createdAt, 15) &&
           !dismissedOverdueTaskIds.has(t.id)
       )
@@ -648,6 +681,7 @@ export default function App() {
             onPauseTask={handlePauseTask}
             onSuspendTask={handleSuspendTask}
             onResumeTask={handleResumeTask}
+            onRejectTask={handleRejectTask}
             onCompleteTask={handleCompleteTask}
           />
         ) : (
@@ -683,6 +717,7 @@ export default function App() {
                 onOpenWhatsAppTemplate={() => setShowWhatsAppTemplateModal(true)}
                 onDeleteTask={handleDeleteTask}
                 onUpdateTask={handleUpdateTask}
+                onResendExistingTask={handleResendExistingTask}
                 onResendCompletedTask={handleResendCompletedTask}
                 onPurgeExpired={handlePurgeExpired}
               />

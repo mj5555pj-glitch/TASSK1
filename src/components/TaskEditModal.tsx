@@ -100,7 +100,7 @@ export const TaskEditModal: React.FC<Props> = ({
   const canPromptStatusReset =
     mode === 'edit' &&
     technicianChanged &&
-    (task.status === 'in_progress' || task.status === 'paused' || task.status === 'suspended');
+    (task.status === 'in_progress' || task.status === 'paused' || task.status === 'suspended' || task.status === 'rejected');
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -145,9 +145,13 @@ export const TaskEditModal: React.FC<Props> = ({
           updates.acceptedAt = null;
           updates.pausedAt = null;
           updates.suspendedAt = null;
+          updates.rejectedAt = null;
           updates.resumedAt = null;
           updates.pauseReason = '';
           updates.suspendReason = '';
+          updates.rejectReason = '';
+          updates.rejectedById = '';
+          updates.rejectedByName = '';
           updates.accumulatedSeconds = 0;
           updates.lastBroadcastAt = nowIso;
         } else if (

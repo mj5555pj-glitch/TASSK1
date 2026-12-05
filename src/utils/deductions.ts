@@ -49,7 +49,11 @@ export function isTaskSecondaryOrExempt(
 
     if (!isEarlier) return false;
 
-    // Was the earlier task still NOT completed when this task was created?
+    // Was the earlier task still active (neither completed nor rejected/closed) when this task was created?
+    if (other.status === 'rejected' || other.rejectedAt) {
+      const otherRejectedMs = other.rejectedAt ? new Date(other.rejectedAt).getTime() : NaN;
+      return !isNaN(otherRejectedMs) && otherRejectedMs > taskCreatedMs;
+    }
     if (!other.completedAt) return true;
     const otherCompletedMs = new Date(other.completedAt).getTime();
     return !isNaN(otherCompletedMs) && otherCompletedMs > taskCreatedMs;
@@ -57,7 +61,7 @@ export function isTaskSecondaryOrExempt(
 }
 
 /**
- * Calculates total active working seconds (excluding paused & suspended periods).
+ * Calculates total active working seconds (excluding paused, suspended & rejected periods).
  */
 export function getActiveTaskWorkingSeconds(
   task: MaintenanceTask,
@@ -68,7 +72,7 @@ export function getActiveTaskWorkingSeconds(
   }
   if (!task.acceptedAt) return 0;
 
-  if (task.status === 'paused' || task.status === 'suspended') {
+  if (task.status === 'paused' || task.status === 'suspended' || task.status === 'rejected') {
     return Math.max(0, task.accumulatedSeconds || 0);
   }
 

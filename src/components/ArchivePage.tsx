@@ -4,18 +4,32 @@ import { formatArabicDateTime, getRetentionCountdown } from '../utils/time';
 import { getTelUrl } from '../utils/whatsapp';
 import { WhatsAppPreviewModal } from './WhatsAppPreviewModal';
 import { TaskEditModal, TaskModalMode, TaskEditPayload } from './TaskEditModal';
-import { 
-  CheckCircle2, 
-  Calendar, 
-  Trash2, 
-  Download, 
-  Search, 
-  Phone, 
-  MessageSquare, 
+import {
+  CheckCircle2,
+  Calendar,
+  Trash2,
+  Download,
+  Search,
+  Phone,
+  MessageSquare,
   Clock,
   Edit3,
-  RotateCw
+  RotateCw,
+  PauseCircle,
+  XCircle,
+  Play,
+  Filter,
+  X,
 } from 'lucide-react';
+
+type ArchiveStatusFilter =
+  | 'all'
+  | 'suspended'
+  | 'rejected'
+  | 'completed'
+  | 'paused'
+  | 'in_progress'
+  | 'pending';
 
 interface Props {
   tasks: MaintenanceTask[];
@@ -25,8 +39,20 @@ interface Props {
   onDeleteTask: (taskId: string) => Promise<void>;
   onUpdateTask: (taskId: string, updates: Partial<MaintenanceTask>) => Promise<void>;
   onResendCompletedTask: (data: TaskEditPayload) => Promise<void>;
+  onResendExistingTask?: (task: MaintenanceTask, overrides: TaskEditPayload) => Promise<void>;
   onPurgeExpired: () => Promise<number>;
 }
+
+const resolveArchiveTaskStatus = (
+  task: MaintenanceTask
+): Exclude<ArchiveStatusFilter, 'all'> => {
+  if (task.status === 'completed' || !!task.completedAt) return 'completed';
+  if (task.status === 'rejected' || !!task.rejectedAt) return 'rejected';
+  if (task.status === 'suspended') return 'suspended';
+  if (task.status === 'paused') return 'paused';
+  if (task.status === 'in_progress' || !!task.acceptedAt) return 'in_progress';
+  return 'pending';
+};
 
 export const ArchivePage: React.FC<Props> = ({
   tasks,
@@ -36,24 +62,99 @@ export const ArchivePage: React.FC<Props> = ({
   onDeleteTask,
   onUpdateTask,
   onResendCompletedTask,
+  onResendExistingTask,
   onPurgeExpired,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState<ArchiveStatusFilter>('all');
   const [selectedWhatsAppTask, setSelectedWhatsAppTask] = useState<MaintenanceTask | null>(null);
   const [editingTaskState, setEditingTaskState] = useState<{ task: MaintenanceTask; mode: TaskModalMode } | null>(null);
   const [isPurging, setIsPurging] = useState(false);
 
-  const completedTasks = tasks.filter((t) => t.status === 'completed' || !!t.completedAt);
+  const completedTasks = tasks.filter((t) => resolveArchiveTaskStatus(t) === 'completed');
+  const suspendedTasks = tasks.filter((t) => resolveArchiveTaskStatus(t) === 'suspended');
+  const rejectedTasks = tasks.filter((t) => resolveArchiveTaskStatus(t) === 'rejected');
+  const pausedTasks = tasks.filter((t) => resolveArchiveTaskStatus(t) === 'paused');
+  const inProgressTasks = tasks.filter((t) => resolveArchiveTaskStatus(t) === 'in_progress');
+  const pendingTasks = tasks.filter((t) => resolveArchiveTaskStatus(t) === 'pending');
 
-  const filteredTasks = completedTasks.filter((t) => {
-    return (
-      t.subscriberName.toLowerCase().includes(searchQuery.toLowerCase()) ||
+  const filteredTasks = tasks.filter((t) => {
+    const taskStatus = resolveArchiveTaskStatus(t);
+    const matchStatus = statusFilter === 'all' || taskStatus === statusFilter;
+    const q = searchQuery.toLowerCase();
+    const matchSearch =
+      !q ||
+      t.subscriberName.toLowerCase().includes(q) ||
       t.phone.includes(searchQuery) ||
-      t.taskNumber.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      t.taskType.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      t.assignedToName.toLowerCase().includes(searchQuery.toLowerCase())
-    );
+      t.taskNumber.toLowerCase().includes(q) ||
+      t.taskType.toLowerCase().includes(q) ||
+      t.assignedToName.toLowerCase().includes(q) ||
+      (t.rejectedByName || '').toLowerCase().includes(q) ||
+      (t.rejectReason || '').toLowerCase().includes(q) ||
+      (t.suspendReason || '').toLowerCase().includes(q) ||
+      (t.pauseReason || '').toLowerCase().includes(q);
+    return matchStatus && matchSearch;
   });
+
+  const getStatusLabel = (status: Exclude<ArchiveStatusFilter, 'all'>) => {
+    switch (status) {
+      case 'completed':
+        return 'مكتملة';
+      case 'rejected':
+        return 'مرفوضة / مغلقة';
+      case 'suspended':
+        return 'معلقة';
+      case 'paused':
+        return 'متوقفة مؤقتاً';
+      case 'in_progress':
+        return 'قيد التنفيذ';
+      case 'pending':
+      default:
+        return 'بانتظار القبول';
+    }
+  };
+
+  const getCardAppearance = (status: Exclude<ArchiveStatusFilter, 'all'>) => {
+    switch (status) {
+      case 'rejected':
+        return {
+          border: 'border-rose-300 dark:border-rose-500/40',
+          badge: 'bg-rose-50 dark:bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-500/30',
+          icon: <XCircle className="w-3.5 h-3.5" />,
+        };
+      case 'suspended':
+        return {
+          border: 'border-orange-300 dark:border-orange-500/40',
+          badge: 'bg-orange-50 dark:bg-orange-500/15 text-orange-700 dark:text-orange-300 border-orange-200 dark:border-orange-500/30',
+          icon: <PauseCircle className="w-3.5 h-3.5" />,
+        };
+      case 'paused':
+        return {
+          border: 'border-yellow-300 dark:border-yellow-500/40',
+          badge: 'bg-yellow-50 dark:bg-yellow-500/15 text-yellow-800 dark:text-yellow-300 border-yellow-300 dark:border-yellow-500/30',
+          icon: <Clock className="w-3.5 h-3.5" />,
+        };
+      case 'in_progress':
+        return {
+          border: 'border-blue-300 dark:border-blue-500/40',
+          badge: 'bg-blue-50 dark:bg-blue-500/15 text-blue-700 dark:text-blue-300 border-blue-200 dark:border-blue-500/30',
+          icon: <Play className="w-3.5 h-3.5" />,
+        };
+      case 'pending':
+        return {
+          border: 'border-amber-300 dark:border-amber-500/40',
+          badge: 'bg-amber-50 dark:bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-200 dark:border-amber-500/30',
+          icon: <Clock className="w-3.5 h-3.5" />,
+        };
+      case 'completed':
+      default:
+        return {
+          border: 'border-slate-200 dark:border-slate-800',
+          badge: 'bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-200 dark:border-emerald-500/20',
+          icon: <CheckCircle2 className="w-3.5 h-3.5" />,
+        };
+    }
+  };
 
   const handlePurge = async () => {
     try {
@@ -70,25 +171,45 @@ export const ArchivePage: React.FC<Props> = ({
   };
 
   const handleExportCSV = () => {
-    const headers = ['رقم المهمة', 'نوع المهمة', 'المشترك', 'الهاتف', 'الفني', 'وقت الإرسال', 'وقت القبول', 'وقت الانتهاء', 'الوقت المستغرق', 'ملاحظات'];
-    const rows = filteredTasks.map((t) => [
-      t.taskNumber,
-      `"${t.taskType}"`,
-      `"${t.subscriberName}"`,
-      `"${t.phone}"`,
-      `"${t.assignedToName}"`,
-      `"${t.createdAt}"`,
-      `"${t.acceptedAt || ''}"`,
-      `"${t.completedAt || ''}"`,
-      `"${t.durationFormatted || ''}"`,
-      `"${t.notes}"`,
-    ]);
+    const headers = [
+      'رقم المهمة',
+      'الحالة',
+      'نوع المهمة',
+      'المشترك',
+      'الهاتف',
+      'الفني',
+      'وقت الإرسال',
+      'وقت القبول',
+      'وقت الانتهاء / الإغلاق',
+      'الوقت المستغرق',
+      'السبب (رفض/تعليق/إيقاف)',
+      'ملاحظات',
+    ];
+    const rows = filteredTasks.map((t) => {
+      const status = resolveArchiveTaskStatus(t);
+      const reason = t.rejectReason || t.suspendReason || t.pauseReason || '';
+      const endTime = t.completedAt || t.rejectedAt || t.suspendedAt || t.pausedAt || '';
+      return [
+        t.taskNumber,
+        `"${getStatusLabel(status)}"`,
+        `"${t.taskType}"`,
+        `"${t.subscriberName}"`,
+        `"${t.phone}"`,
+        `"${t.rejectedByName || t.assignedToName}"`,
+        `"${t.createdAt}"`,
+        `"${t.acceptedAt || ''}"`,
+        `"${endTime}"`,
+        `"${t.durationFormatted || ''}"`,
+        `"${reason}"`,
+        `"${t.completionNotes || t.notes || ''}"`,
+      ];
+    });
 
     const csvContent = 'data:text/csv;charset=utf-8,\uFEFF' + [headers.join(','), ...rows.map((e) => e.join(','))].join('\n');
     const encodedUri = encodeURI(csvContent);
     const link = document.createElement('a');
     link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `أرشيف_مهام_الصيانة_${new Date().toISOString().slice(0, 10)}.csv`);
+    link.setAttribute('download', `سجل_جميع_المهام_${new Date().toISOString().slice(0, 10)}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -97,18 +218,28 @@ export const ArchivePage: React.FC<Props> = ({
   return (
     <div className="space-y-6" dir="rtl">
       {/* Retention Policy Banner & Quick Actions */}
-      <div className="p-4 bg-white dark:bg-slate-900/80 border border-slate-200 dark:border-slate-800 rounded-2xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs text-slate-700 dark:text-slate-300 shadow-xs dark:shadow-none">
+      <div className="p-4 bg-white dark:bg-slate-900/80 border border-slate-200 dark:border-slate-800 rounded-2xl flex flex-col lg:flex-row items-start lg:items-center justify-between gap-3 text-xs text-slate-700 dark:text-slate-300 shadow-xs dark:shadow-none">
         <div className="flex items-center gap-2.5">
           <Calendar className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
           <span>
-            <strong className="text-slate-900 dark:text-white">سياسة الحفظ الأسبوعية:</strong> يتم الاحتفاظ بكافة سجلات المهام لمدة <strong className="text-slate-900 dark:text-white">أسبوع كامل (7 أيام)</strong> ثم يتم حذفها تلقائياً من فايبر بيس.
+            <strong className="text-slate-900 dark:text-white">سجل وأرشيف جميع المهام (7 أيام):</strong> يعرض كافة التاسكات المكتملة، المعلقة، المرفوضة/المغلقة، والجارية قبل حذفها تلقائياً بعد أسبوع.
           </span>
         </div>
 
-        <div className="flex items-center gap-2 flex-wrap w-full sm:w-auto shrink-0">
-          <span className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-500/20">
+        <div className="flex items-center gap-2 flex-wrap w-full lg:w-auto shrink-0">
+          <span className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-bold bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-500/20">
             <CheckCircle2 className="w-3.5 h-3.5" />
             <span>{completedTasks.length} منجزة</span>
+          </span>
+
+          <span className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-bold bg-orange-50 dark:bg-orange-500/10 text-orange-700 dark:text-orange-400 border border-orange-200 dark:border-orange-500/20">
+            <PauseCircle className="w-3.5 h-3.5" />
+            <span>{suspendedTasks.length} معلقة</span>
+          </span>
+
+          <span className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-bold bg-rose-50 dark:bg-rose-500/10 text-rose-700 dark:text-rose-400 border border-rose-200 dark:border-rose-500/20">
+            <XCircle className="w-3.5 h-3.5" />
+            <span>{rejectedTasks.length} مرفوضة</span>
           </span>
 
           <button
@@ -133,159 +264,353 @@ export const ArchivePage: React.FC<Props> = ({
         </div>
       </div>
 
-      {/* Search Bar */}
-      <div className="relative">
-        <Search className="w-4 h-4 absolute right-3 top-3 text-slate-400" />
-        <input
-          type="text"
-          value={searchQuery}
-          onChange={(e) => setSearchQuery(e.target.value)}
-          placeholder="بحث في الأرشيف باسم المشترك، الهاتف، رقم المهمة، أو الفني..."
-          className="w-full pr-9 pl-4 py-2.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-800 rounded-xl text-xs sm:text-sm text-slate-900 dark:text-slate-200 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-blue-500 shadow-xs dark:shadow-none"
-        />
+      {/* Search & Status Filter Bar */}
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 space-y-3 shadow-xs dark:shadow-none">
+        <div className="relative">
+          <Search className="w-4 h-4 absolute right-3 top-3 text-slate-400" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="بحث في السجل والأرشيف باسم المشترك، الهاتف، رقم المهمة، الفني، أو سبب الرفض/التعليق..."
+            className="w-full pr-9 pl-4 py-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl text-xs sm:text-sm text-slate-900 dark:text-slate-200 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-blue-500"
+          />
+        </div>
+
+        <div className="pt-2 border-t border-slate-200 dark:border-slate-800/80 flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-400 font-bold ml-1">
+            <Filter className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
+            <span>تصفية السجل:</span>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setStatusFilter('all')}
+            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all border flex items-center gap-1.5 ${
+              statusFilter === 'all'
+                ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-950 border-slate-900 dark:border-white shadow-sm'
+                : 'bg-slate-50 dark:bg-slate-950 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:border-slate-400 dark:hover:border-slate-600'
+            }`}
+          >
+            <span>جميع التاسكات</span>
+            <span className="px-1.5 py-0.5 rounded-md text-[10px] bg-black/10 dark:bg-white/15 tabular-nums">
+              {tasks.length}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setStatusFilter('suspended')}
+            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all border flex items-center gap-1.5 ${
+              statusFilter === 'suspended'
+                ? 'bg-orange-600 text-white border-orange-500 shadow-sm'
+                : 'bg-slate-50 dark:bg-slate-950 text-orange-700 dark:text-orange-300 border-orange-200 dark:border-orange-500/25 hover:border-orange-400/70'
+            }`}
+          >
+            <PauseCircle className="w-3.5 h-3.5" />
+            <span>المعلقة</span>
+            <span className="px-1.5 py-0.5 rounded-md text-[10px] bg-orange-500/15 tabular-nums">
+              {suspendedTasks.length}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setStatusFilter('rejected')}
+            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all border flex items-center gap-1.5 ${
+              statusFilter === 'rejected'
+                ? 'bg-rose-600 text-white border-rose-500 shadow-sm'
+                : 'bg-slate-50 dark:bg-slate-950 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-500/25 hover:border-rose-400/70'
+            }`}
+          >
+            <XCircle className="w-3.5 h-3.5" />
+            <span>المرفوضة / المغلقة</span>
+            <span className="px-1.5 py-0.5 rounded-md text-[10px] bg-rose-500/15 tabular-nums">
+              {rejectedTasks.length}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setStatusFilter('completed')}
+            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all border flex items-center gap-1.5 ${
+              statusFilter === 'completed'
+                ? 'bg-emerald-600 text-white border-emerald-500 shadow-sm'
+                : 'bg-slate-50 dark:bg-slate-950 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-500/25 hover:border-emerald-400/70'
+            }`}
+          >
+            <CheckCircle2 className="w-3.5 h-3.5" />
+            <span>المكتملة</span>
+            <span className="px-1.5 py-0.5 rounded-md text-[10px] bg-emerald-500/15 tabular-nums">
+              {completedTasks.length}
+            </span>
+          </button>
+
+          {pausedTasks.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setStatusFilter('paused')}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all border flex items-center gap-1.5 ${
+                statusFilter === 'paused'
+                  ? 'bg-yellow-500 text-slate-950 border-yellow-400 shadow-sm'
+                  : 'bg-slate-50 dark:bg-slate-950 text-yellow-800 dark:text-yellow-300 border-yellow-300 dark:border-yellow-500/25'
+              }`}
+            >
+              <Clock className="w-3.5 h-3.5" />
+              <span>الموقوفة مؤقتاً</span>
+              <span className="px-1.5 py-0.5 rounded-md text-[10px] bg-yellow-500/15 tabular-nums">
+                {pausedTasks.length}
+              </span>
+            </button>
+          )}
+
+          {inProgressTasks.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setStatusFilter('in_progress')}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all border flex items-center gap-1.5 ${
+                statusFilter === 'in_progress'
+                  ? 'bg-blue-600 text-white border-blue-500 shadow-sm'
+                  : 'bg-slate-50 dark:bg-slate-950 text-blue-700 dark:text-blue-300 border-blue-200 dark:border-blue-500/25'
+              }`}
+            >
+              <Play className="w-3.5 h-3.5" />
+              <span>الجارية</span>
+              <span className="px-1.5 py-0.5 rounded-md text-[10px] bg-blue-500/15 tabular-nums">
+                {inProgressTasks.length}
+              </span>
+            </button>
+          )}
+
+          {pendingTasks.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setStatusFilter('pending')}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all border flex items-center gap-1.5 ${
+                statusFilter === 'pending'
+                  ? 'bg-amber-600 text-white border-amber-500 shadow-sm'
+                  : 'bg-slate-50 dark:bg-slate-950 text-amber-800 dark:text-amber-300 border-amber-200 dark:border-amber-500/25'
+              }`}
+            >
+              <Clock className="w-3.5 h-3.5" />
+              <span>بانتظار القبول</span>
+              <span className="px-1.5 py-0.5 rounded-md text-[10px] bg-amber-500/15 tabular-nums">
+                {pendingTasks.length}
+              </span>
+            </button>
+          )}
+
+          {statusFilter !== 'all' && (
+            <button
+              type="button"
+              onClick={() => setStatusFilter('all')}
+              className="mr-auto text-xs text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-800/70"
+            >
+              <X className="w-3.5 h-3.5" />
+              <span>عرض الكل</span>
+            </button>
+          )}
+        </div>
       </div>
 
-      {/* Tasks Table / Cards */}
+      {/* Tasks Cards */}
       {filteredTasks.length === 0 ? (
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-8 text-center text-xs text-slate-500 dark:text-slate-400">
-          لا توجد مهام مكتملة مطابقة للبحث حالياً.
+          لا توجد مهام مطابقة للبحث أو التصنيف المختار حالياً.
         </div>
       ) : (
         <div className="space-y-3">
-          {filteredTasks.map((task) => (
-            <div
-              key={task.id}
-              className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5 flex flex-col justify-between shadow-sm dark:shadow-none"
-            >
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-slate-200 dark:border-slate-800">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span className="font-mono text-xs font-bold text-blue-600 dark:text-blue-400" dir="ltr">
-                    {task.taskNumber}
-                  </span>
-                  <span className="text-slate-300 dark:text-slate-600">·</span>
-                  <span className="px-2 py-0.5 rounded-md text-xs font-bold bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-white border border-slate-200 dark:border-slate-700">
-                    نوع المهمة: {task.taskType}
-                  </span>
-                  <span className="text-slate-300 dark:text-slate-600">·</span>
-                  <span className="text-xs text-emerald-700 dark:text-emerald-300 font-semibold">
-                    الفني: {task.assignedToName}
-                  </span>
-                </div>
+          {filteredTasks.map((task) => {
+            const status = resolveArchiveTaskStatus(task);
+            const appearance = getCardAppearance(status);
+            const isCompleted = status === 'completed';
 
-                <div className="flex items-center gap-2">
-                  <span className="px-2.5 py-0.5 rounded-lg text-xs font-bold bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-500/20 flex items-center gap-1">
-                    <CheckCircle2 className="w-3.5 h-3.5" />
-                    <span>مكتملة</span>
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (confirm(`حذف المهمة (${task.taskNumber})؟`)) {
-                        onDeleteTask(task.id);
-                      }
-                    }}
-                    className="p-1 text-slate-400 dark:text-slate-500 hover:text-rose-600 dark:hover:text-rose-400"
-                    title="حذف من السجل"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </div>
+            return (
+              <div
+                key={task.id}
+                className={`bg-white dark:bg-slate-900 border ${appearance.border} rounded-2xl p-4 sm:p-5 flex flex-col justify-between shadow-sm dark:shadow-none`}
+              >
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-slate-200 dark:border-slate-800">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="font-mono text-xs font-bold text-blue-600 dark:text-blue-400" dir="ltr">
+                      {task.taskNumber}
+                    </span>
+                    <span className="text-slate-300 dark:text-slate-600">·</span>
+                    <span className="px-2 py-0.5 rounded-md text-xs font-bold bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-white border border-slate-200 dark:border-slate-700">
+                      نوع المهمة: {task.taskType}
+                    </span>
+                    <span className="text-slate-300 dark:text-slate-600">·</span>
+                    <span className="text-xs text-emerald-700 dark:text-emerald-300 font-semibold">
+                      {status === 'rejected' ? 'رفضها: ' : 'الفني: '}
+                      {status === 'rejected'
+                        ? task.rejectedByName || task.assignedToName
+                        : task.assignedToName}
+                    </span>
+                  </div>
 
-              {/* Subscriber details & WhatsApp / Phone */}
-              <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-                <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex items-center justify-between">
-                  <span className="text-slate-500 dark:text-slate-400">اسم المشترك:</span>
-                  <span className="text-slate-900 dark:text-white font-bold">{task.subscriberName}</span>
-                </div>
-
-                <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex items-center justify-between">
-                  <span className="text-slate-500 dark:text-slate-400">رقم الهاتف:</span>
                   <div className="flex items-center gap-2">
-                    <span className="font-mono text-slate-800 dark:text-slate-200" dir="ltr">{task.phone}</span>
-                    <a
-                      href={getTelUrl(task.phone)}
-                      className="p-1 bg-blue-50 dark:bg-blue-600/20 text-blue-600 dark:text-blue-400 hover:bg-blue-600 hover:text-white rounded-md transition-colors"
-                      title="اتصال هاتفي"
-                    >
-                      <Phone className="w-3.5 h-3.5" />
-                    </a>
+                    <span className={`px-2.5 py-0.5 rounded-lg text-xs font-bold border flex items-center gap-1 ${appearance.badge}`}>
+                      {appearance.icon}
+                      <span>{getStatusLabel(status)}</span>
+                    </span>
                     <button
                       type="button"
-                      onClick={() => setSelectedWhatsAppTask(task)}
-                      className="p-1 bg-emerald-50 dark:bg-emerald-600/20 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-600 hover:text-white rounded-md transition-colors"
-                      title="رسالة واتساب مسبقة الصياغة"
+                      onClick={() => {
+                        if (confirm(`حذف المهمة (${task.taskNumber})؟`)) {
+                          onDeleteTask(task.id);
+                        }
+                      }}
+                      className="p-1 text-slate-400 dark:text-slate-500 hover:text-rose-600 dark:hover:text-rose-400"
+                      title="حذف من السجل"
                     >
-                      <MessageSquare className="w-3.5 h-3.5" />
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Subscriber details & WhatsApp / Phone */}
+                <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                  <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex items-center justify-between">
+                    <span className="text-slate-500 dark:text-slate-400">اسم المشترك:</span>
+                    <span className="text-slate-900 dark:text-white font-bold">{task.subscriberName}</span>
+                  </div>
+
+                  <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex items-center justify-between">
+                    <span className="text-slate-500 dark:text-slate-400">رقم الهاتف:</span>
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono text-slate-800 dark:text-slate-200" dir="ltr">{task.phone}</span>
+                      <a
+                        href={getTelUrl(task.phone)}
+                        className="p-1 bg-blue-50 dark:bg-blue-600/20 text-blue-600 dark:text-blue-400 hover:bg-blue-600 hover:text-white rounded-md transition-colors"
+                        title="اتصال هاتفي"
+                      >
+                        <Phone className="w-3.5 h-3.5" />
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedWhatsAppTask(task)}
+                        className="p-1 bg-emerald-50 dark:bg-emerald-600/20 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-600 hover:text-white rounded-md transition-colors"
+                        title="رسالة واتساب مسبقة الصياغة"
+                      >
+                        <MessageSquare className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Status Reasons & Notes */}
+                {status === 'rejected' && task.rejectReason && (
+                  <div className="mt-2.5 p-2.5 bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-500/30 rounded-xl text-xs text-rose-900 dark:text-rose-200">
+                    <span className="text-rose-700 dark:text-rose-400 font-bold block mb-0.5">سبب الرفض (مهمة مغلقة):</span>
+                    {task.rejectReason}
+                  </div>
+                )}
+
+                {status === 'suspended' && task.suspendReason && (
+                  <div className="mt-2.5 p-2.5 bg-orange-50 dark:bg-orange-950/30 border border-orange-200 dark:border-orange-500/30 rounded-xl text-xs text-orange-900 dark:text-orange-200">
+                    <span className="text-orange-700 dark:text-orange-400 font-bold block mb-0.5">سبب تعليق المهمة:</span>
+                    {task.suspendReason}
+                  </div>
+                )}
+
+                {status === 'paused' && task.pauseReason && (
+                  <div className="mt-2.5 p-2.5 bg-yellow-50 dark:bg-yellow-950/30 border border-yellow-300 dark:border-yellow-500/30 rounded-xl text-xs text-yellow-900 dark:text-yellow-200">
+                    <span className="text-yellow-800 dark:text-yellow-400 font-bold block mb-0.5">سبب الإيقاف المؤقت:</span>
+                    {task.pauseReason}
+                  </div>
+                )}
+
+                {task.notes && (
+                  <div className="mt-2.5 p-2.5 bg-slate-100/80 dark:bg-slate-800/40 rounded-xl text-xs text-slate-700 dark:text-slate-300 border border-slate-200/70 dark:border-transparent">
+                    <span className="text-slate-500 dark:text-slate-400 font-semibold block mb-0.5">ملاحظات البلاغ:</span>
+                    {task.notes}
+                  </div>
+                )}
+
+                {task.completionNotes && (
+                  <div className="mt-2 p-2.5 bg-emerald-50 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-900/30 rounded-xl text-xs text-slate-700 dark:text-slate-300">
+                    <span className="text-emerald-700 dark:text-emerald-400 font-semibold block mb-0.5">ملاحظات الإنجاز من الفني:</span>
+                    {task.completionNotes}
+                  </div>
+                )}
+
+                {/* Timestamps */}
+                <div className="mt-3 pt-3 border-t border-slate-200 dark:border-slate-800/80 grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
+                  <div>
+                    <span className="text-slate-500 block">وقت الإرسال:</span>
+                    <span className="text-slate-700 dark:text-slate-300">{formatArabicDateTime(task.createdAt)}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 block">وقت القبول:</span>
+                    <span className="text-slate-700 dark:text-slate-300">{formatArabicDateTime(task.acceptedAt)}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 block">
+                      {status === 'rejected'
+                        ? 'وقت الرفض / الإغلاق:'
+                        : status === 'suspended'
+                          ? 'وقت التعليق:'
+                          : status === 'paused'
+                            ? 'وقت الإيقاف:'
+                            : 'وقت الانتهاء:'}
+                    </span>
+                    <span className="text-slate-700 dark:text-slate-300">
+                      {formatArabicDateTime(
+                        status === 'rejected'
+                          ? task.rejectedAt ?? null
+                          : status === 'suspended'
+                            ? task.suspendedAt ?? null
+                            : status === 'paused'
+                              ? task.pausedAt ?? null
+                              : task.completedAt
+                      )}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 block">الوقت المستغرق:</span>
+                    <span className="text-emerald-700 dark:text-emerald-400 font-bold">{task.durationFormatted || '—'}</span>
+                  </div>
+                </div>
+
+                {/* Retention Countdown & Actions */}
+                <div className="mt-3 pt-2.5 border-t border-slate-200 dark:border-slate-800/60 flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-[10px] text-slate-500 flex items-center gap-2">
+                    <span>صلاحية السجل: {getRetentionCountdown(task.createdAt)}</span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setEditingTaskState({
+                          task,
+                          mode: isCompleted || !onResendExistingTask ? 'resend_completed' : 'resend_existing',
+                        })
+                      }
+                      className="text-xs bg-emerald-50 dark:bg-emerald-600/15 hover:bg-emerald-600 text-emerald-700 dark:text-emerald-300 hover:text-white border border-emerald-200 dark:border-emerald-500/30 font-semibold px-2.5 py-1 rounded-lg flex items-center gap-1 transition-colors"
+                      title={
+                        isCompleted
+                          ? 'إعادة إرسال هذه المهمة المنجزة كمهمة جديدة'
+                          : 'إعادة إرسال هذه المهمة للفني أو للكل'
+                      }
+                    >
+                      <RotateCw className="w-3.5 h-3.5" />
+                      <span>إعادة إرسال المهمة</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditingTaskState({ task, mode: 'edit' })}
+                      className="text-xs bg-blue-50 dark:bg-blue-600/15 hover:bg-blue-600 text-blue-700 dark:text-blue-300 hover:text-white border border-blue-200 dark:border-blue-500/30 font-semibold px-2.5 py-1 rounded-lg flex items-center gap-1 transition-colors"
+                      title="تعديل معلومات المهمة أو تبديل الفني"
+                    >
+                      <Edit3 className="w-3.5 h-3.5" />
+                      <span>تعديل</span>
                     </button>
                   </div>
                 </div>
               </div>
-
-              {/* Notes */}
-              {task.notes && (
-                <div className="mt-2.5 p-2.5 bg-slate-100/80 dark:bg-slate-800/40 rounded-xl text-xs text-slate-700 dark:text-slate-300 border border-slate-200/70 dark:border-transparent">
-                  <span className="text-slate-500 dark:text-slate-400 font-semibold block mb-0.5">ملاحظات البلاغ:</span>
-                  {task.notes}
-                </div>
-              )}
-
-              {task.completionNotes && (
-                <div className="mt-2 p-2.5 bg-emerald-50 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-900/30 rounded-xl text-xs text-slate-700 dark:text-slate-300">
-                  <span className="text-emerald-700 dark:text-emerald-400 font-semibold block mb-0.5">ملاحظات الإنجاز من الفني:</span>
-                  {task.completionNotes}
-                </div>
-              )}
-
-              {/* Timestamps */}
-              <div className="mt-3 pt-3 border-t border-slate-200 dark:border-slate-800/80 grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
-                <div>
-                  <span className="text-slate-500 block">وقت الإرسال:</span>
-                  <span className="text-slate-700 dark:text-slate-300">{formatArabicDateTime(task.createdAt)}</span>
-                </div>
-                <div>
-                  <span className="text-slate-500 block">وقت القبول:</span>
-                  <span className="text-slate-700 dark:text-slate-300">{formatArabicDateTime(task.acceptedAt)}</span>
-                </div>
-                <div>
-                  <span className="text-slate-500 block">وقت الانتهاء:</span>
-                  <span className="text-slate-700 dark:text-slate-300">{formatArabicDateTime(task.completedAt)}</span>
-                </div>
-                <div>
-                  <span className="text-slate-500 block">الوقت المستغرق:</span>
-                  <span className="text-emerald-700 dark:text-emerald-400 font-bold">{task.durationFormatted || '—'}</span>
-                </div>
-              </div>
-
-              {/* Retention Countdown & Actions */}
-              <div className="mt-3 pt-2.5 border-t border-slate-200 dark:border-slate-800/60 flex flex-wrap items-center justify-between gap-2">
-                <div className="text-[10px] text-slate-500 flex items-center gap-2">
-                  <span>صلاحية السجل: {getRetentionCountdown(task.createdAt)}</span>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setEditingTaskState({ task, mode: 'resend_completed' })}
-                    className="text-xs bg-emerald-50 dark:bg-emerald-600/15 hover:bg-emerald-600 text-emerald-700 dark:text-emerald-300 hover:text-white border border-emerald-200 dark:border-emerald-500/30 font-semibold px-2.5 py-1 rounded-lg flex items-center gap-1 transition-colors"
-                    title="إعادة إرسال هذه المهمة المنجزة كمهمة جديدة"
-                  >
-                    <RotateCw className="w-3.5 h-3.5" />
-                    <span>إعادة إرسال المهمة</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setEditingTaskState({ task, mode: 'edit' })}
-                    className="text-xs bg-blue-50 dark:bg-blue-600/15 hover:bg-blue-600 text-blue-700 dark:text-blue-300 hover:text-white border border-blue-200 dark:border-blue-500/30 font-semibold px-2.5 py-1 rounded-lg flex items-center gap-1 transition-colors"
-                    title="تعديل معلومات المهمة أو تبديل الفني"
-                  >
-                    <Edit3 className="w-3.5 h-3.5" />
-                    <span>تعديل</span>
-                  </button>
-                </div>
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
 
@@ -293,7 +618,7 @@ export const ArchivePage: React.FC<Props> = ({
       {selectedWhatsAppTask && (
         <WhatsAppPreviewModal
           task={selectedWhatsAppTask}
-          technicianName={selectedWhatsAppTask.assignedToName}
+          technicianName={selectedWhatsAppTask.rejectedByName || selectedWhatsAppTask.assignedToName}
           customTemplate={whatsappTemplate}
           onEditGlobalTemplate={onOpenWhatsAppTemplate}
           onClose={() => setSelectedWhatsAppTask(null)}
@@ -307,6 +632,7 @@ export const ArchivePage: React.FC<Props> = ({
           mode={editingTaskState.mode}
           technicians={technicians}
           onSaveEdit={onUpdateTask}
+          onResendExisting={onResendExistingTask}
           onResendAsNew={onResendCompletedTask}
           onClose={() => setEditingTaskState(null)}
         />

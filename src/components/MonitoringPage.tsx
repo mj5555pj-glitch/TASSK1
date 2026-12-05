@@ -26,10 +26,11 @@ import {
   Edit3,
   RotateCw,
   Filter,
-  X
+  X,
+  XCircle
 } from 'lucide-react';
 
-type MonitoringStatusFilter = 'all' | 'in_progress' | 'suspended' | 'paused' | 'pending';
+type MonitoringStatusFilter = 'all' | 'in_progress' | 'suspended' | 'paused' | 'rejected' | 'pending';
 
 interface Props {
   tasks: MaintenanceTask[];
@@ -72,13 +73,23 @@ export const MonitoringPage: React.FC<Props> = ({
   }, []);
 
   const pendingTasks = tasks.filter(
-    (t) => t.status === 'pending' || (!t.acceptedAt && !t.completedAt && t.status !== 'paused' && t.status !== 'suspended')
+    (t) =>
+      t.status !== 'rejected' &&
+      !t.rejectedAt &&
+      (t.status === 'pending' || (!t.acceptedAt && !t.completedAt && t.status !== 'paused' && t.status !== 'suspended'))
   );
   const inProgressTasks = tasks.filter(
-    (t) => t.status !== 'paused' && t.status !== 'suspended' && !t.completedAt && (t.status === 'in_progress' || !!t.acceptedAt)
+    (t) =>
+      t.status !== 'paused' &&
+      t.status !== 'suspended' &&
+      t.status !== 'rejected' &&
+      !t.rejectedAt &&
+      !t.completedAt &&
+      (t.status === 'in_progress' || !!t.acceptedAt)
   );
   const pausedTasks = tasks.filter((t) => t.status === 'paused' && !t.completedAt);
   const suspendedTasks = tasks.filter((t) => t.status === 'suspended' && !t.completedAt);
+  const rejectedTasks = tasks.filter((t) => (t.status === 'rejected' || !!t.rejectedAt) && !t.completedAt);
 
   const filterTasks = (taskList: MaintenanceTask[]) => {
     return taskList.filter((t) => {
@@ -86,7 +97,9 @@ export const MonitoringPage: React.FC<Props> = ({
         t.subscriberName.toLowerCase().includes(searchQuery.toLowerCase()) ||
         t.phone.includes(searchQuery) ||
         t.taskNumber.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        t.assignedToName.toLowerCase().includes(searchQuery.toLowerCase());
+        t.assignedToName.toLowerCase().includes(searchQuery.toLowerCase()) ||
+        (t.rejectedByName || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
+        (t.rejectReason || '').toLowerCase().includes(searchQuery.toLowerCase());
       const matchType = filterType === 'all' || t.taskType === filterType;
       return matchSearch && matchType;
     });
@@ -96,6 +109,7 @@ export const MonitoringPage: React.FC<Props> = ({
   const filteredInProgress = filterTasks(inProgressTasks);
   const filteredPaused = filterTasks(pausedTasks);
   const filteredSuspended = filterTasks(suspendedTasks);
+  const filteredRejected = filterTasks(rejectedTasks);
 
   const getTaskTypeBadge = (type: string) => {
     switch (type) {
@@ -149,8 +163,8 @@ export const MonitoringPage: React.FC<Props> = ({
         </div>
       )}
 
-      {/* بطاقات الإحصائيات المطلوبة: بانتظار القبول، الجارية، المتوقفة مؤقتاً، المهام المعلقة، إنجاز اليوم (قابلة للضغط للفرز السريع) */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 sm:gap-4">
+      {/* بطاقات الإحصائيات المطلوبة: بانتظار القبول، الجارية، المتوقفة مؤقتاً، المهام المعلقة، المهام المغلقة، إنجاز اليوم (قابلة للضغط للفرز السريع) */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 sm:gap-4">
         {/* بطاقة الطلبات بانتظار القبول */}
         <button
           type="button"
@@ -247,8 +261,32 @@ export const MonitoringPage: React.FC<Props> = ({
           </div>
         </button>
 
+        {/* بطاقة المهام المغلقة (الطلبات المرفوضة من الفني) */}
+        <button
+          type="button"
+          onClick={() => toggleStatusFilter('rejected')}
+          className={`text-right rounded-2xl p-3.5 sm:p-4 shadow-sm dark:shadow-lg flex items-center justify-between gap-2 transition-all cursor-pointer ${
+            statusFilter === 'rejected'
+              ? 'border-2 border-rose-500 dark:border-rose-400 ring-2 ring-rose-500/30 bg-rose-50 dark:bg-rose-950/20'
+              : 'bg-white dark:bg-slate-900 border border-rose-200 dark:border-rose-500/30 hover:border-rose-400 dark:hover:border-rose-400/60'
+          }`}
+        >
+          <div className="min-w-0">
+            <span className="text-[11px] sm:text-xs font-bold text-rose-800 dark:text-rose-300 block mb-0.5 truncate">المهام المغلقة</span>
+            <div className="text-xl sm:text-2xl font-black text-rose-600 dark:text-rose-400 tabular-nums">
+              {rejectedTasks.length} <span className="text-[11px] sm:text-xs font-normal text-slate-500 dark:text-slate-400">مغلقة</span>
+            </div>
+            <span className="text-[10px] sm:text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 block truncate">
+              {statusFilter === 'rejected' ? 'مفعّل — اضغط لإظهار الكل' : 'رفضها الفني — اضغط لعرضها'}
+            </span>
+          </div>
+          <div className="w-9 h-9 sm:w-11 sm:h-11 rounded-xl bg-rose-50 dark:bg-rose-500/15 text-rose-600 dark:text-rose-400 border border-rose-200 dark:border-rose-500/20 flex items-center justify-center shrink-0">
+            <XCircle className="w-4 h-4 sm:w-5 sm:h-5" />
+          </div>
+        </button>
+
         {/* بطاقة إنجاز اليوم */}
-        <div className="col-span-2 sm:col-span-1 bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-500/30 rounded-2xl p-3.5 sm:p-4 shadow-sm dark:shadow-lg flex items-center justify-between gap-2">
+        <div className="bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-500/30 rounded-2xl p-3.5 sm:p-4 shadow-sm dark:shadow-lg flex items-center justify-between gap-2">
           <div className="min-w-0">
             <span className="text-[11px] sm:text-xs font-bold text-emerald-800 dark:text-emerald-300 block mb-0.5 truncate">إنجاز اليوم</span>
             <div className="text-xl sm:text-2xl font-black text-emerald-600 dark:text-emerald-400 tabular-nums">
@@ -312,7 +350,7 @@ export const MonitoringPage: React.FC<Props> = ({
             <span className={`px-1.5 py-0.5 rounded-md text-[10px] tabular-nums ${
               statusFilter === 'all' ? 'bg-white/20 dark:bg-slate-900/15 text-white dark:text-slate-900' : 'bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-400'
             }`}>
-              {filteredInProgress.length + filteredSuspended.length + filteredPaused.length + filteredPending.length}
+              {filteredInProgress.length + filteredSuspended.length + filteredPaused.length + filteredRejected.length + filteredPending.length}
             </span>
           </button>
 
@@ -367,6 +405,24 @@ export const MonitoringPage: React.FC<Props> = ({
               statusFilter === 'paused' ? 'bg-yellow-600/20 text-slate-950' : 'bg-yellow-100 dark:bg-yellow-500/15 text-yellow-800 dark:text-yellow-300'
             }`}>
               {filteredPaused.length}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setStatusFilter('rejected')}
+            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all border flex items-center gap-1.5 ${
+              statusFilter === 'rejected'
+                ? 'bg-rose-600 text-white border-rose-500 shadow-sm'
+                : 'bg-slate-50 dark:bg-slate-950 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-500/25 hover:border-rose-400/70'
+            }`}
+          >
+            <XCircle className="w-3 h-3" />
+            <span>المهام المغلقة</span>
+            <span className={`px-1.5 py-0.5 rounded-md text-[10px] tabular-nums ${
+              statusFilter === 'rejected' ? 'bg-rose-700 text-white' : 'bg-rose-100 dark:bg-rose-500/15 text-rose-700 dark:text-rose-300'
+            }`}>
+              {filteredRejected.length}
             </span>
           </button>
 
@@ -832,6 +888,146 @@ export const MonitoringPage: React.FC<Props> = ({
               </div>
             ))}
           </div>
+          )}
+        </div>
+      )}
+
+      {/* Section 1.7: المهام المغلقة (الطلبات المرفوضة من قبل الفني) */}
+      {(statusFilter === 'rejected' || (statusFilter === 'all' && filteredRejected.length > 0)) && (
+        <div className={`space-y-3 ${statusFilter === 'all' ? 'pt-4' : ''}`}>
+          <div className="flex items-center gap-2 text-rose-700 dark:text-rose-400 font-bold text-sm">
+            <XCircle className="w-4 h-4" />
+            <span>المهام المغلقة (المرفوضة من الفني) ({filteredRejected.length})</span>
+          </div>
+
+          {filteredRejected.length === 0 ? (
+            <div className="bg-white dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 text-center text-xs text-slate-500 dark:text-slate-400">
+              لا توجد مهام مغلقة أو مرفوضة حالياً.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {filteredRejected.map((task) => (
+                <div
+                  key={task.id}
+                  className="bg-white dark:bg-slate-900 border border-rose-300 dark:border-rose-500/40 rounded-2xl p-4 sm:p-5 shadow-sm dark:shadow-lg flex flex-col justify-between"
+                >
+                  <div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-200 dark:border-slate-800">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-mono text-xs font-bold text-rose-700 dark:text-rose-400" dir="ltr">
+                          {task.taskNumber}
+                        </span>
+                        <span className={`px-2 py-0.5 rounded-md text-[11px] font-bold border ${getTaskTypeBadge(task.taskType)}`}>
+                          نوع المهمة: {task.taskType}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 bg-rose-50 dark:bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-500/30 px-2.5 py-1 rounded-lg text-xs font-bold shrink-0">
+                        <XCircle className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400" />
+                        <span>مهمة مغلقة (مرفوضة)</span>
+                      </div>
+                    </div>
+
+                    <div className="mt-3 p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="text-slate-500 dark:text-slate-400">المشترك:</span>
+                        <span className="text-slate-900 dark:text-white font-bold">{task.subscriberName}</span>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-1.5 text-xs pt-1.5 border-t border-slate-200 dark:border-slate-800/80">
+                        <span className="text-slate-500 dark:text-slate-400">رقم الهاتف:</span>
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono text-slate-800 dark:text-slate-200" dir="ltr">{task.phone}</span>
+                          <a
+                            href={getTelUrl(task.phone)}
+                            className="p-1.5 bg-blue-50 dark:bg-blue-600/20 hover:bg-blue-600 text-blue-600 dark:text-blue-400 hover:text-white rounded-lg transition-colors"
+                            title="اتصال هاتفي بالمشترك"
+                          >
+                            <Phone className="w-3.5 h-3.5" />
+                          </a>
+                          <button
+                            type="button"
+                            onClick={() => setSelectedWhatsAppTask(task)}
+                            className="p-1.5 bg-emerald-50 dark:bg-emerald-600/20 hover:bg-emerald-600 text-emerald-600 dark:text-emerald-400 hover:text-white rounded-lg transition-colors"
+                            title="خيارات الواتساب (إرسال رسالة أو الاتصال عبر الواتساب)"
+                          >
+                            <MessageSquare className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-between text-xs pt-1.5 border-t border-slate-200 dark:border-slate-800/80">
+                        <span className="text-slate-500 dark:text-slate-400">الفني الذي رفض الطلب:</span>
+                        <span className="text-rose-700 dark:text-rose-400 font-bold">
+                          {task.rejectedByName || task.assignedToName}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="mt-2.5 p-2.5 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-500/30 rounded-xl text-xs text-rose-900 dark:text-rose-200">
+                      <span className="text-rose-700 dark:text-rose-400 font-bold block mb-0.5">سبب الرفض الإجباري:</span>
+                      {task.rejectReason || 'لم يتم تحديد سبب'}
+                    </div>
+
+                    {task.notes && (
+                      <div className="mt-2.5 p-2.5 bg-slate-100/80 dark:bg-slate-800/50 rounded-xl text-xs text-slate-700 dark:text-slate-300 border border-slate-200/70 dark:border-transparent">
+                        <span className="text-slate-500 dark:text-slate-400 font-semibold block mb-0.5">ملاحظات:</span>
+                        {task.notes}
+                      </div>
+                    )}
+
+                    <div className="mt-3 pt-3 border-t border-slate-200 dark:border-slate-800/80 grid grid-cols-1 xs:grid-cols-2 gap-2 text-[11px]">
+                      <div>
+                        <span className="text-slate-500 block">وقت الإرسال:</span>
+                        <span className="text-slate-700 dark:text-slate-300 font-medium">{formatArabicDateTime(task.createdAt)}</span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 block">وقت الرفض / الإغلاق:</span>
+                        <span className="text-rose-700 dark:text-rose-300 font-medium">{formatArabicDateTime(task.rejectedAt ?? null)}</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="mt-4 pt-3 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                      {getRetentionCountdown(task.createdAt)}
+                    </span>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setEditingTaskState({ task, mode: 'resend_existing' })}
+                        className="text-xs bg-emerald-50 dark:bg-emerald-600/15 hover:bg-emerald-600 text-emerald-700 dark:text-emerald-300 hover:text-white border border-emerald-200 dark:border-emerald-500/30 font-semibold px-2.5 py-1 rounded-lg flex items-center gap-1 transition-colors"
+                        title="إعادة إرسال المهمة المغلقة لفني آخر أو للكل"
+                      >
+                        <RotateCw className="w-3.5 h-3.5" />
+                        <span>إعادة إرسال</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEditingTaskState({ task, mode: 'edit' })}
+                        className="text-xs bg-blue-50 dark:bg-blue-600/15 hover:bg-blue-600 text-blue-700 dark:text-blue-300 hover:text-white border border-blue-200 dark:border-blue-500/30 font-semibold px-2.5 py-1 rounded-lg flex items-center gap-1 transition-colors"
+                        title="تعديل بيانات المهمة أو تبديل الفني"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" />
+                        <span>تعديل</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (confirm(`هل أنت متأكد من حذف المهمة (${task.taskNumber})؟`)) {
+                            onDeleteTask(task.id);
+                          }
+                        }}
+                        className="text-xs text-rose-600 dark:text-rose-400 hover:text-rose-700 dark:hover:text-rose-300 flex items-center gap-1 p-1"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>حذف</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
           )}
         </div>
       )}

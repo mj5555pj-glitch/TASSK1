@@ -34,7 +34,8 @@ import {
   Lock,
   Wallet,
   ChevronDown,
-  ChevronUp
+  ChevronUp,
+  XCircle
 } from 'lucide-react';
 
 interface Props {
@@ -47,6 +48,7 @@ interface Props {
   onPauseTask: (task: MaintenanceTask, pauseReason?: string) => Promise<void>;
   onSuspendTask: (task: MaintenanceTask, suspendReason?: string) => Promise<void>;
   onResumeTask: (taskId: string) => Promise<void>;
+  onRejectTask: (task: MaintenanceTask, rejectReason: string) => Promise<void>;
   onCompleteTask: (task: MaintenanceTask, notes?: string) => Promise<void>;
 }
 
@@ -60,9 +62,10 @@ export const TechnicianView: React.FC<Props> = ({
   onPauseTask,
   onSuspendTask,
   onResumeTask,
+  onRejectTask,
   onCompleteTask,
 }) => {
-  const [activeTab, setActiveTab] = useState<'broadcast' | 'pending' | 'in_progress' | 'paused' | 'suspended' | 'completed' | 'all'>('broadcast');
+  const [activeTab, setActiveTab] = useState<'broadcast' | 'pending' | 'in_progress' | 'paused' | 'suspended' | 'rejected' | 'completed' | 'all'>('broadcast');
   const [deductionListCollapsed, setDeductionListCollapsed] = useState(false);
   const [selectedTaskForWhatsApp, setSelectedTaskForWhatsApp] = useState<MaintenanceTask | null>(null);
   const [completingTaskId, setCompletingTaskId] = useState<string | null>(null);
@@ -71,6 +74,9 @@ export const TechnicianView: React.FC<Props> = ({
   const [pauseReason, setPauseReason] = useState('');
   const [suspendingTaskId, setSuspendingTaskId] = useState<string | null>(null);
   const [suspendReason, setSuspendReason] = useState('');
+  const [rejectingTaskId, setRejectingTaskId] = useState<string | null>(null);
+  const [rejectReason, setRejectReason] = useState('');
+  const [rejectError, setRejectError] = useState<string | null>(null);
   const [currentTime, setCurrentTime] = useState(Date.now());
   const [actionLoading, setActionLoading] = useState(false);
 
@@ -83,6 +89,8 @@ export const TechnicianView: React.FC<Props> = ({
   // 1. Tasks broadcast to ALL technicians (unclaimed)
   const broadcastTasks = tasks.filter(
     (t) =>
+      t.status !== 'rejected' &&
+      !t.rejectedAt &&
       (t.assignedToId === 'all' || !t.assignedToId) &&
       (t.status === 'pending' || (!t.acceptedAt && !t.completedAt && t.status !== 'paused' && t.status !== 'suspended'))
   );
@@ -90,6 +98,8 @@ export const TechnicianView: React.FC<Props> = ({
   // 2. Tasks assigned directly to this technician and pending acceptance
   const directPendingTasks = tasks.filter(
     (t) =>
+      t.status !== 'rejected' &&
+      !t.rejectedAt &&
       t.assignedToId === technician.id &&
       (t.status === 'pending' || (!t.acceptedAt && !t.completedAt && t.status !== 'paused' && t.status !== 'suspended'))
   );
@@ -100,6 +110,8 @@ export const TechnicianView: React.FC<Props> = ({
       t.assignedToId === technician.id &&
       t.status !== 'paused' &&
       t.status !== 'suspended' &&
+      t.status !== 'rejected' &&
+      !t.rejectedAt &&
       (t.status === 'in_progress' || (!!t.acceptedAt && !t.completedAt))
   );
 
@@ -113,14 +125,25 @@ export const TechnicianView: React.FC<Props> = ({
     (t) => t.assignedToId === technician.id && t.status === 'suspended' && !t.completedAt
   );
 
-  // 6. Tasks completed by this technician
+  // 6. Tasks rejected / closed by this technician ("المهام المغلقة")
+  const rejectedTasks = tasks.filter(
+    (t) =>
+      (t.status === 'rejected' || !!t.rejectedAt) &&
+      !t.completedAt &&
+      (t.rejectedById === technician.id || t.assignedToId === technician.id)
+  );
+
+  // 7. Tasks completed by this technician
   const completedTasks = tasks.filter(
     (t) => t.assignedToId === technician.id && (t.status === 'completed' || !!t.completedAt)
   );
 
-  // 7. All tasks relevant to this technician
+  // 8. All tasks relevant to this technician
   const myAllTasks = tasks.filter(
-    (t) => t.assignedToId === technician.id || ((t.assignedToId === 'all' || !t.assignedToId) && (t.status === 'pending' || !t.acceptedAt))
+    (t) =>
+      t.assignedToId === technician.id ||
+      t.rejectedById === technician.id ||
+      (t.status !== 'rejected' && !t.rejectedAt && (t.assignedToId === 'all' || !t.assignedToId) && (t.status === 'pending' || !t.acceptedAt))
   );
 
   const displayedTasks = (() => {
@@ -135,6 +158,8 @@ export const TechnicianView: React.FC<Props> = ({
         return pausedTasks;
       case 'suspended':
         return suspendedTasks;
+      case 'rejected':
+        return rejectedTasks;
       case 'completed':
         return completedTasks;
       case 'all':
@@ -147,6 +172,8 @@ export const TechnicianView: React.FC<Props> = ({
     setCompletingTaskId(taskId);
     setPausingTaskId(null);
     setSuspendingTaskId(null);
+    setRejectingTaskId(null);
+    setRejectError(null);
     setCompletionNotes('');
   };
 
@@ -165,6 +192,8 @@ export const TechnicianView: React.FC<Props> = ({
     setPausingTaskId(taskId);
     setCompletingTaskId(null);
     setSuspendingTaskId(null);
+    setRejectingTaskId(null);
+    setRejectError(null);
     setPauseReason('');
   };
 
@@ -184,6 +213,8 @@ export const TechnicianView: React.FC<Props> = ({
     setSuspendingTaskId(taskId);
     setCompletingTaskId(null);
     setPausingTaskId(null);
+    setRejectingTaskId(null);
+    setRejectError(null);
     setSuspendReason('');
   };
 
@@ -194,6 +225,36 @@ export const TechnicianView: React.FC<Props> = ({
       setSuspendingTaskId(null);
       setSuspendReason('');
       setActiveTab('suspended');
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleStartReject = (taskId: string) => {
+    setRejectingTaskId(taskId);
+    setCompletingTaskId(null);
+    setPausingTaskId(null);
+    setSuspendingTaskId(null);
+    setRejectReason('');
+    setRejectError(null);
+  };
+
+  const handleConfirmReject = async (task: MaintenanceTask) => {
+    const trimmed = rejectReason.trim();
+    if (!trimmed) {
+      setRejectError('يرجى كتابة سبب الرفض (إجباري) قبل إغلاق المهمة.');
+      return;
+    }
+
+    try {
+      setActionLoading(true);
+      setRejectError(null);
+      await onRejectTask(task, trimmed);
+      setRejectingTaskId(null);
+      setRejectReason('');
+      setActiveTab('rejected');
+    } catch {
+      setRejectError('تعذر حفظ رفض المهمة، يرجى المحاولة مرة أخرى.');
     } finally {
       setActionLoading(false);
     }
@@ -263,8 +324,8 @@ export const TechnicianView: React.FC<Props> = ({
             </div>
           </div>
 
-          {/* Quick Counter Badges - 6 responsive columns */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-1.5 sm:gap-2 w-full lg:w-auto">
+          {/* Quick Counter Badges - responsive columns including Closed/Rejected */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-1.5 sm:gap-2 w-full lg:w-auto">
             <div className="p-2 sm:px-2.5 sm:py-2 rounded-xl bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/30 text-center sm:text-right">
               <div className="text-[10px] sm:text-[11px] text-emerald-800 dark:text-emerald-300 font-bold flex items-center justify-center sm:justify-start gap-1">
                 <Users className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
@@ -288,7 +349,11 @@ export const TechnicianView: React.FC<Props> = ({
               <div className="text-[10px] sm:text-[11px] text-orange-800 dark:text-orange-300 font-medium">المهام المعلقة</div>
               <div className="text-base sm:text-lg font-black text-orange-700 dark:text-orange-400 tabular-nums">{suspendedTasks.length} مهمة</div>
             </div>
-            <div className="p-2 sm:px-2.5 sm:py-2 rounded-xl bg-teal-50 dark:bg-teal-500/10 border border-teal-200 dark:border-teal-500/20 text-center sm:text-right">
+            <div className="p-2 sm:px-2.5 sm:py-2 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/30 text-center sm:text-right">
+              <div className="text-[10px] sm:text-[11px] text-rose-800 dark:text-rose-300 font-medium">المغلقة</div>
+              <div className="text-base sm:text-lg font-black text-rose-700 dark:text-rose-400 tabular-nums">{rejectedTasks.length} مغلقة</div>
+            </div>
+            <div className="col-span-2 sm:col-span-1 p-2 sm:px-2.5 sm:py-2 rounded-xl bg-teal-50 dark:bg-teal-500/10 border border-teal-200 dark:border-teal-500/20 text-center sm:text-right">
               <div className="text-[10px] sm:text-[11px] text-teal-800 dark:text-teal-300 font-medium">المنجزة</div>
               <div className="text-base sm:text-lg font-black text-teal-700 dark:text-teal-400 tabular-nums">{completedTasks.length} مهمة</div>
             </div>
@@ -533,24 +598,79 @@ export const TechnicianView: React.FC<Props> = ({
                   </div>
                 </div>
 
-                {/* زر أخذ المهمة ونسبها لنفسي */}
-                <button
-                  type="button"
-                  disabled={actionLoading}
-                  onClick={() => handleAccept(task.id)}
-                  className="w-full py-2.5 px-3 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 active:from-emerald-700 active:to-teal-700 text-white font-bold text-xs rounded-xl transition-all shadow-md flex items-center justify-center gap-2 ring-1 ring-emerald-400/40 disabled:opacity-50 cursor-pointer"
-                >
-                  <Zap className="w-4 h-4 text-amber-300 animate-pulse" />
-                  <span>⚡ أخذ المهمة ونسبها لنفسي والبدء بها فوراً</span>
-                </button>
+                {/* زر أخذ المهمة أو رفضها مع سبب إجباري */}
+                {rejectingTaskId === `broadcast_${task.id}` ? (
+                  <div className="space-y-2 p-3 bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-500/40 rounded-xl">
+                    <label className="block text-xs font-bold text-rose-800 dark:text-rose-300">
+                      سبب رفض المهمة (إجباري) <span className="text-rose-600">*</span>:
+                    </label>
+                    <textarea
+                      value={rejectReason}
+                      onChange={(e) => {
+                        setRejectReason(e.target.value);
+                        if (rejectError) setRejectError(null);
+                      }}
+                      rows={2}
+                      required
+                      placeholder="اكتب سبب رفض المهمة وإغلاقها..."
+                      className="w-full p-2 bg-white dark:bg-slate-900 border border-rose-300 dark:border-rose-500/40 rounded-lg text-xs text-slate-900 dark:text-slate-200 focus:outline-none focus:border-rose-500"
+                    />
+                    {rejectError && (
+                      <p className="text-[11px] text-rose-600 dark:text-rose-400 font-bold">{rejectError}</p>
+                    )}
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={actionLoading}
+                        onClick={() => handleConfirmReject(task)}
+                        className="flex-1 py-2 bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold rounded-lg transition-colors flex items-center justify-center gap-1.5 disabled:opacity-50 cursor-pointer"
+                      >
+                        <XCircle className="w-3.5 h-3.5" />
+                        <span>تأكيد الرفض والإغلاق</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRejectingTaskId(null);
+                          setRejectError(null);
+                        }}
+                        className="px-3 py-2 bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 text-xs font-medium rounded-lg cursor-pointer"
+                      >
+                        إلغاء
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <button
+                      type="button"
+                      disabled={actionLoading}
+                      onClick={() => handleAccept(task.id)}
+                      className="flex-1 py-2.5 px-3 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 active:from-emerald-700 active:to-teal-700 text-white font-bold text-xs rounded-xl transition-all shadow-md flex items-center justify-center gap-2 ring-1 ring-emerald-400/40 disabled:opacity-50 cursor-pointer"
+                    >
+                      <Zap className="w-4 h-4 text-amber-300 animate-pulse" />
+                      <span>⚡ أخذ المهمة ونسبها لنفسي والبدء بها فوراً</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={actionLoading}
+                      onClick={() => handleStartReject(`broadcast_${task.id}`)}
+                      className="py-2.5 px-3 bg-rose-50 hover:bg-rose-600 dark:bg-rose-500/15 dark:hover:bg-rose-600 text-rose-700 dark:text-rose-300 hover:text-white border border-rose-200 dark:border-rose-500/30 font-bold text-xs rounded-xl transition-all flex items-center justify-center gap-1.5 disabled:opacity-50 cursor-pointer shrink-0"
+                      title="رفض المهمة وإغلاقها مع كتابة السبب"
+                    >
+                      <XCircle className="w-4 h-4" />
+                      <span>رفض المهمة</span>
+                    </button>
+                  </div>
+                )}
               </div>
             ))}
           </div>
         )}
       </div>
 
-      {/* Tabs Navigation - 7 tabs cleanly wrapped on mobile (2 cols) and desktop (7 cols) */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-1.5 sm:gap-2 pb-1 border-b border-slate-200 dark:border-slate-800 w-full">
+      {/* Tabs Navigation - 8 tabs cleanly wrapped */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-1.5 sm:gap-2 pb-1 border-b border-slate-200 dark:border-slate-800 w-full">
         <button
           onClick={() => setActiveTab('broadcast')}
           className={`flex items-center justify-center gap-1.5 py-2 px-2 sm:px-2.5 sm:py-2.5 rounded-xl text-xs font-bold transition-all ${
@@ -647,6 +767,25 @@ export const TechnicianView: React.FC<Props> = ({
         </button>
 
         <button
+          onClick={() => setActiveTab('rejected')}
+          className={`flex items-center justify-center gap-1.5 py-2 px-2 sm:px-2.5 sm:py-2.5 rounded-xl text-xs font-bold transition-all ${
+            activeTab === 'rejected'
+              ? 'bg-rose-600 text-white shadow-md shadow-rose-600/20'
+              : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-slate-800'
+          }`}
+        >
+          <XCircle className="w-3.5 h-3.5 shrink-0" />
+          <span className="truncate">المغلقة</span>
+          {rejectedTasks.length > 0 && (
+            <span className={`px-1.5 py-0.2 rounded-full text-[10px] tabular-nums font-black shrink-0 ${
+              activeTab === 'rejected' ? 'bg-white text-rose-700' : 'bg-rose-100 dark:bg-rose-500/20 text-rose-700 dark:text-rose-300'
+            }`}>
+              {rejectedTasks.length}
+            </span>
+          )}
+        </button>
+
+        <button
           onClick={() => setActiveTab('completed')}
           className={`flex items-center justify-center gap-1.5 py-2 px-2 sm:px-2.5 sm:py-2.5 rounded-xl text-xs font-bold transition-all ${
             activeTab === 'completed'
@@ -661,7 +800,7 @@ export const TechnicianView: React.FC<Props> = ({
 
         <button
           onClick={() => setActiveTab('all')}
-          className={`col-span-2 sm:col-span-1 flex items-center justify-center gap-1.5 py-2 px-2 sm:px-2.5 sm:py-2.5 rounded-xl text-xs font-medium transition-all ${
+          className={`flex items-center justify-center gap-1.5 py-2 px-2 sm:px-2.5 sm:py-2.5 rounded-xl text-xs font-medium transition-all ${
             activeTab === 'all'
               ? 'bg-slate-800 dark:bg-slate-700 text-white'
               : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:text-slate-950 dark:hover:text-white'
@@ -688,6 +827,8 @@ export const TechnicianView: React.FC<Props> = ({
               ? 'لا توجد مهام متوقفة مؤقتاً حالياً'
               : activeTab === 'suspended'
               ? 'لا توجد مهام معلقة حالياً'
+              : activeTab === 'rejected'
+              ? 'لا توجد مهام مغلقة أو مرفوضة حالياً'
               : activeTab === 'completed'
               ? 'لا توجد مهام منجزة بعد'
               : 'لا توجد مهام مسجلة'}
@@ -699,6 +840,8 @@ export const TechnicianView: React.FC<Props> = ({
               ? 'عند الضغط على إيقاف مؤقت لأي مهمة جارية ستظهر هنا ويمكنك استئنافها في أي وقت.'
               : activeTab === 'suspended'
               ? 'عند الضغط على تعليق المهمة بعد قبولها ستتم إضافتها هنا في المهام المعلقة.'
+              : activeTab === 'rejected'
+              ? 'الطلبات التي ترفضها مع كتابة سبب الرفض تظهر هنا كمهام مغلقة.'
               : 'عندما يقوم المدير بإرسال مهمة جديدة ستظهر في بطاقة انتظار الطلبات مباشرة عبر فايبر بيس.'}
           </p>
         </div>
@@ -706,10 +849,11 @@ export const TechnicianView: React.FC<Props> = ({
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {displayedTasks.map((task) => {
             const isCompleted = task.status === 'completed' || !!task.completedAt;
-            const isPaused = !isCompleted && task.status === 'paused';
-            const isSuspended = !isCompleted && task.status === 'suspended';
-            const isInProgress = !isCompleted && !isPaused && !isSuspended && (task.status === 'in_progress' || !!task.acceptedAt);
-            const isPending = !isCompleted && !isPaused && !isSuspended && !isInProgress;
+            const isRejected = !isCompleted && (task.status === 'rejected' || !!task.rejectedAt);
+            const isPaused = !isCompleted && !isRejected && task.status === 'paused';
+            const isSuspended = !isCompleted && !isRejected && task.status === 'suspended';
+            const isInProgress = !isCompleted && !isRejected && !isPaused && !isSuspended && (task.status === 'in_progress' || !!task.acceptedAt);
+            const isPending = !isCompleted && !isRejected && !isPaused && !isSuspended && !isInProgress;
 
             const activeStartIso = task.resumedAt || task.acceptedAt;
             const currentSegmentSecs = isInProgress && activeStartIso
@@ -725,6 +869,8 @@ export const TechnicianView: React.FC<Props> = ({
                 className={`rounded-2xl border transition-all p-5 flex flex-col justify-between shadow-sm dark:shadow-lg ${
                   isPending
                     ? 'bg-white dark:bg-slate-900/95 border-amber-300 dark:border-amber-500/40'
+                    : isRejected
+                    ? 'bg-white dark:bg-slate-900/95 border-rose-300 dark:border-rose-500/45'
                     : isPaused
                     ? 'bg-white dark:bg-slate-900/95 border-yellow-400 dark:border-yellow-500/50'
                     : isSuspended
@@ -768,6 +914,12 @@ export const TechnicianView: React.FC<Props> = ({
                       <span className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-orange-50 dark:bg-orange-500/15 text-orange-700 dark:text-orange-300 border border-orange-200 dark:border-orange-500/30 flex items-center gap-1.5">
                         <PauseCircle className="w-3.5 h-3.5 text-orange-600 dark:text-orange-400" />
                         <span>مهمة معلقة</span>
+                      </span>
+                    )}
+                    {isRejected && (
+                      <span className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-rose-50 dark:bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-500/30 flex items-center gap-1.5">
+                        <XCircle className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400" />
+                        <span>مهمة مغلقة (مرفوضة)</span>
                       </span>
                     )}
                     {isCompleted && (
@@ -916,6 +1068,26 @@ export const TechnicianView: React.FC<Props> = ({
                     </div>
                   )}
 
+                  {/* سبب رفض وإغلاق المهمة إن وجد */}
+                  {isRejected && (
+                    <div className="mt-2 p-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-500/30 text-xs">
+                      <div className="flex items-center justify-between gap-2 mb-1">
+                        <span className="font-bold text-rose-800 dark:text-rose-300 flex items-center gap-1.5">
+                          <XCircle className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400" />
+                          <span>تم رفض وإغلاق المهمة</span>
+                        </span>
+                        {task.rejectedAt && (
+                          <span className="text-[10px] text-rose-700 dark:text-rose-300/80">
+                            {formatArabicDateTime(task.rejectedAt)}
+                          </span>
+                        )}
+                      </div>
+                      <span className="text-rose-900 dark:text-rose-200 block">
+                        سبب الرفض: {task.rejectReason || '—'}
+                      </span>
+                    </div>
+                  )}
+
                   {/* ملاحظات الإنجاز إن وجدت */}
                   {task.completionNotes && (
                     <div className="mt-2 p-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-900/40 text-xs">
@@ -934,15 +1106,21 @@ export const TechnicianView: React.FC<Props> = ({
                     <div>
                       <span className="text-slate-500 block">وقت القبول:</span>
                       <span className="text-slate-700 dark:text-slate-300 font-medium">
-                        {task.acceptedAt ? formatArabicDateTime(task.acceptedAt) : 'بانتظار القبول'}
+                        {task.acceptedAt
+                          ? formatArabicDateTime(task.acceptedAt)
+                          : isRejected
+                          ? 'مرفوضة قبل القبول'
+                          : 'بانتظار القبول'}
                       </span>
                     </div>
 
                     <div>
-                      <span className="text-slate-500 block">وقت الانتهاء:</span>
+                      <span className="text-slate-500 block">{isRejected ? 'وقت الرفض / الإغلاق:' : 'وقت الانتهاء:'}</span>
                       <span className="text-slate-700 dark:text-slate-300 font-medium">
                         {task.completedAt
                           ? formatArabicDateTime(task.completedAt)
+                          : isRejected && task.rejectedAt
+                          ? formatArabicDateTime(task.rejectedAt)
                           : isPaused
                           ? 'متوقفة مؤقتاً'
                           : isSuspended
@@ -955,6 +1133,8 @@ export const TechnicianView: React.FC<Props> = ({
                       <span className="text-slate-500 block">الوقت المستغرق بالمهمة:</span>
                       {isCompleted ? (
                         <span className="text-emerald-700 dark:text-emerald-400 font-bold">{task.durationFormatted || '—'}</span>
+                      ) : isRejected ? (
+                        <span className="text-rose-600 dark:text-rose-400 font-bold">مغلقة (مرفوضة)</span>
                       ) : isPaused ? (
                         <span className="text-yellow-700 dark:text-yellow-400 font-mono font-bold" dir="ltr">
                           ⏸ {formatDigitalTimer(liveSeconds)}
@@ -986,28 +1166,83 @@ export const TechnicianView: React.FC<Props> = ({
                 {/* الأزرار التفاعلية للفني */}
                 <div className="mt-4 pt-3 border-t border-slate-200 dark:border-slate-800">
                   {isPending && (
-                    <button
-                      type="button"
-                      disabled={actionLoading}
-                      onClick={() => handleAccept(task.id)}
-                      className={`w-full py-2.5 px-4 text-white text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-2 shadow-lg disabled:opacity-50 ${
-                        task.assignedToId === 'all'
-                          ? 'bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 shadow-emerald-600/20 ring-1 ring-emerald-400/30'
-                          : 'bg-emerald-600 hover:bg-emerald-500 shadow-emerald-600/20'
-                      }`}
-                    >
-                      {task.assignedToId === 'all' || !task.assignedToId ? (
-                        <>
-                          <Zap className="w-4 h-4 text-amber-300" />
-                          <span>⚡ أخذ المهمة ونسبها لنفسي والبدء بها فوراً</span>
-                        </>
-                      ) : (
-                        <>
-                          <Play className="w-4 h-4" />
-                          <span>قبول المهمة وبدء التحرك الآن</span>
-                        </>
-                      )}
-                    </button>
+                    rejectingTaskId === task.id ? (
+                      <div className="space-y-2 p-3 bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-500/40 rounded-xl">
+                        <label className="block text-xs font-bold text-rose-800 dark:text-rose-300">
+                          سبب رفض المهمة (إجباري) <span className="text-rose-600">*</span>:
+                        </label>
+                        <textarea
+                          value={rejectReason}
+                          onChange={(e) => {
+                            setRejectReason(e.target.value);
+                            if (rejectError) setRejectError(null);
+                          }}
+                          rows={2}
+                          required
+                          placeholder="اكتب سبب رفض المهمة وإغلاقها..."
+                          className="w-full p-2 bg-white dark:bg-slate-900 border border-rose-300 dark:border-rose-500/40 rounded-lg text-xs text-slate-900 dark:text-slate-200 focus:outline-none focus:border-rose-500"
+                        />
+                        {rejectError && (
+                          <p className="text-[11px] text-rose-600 dark:text-rose-400 font-bold">{rejectError}</p>
+                        )}
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={actionLoading}
+                            onClick={() => handleConfirmReject(task)}
+                            className="flex-1 py-2 bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold rounded-lg transition-colors flex items-center justify-center gap-1.5 disabled:opacity-50 cursor-pointer"
+                          >
+                            <XCircle className="w-3.5 h-3.5" />
+                            <span>تأكيد الرفض والإغلاق</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setRejectingTaskId(null);
+                              setRejectError(null);
+                            }}
+                            className="px-3 py-2 bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 text-xs font-medium rounded-lg cursor-pointer"
+                          >
+                            إلغاء
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="flex flex-col sm:flex-row gap-2">
+                        <button
+                          type="button"
+                          disabled={actionLoading}
+                          onClick={() => handleAccept(task.id)}
+                          className={`flex-1 py-2.5 px-4 text-white text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-2 shadow-lg disabled:opacity-50 ${
+                            task.assignedToId === 'all'
+                              ? 'bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 shadow-emerald-600/20 ring-1 ring-emerald-400/30'
+                              : 'bg-emerald-600 hover:bg-emerald-500 shadow-emerald-600/20'
+                          }`}
+                        >
+                          {task.assignedToId === 'all' || !task.assignedToId ? (
+                            <>
+                              <Zap className="w-4 h-4 text-amber-300" />
+                              <span>⚡ أخذ المهمة ونسبها لنفسي والبدء بها فوراً</span>
+                            </>
+                          ) : (
+                            <>
+                              <Play className="w-4 h-4" />
+                              <span>قبول المهمة وبدء التحرك الآن</span>
+                            </>
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={actionLoading}
+                          onClick={() => handleStartReject(task.id)}
+                          className="py-2.5 px-3 bg-rose-50 hover:bg-rose-600 dark:bg-rose-500/15 dark:hover:bg-rose-600 text-rose-700 dark:text-rose-300 hover:text-white border border-rose-200 dark:border-rose-500/30 text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-1.5 disabled:opacity-50 cursor-pointer shrink-0"
+                          title="رفض المهمة وإغلاقها مع كتابة السبب"
+                        >
+                          <XCircle className="w-4 h-4" />
+                          <span>رفض المهمة</span>
+                        </button>
+                      </div>
+                    )
                   )}
 
                   {(isInProgress || isPaused || isSuspended) && (
@@ -1160,6 +1395,15 @@ export const TechnicianView: React.FC<Props> = ({
                         </div>
                       )}
                     </>
+                  )}
+
+                  {isRejected && (
+                    <div className="flex items-center justify-between text-xs text-rose-700 dark:text-rose-400 font-semibold bg-rose-50 dark:bg-rose-500/10 p-2.5 rounded-xl border border-rose-200 dark:border-rose-500/25">
+                      <span className="flex items-center gap-1.5">
+                        <XCircle className="w-4 h-4" />
+                        <span>مهمة مغلقة (تم الرفض وإرسال السبب للإدارة)</span>
+                      </span>
+                    </div>
                   )}
 
                   {isCompleted && (

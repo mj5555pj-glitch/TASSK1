@@ -24,6 +24,10 @@
         "resumedAt": { "type": "string" },
         "pauseReason": { "type": "string", "maxLength": 500 },
         "suspendReason": { "type": "string", "maxLength": 500 },
+        "rejectedAt": { "type": "string" },
+        "rejectReason": { "type": "string", "maxLength": 500 },
+        "rejectedById": { "type": "string" },
+        "rejectedByName": { "type": "string" },
         "accumulatedSeconds": { "type": "number" },
         "completedAt": { "type": "string" },
         "durationSeconds": { "type": "number" },
@@ -41,7 +45,7 @@
         "completionDeductionAmount": { "type": "number" },
         "status": {
           "type": "string",
-          "enum": ["pending", "in_progress", "paused", "suspended", "completed"]
+          "enum": ["pending", "in_progress", "paused", "suspended", "rejected", "completed"]
         }
       },
       "required": ["taskNumber", "taskType", "subscriberName", "phone", "createdAt", "status"]

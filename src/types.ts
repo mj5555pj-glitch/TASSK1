@@ -23,7 +23,7 @@ export const TASK_TYPES: { id: AllowedTaskType; label: string; description: stri
   { id: 'مشاكل اخرى', label: 'مشاكل اخرى', description: 'بلاغات واستفسارات فنية أخرى لم تذكر أعلاه', icon: 'help-circle' },
 ];
 
-export type TaskStatus = 'pending' | 'in_progress' | 'paused' | 'suspended' | 'completed';
+export type TaskStatus = 'pending' | 'in_progress' | 'paused' | 'suspended' | 'rejected' | 'completed';
 
 export interface MaintenanceTask {
   id: string;
@@ -42,6 +42,10 @@ export interface MaintenanceTask {
   resumedAt?: string | null; // ISO string when last resumed
   pauseReason?: string; // Reason for pausing the task
   suspendReason?: string; // Reason for suspending/holding the task
+  rejectedAt?: string | null; // ISO string when rejected/closed by technician
+  rejectReason?: string; // Mandatory reason for rejecting the task
+  rejectedById?: string; // ID of technician who rejected the task
+  rejectedByName?: string; // Name of technician who rejected the task
   accumulatedSeconds?: number; // Active working seconds accumulated prior to pause/hold
   completedAt: string | null; // ISO string
   durationSeconds: number | null; // Calculated duration in seconds

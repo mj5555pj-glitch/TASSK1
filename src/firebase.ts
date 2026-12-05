@@ -453,6 +453,47 @@ export async function resumeTaskInFirebase(taskId: string): Promise<void> {
 }
 
 /**
+ * Reject and close a task in Firebase with a mandatory rejection reason
+ */
+export async function rejectTaskInFirebase(
+  task: MaintenanceTask,
+  technician: { id: string; fullName: string },
+  rejectReason: string
+): Promise<void> {
+  const cleanReason = rejectReason.trim().slice(0, 500);
+  if (!cleanReason) {
+    throw new Error('يرجى كتابة سبب رفض المهمة.');
+  }
+
+  const nowIso = new Date().toISOString();
+  let totalAccumulated = task.accumulatedSeconds || 0;
+  if (task.acceptedAt && task.status !== 'paused' && task.status !== 'suspended') {
+    const activeStartIso = task.resumedAt || task.acceptedAt;
+    totalAccumulated += calculateDurationSeconds(activeStartIso, nowIso);
+  }
+
+  try {
+    const taskDocRef = doc(db, TASKS_COLLECTION, task.id);
+    const updatePayload: Record<string, unknown> = {
+      status: 'rejected',
+      rejectedAt: nowIso,
+      rejectReason: cleanReason,
+      rejectedById: technician.id,
+      rejectedByName: technician.fullName,
+      accumulatedSeconds: totalAccumulated,
+    };
+    if (!task.assignedToId || task.assignedToId === 'all') {
+      updatePayload.assignedToId = technician.id;
+      updatePayload.assignedToName = technician.fullName;
+    }
+    await updateDoc(taskDocRef, updatePayload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `${TASKS_COLLECTION}/${task.id}`);
+    throw error;
+  }
+}
+
+/**
  * Complete task in Firebase (Records completed time, calculated duration across pauses/holds, and status to completed)
  */
 export async function completeTaskInFirebase(
@@ -534,9 +575,13 @@ export async function resendExistingTaskInFirebase(
       acceptedAt: null,
       pausedAt: null,
       suspendedAt: null,
+      rejectedAt: null,
       resumedAt: null,
       pauseReason: '',
       suspendReason: '',
+      rejectReason: '',
+      rejectedById: '',
+      rejectedByName: '',
       accumulatedSeconds: 0,
       completedAt: null,
       durationSeconds: null,
