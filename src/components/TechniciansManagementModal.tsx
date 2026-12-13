@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { User } from '../types';
+import React, { useState, useMemo } from 'react';
+import { User, MaintenanceTask, DeductionSettings } from '../types';
 import { 
   Users, 
   UserPlus, 
@@ -8,18 +8,22 @@ import {
   X, 
   KeyRound, 
   Phone, 
-  ShieldCheck, 
   Check, 
   Eye, 
   EyeOff, 
   Wrench,
-  AlertCircle,
-  Wallet
+  Wallet,
+  Star,
+  Clock,
+  CheckCircle2
 } from 'lucide-react';
-import { formatDeductionAmount } from '../utils/deductions';
+import { DEFAULT_DEDUCTION_SETTINGS, formatDeductionAmount } from '../utils/deductions';
+import { evaluateAllTechnicians } from '../utils/evaluation';
 
 interface Props {
   technicians: User[];
+  tasks?: MaintenanceTask[];
+  deductionSettings?: DeductionSettings;
   deductionUnitLabel?: string;
   onOpenDeductions?: () => void;
   onSaveTechnician: (technician: User) => Promise<void>;
@@ -29,6 +33,8 @@ interface Props {
 
 export const TechniciansManagementModal: React.FC<Props> = ({
   technicians,
+  tasks = [],
+  deductionSettings = DEFAULT_DEDUCTION_SETTINGS,
   deductionUnitLabel = 'د.ع',
   onOpenDeductions,
   onSaveTechnician,
@@ -48,6 +54,11 @@ export const TechniciansManagementModal: React.FC<Props> = ({
   const [password, setPassword] = useState('');
   const [phone, setPhone] = useState('');
   const [specialty, setSpecialty] = useState('');
+
+  const evaluationByTechId = useMemo(() => {
+    const list = evaluateAllTechnicians(technicians, tasks, deductionSettings);
+    return new Map(list.map((ev) => [ev.technicianId, ev]));
+  }, [technicians, tasks, deductionSettings]);
 
   const togglePasswordVisibility = (id: string) => {
     setShowPasswords((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -362,6 +373,7 @@ export const TechniciansManagementModal: React.FC<Props> = ({
           ) : (
             technicians.map((tech) => {
               const isPasswordVisible = !!showPasswords[tech.id];
+              const evalData = evaluationByTechId.get(tech.id);
 
               return (
                 <div
@@ -374,6 +386,13 @@ export const TechniciansManagementModal: React.FC<Props> = ({
                       <span className="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-500/20">
                         {tech.specialty || 'صيانة شبكات'}
                       </span>
+                      {evalData && (
+                        <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-50 dark:bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-500/30 inline-flex items-center gap-1">
+                          <Star className="w-3 h-3 text-amber-500 fill-amber-400" />
+                          <span dir="ltr">{evalData.stars.toFixed(1)}/5</span>
+                          <span>({evalData.totalScore}/100 · {evalData.ratingLabel})</span>
+                        </span>
+                      )}
                       <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold border tabular-nums ${
                         (tech.deductionBalance || 0) > 0
                           ? 'bg-rose-50 dark:bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-500/30'
@@ -382,6 +401,19 @@ export const TechniciansManagementModal: React.FC<Props> = ({
                         رصيد الخصومات: {formatDeductionAmount(tech.deductionBalance || 0, deductionUnitLabel)}
                       </span>
                     </div>
+
+                    {evalData && (
+                      <div className="flex items-center gap-3 text-[11px] text-slate-600 dark:text-slate-400 flex-wrap">
+                        <span className="inline-flex items-center gap-1">
+                          <CheckCircle2 className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
+                          <span>المنجزة: <strong className="text-slate-800 dark:text-slate-200 tabular-nums">{evalData.completedCount}</strong></span>
+                        </span>
+                        <span className="inline-flex items-center gap-1">
+                          <Clock className="w-3 h-3 text-blue-600 dark:text-blue-400" />
+                          <span>متوسط السرعة: <strong className="text-slate-800 dark:text-slate-200">{evalData.avgCompletionFormatted}</strong></span>
+                        </span>
+                      </div>
+                    )}
 
                     {/* Credentials Info: Username & Password */}
                     <div className="flex items-center gap-4 text-xs text-slate-600 dark:text-slate-400 flex-wrap">

@@ -1,5 +1,17 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { User, MaintenanceTask, PageView, AllowedTaskType, DeductionSettings, DeductionRecord } from './types';
+import {
+  User,
+  MaintenanceTask,
+  PageView,
+  AllowedTaskType,
+  DeductionSettings,
+  DeductionRecord,
+  MaterialItem,
+  TechnicianMaterialStock,
+  MaterialUsageRecord,
+  MaterialBillingType,
+  MaterialTransferRecord,
+} from './types';
 import { getUsers, getCurrentUser, setCurrentUser } from './utils/storage';
 import { 
   subscribeToFirestoreTasks, 
@@ -27,9 +39,20 @@ import {
   subscribeToDeductions,
   applyTaskDeductionTransaction,
   waiveDeductionRecordInFirebase,
-  resetEmployeeDeductionBalanceInFirebase
+  resetEmployeeDeductionBalanceInFirebase,
+  subscribeToMaterials,
+  saveMaterialToFirebase,
+  deleteMaterialFromFirebase,
+  subscribeToTechnicianInventories,
+  issueMaterialToTechnicianTransaction,
+  returnMaterialFromTechnicianTransaction,
+  subscribeToMaterialUsages,
+  subscribeToMaterialTransfers,
+  consumeMaterialOnTaskTransaction,
+  settleTechnicianMaterialDebtTransaction,
+  settleSingleMaterialUsageTransaction
 } from './firebase';
-import { playNewTaskAlertSound, playSuccessSound, playOverdueAlertSound } from './utils/audio';
+import { playNewTaskAlertSound, playSuccessSound } from './utils/audio';
 import { sendDevicePushNotification, sendManagerOverdueNotification } from './utils/notifications';
 import { DEFAULT_WHATSAPP_TEMPLATE } from './utils/whatsapp';
 import { isTaskUnacceptedOverdue, getElapsedMinutes } from './utils/time';
@@ -42,6 +65,8 @@ import { LoginScreen } from './components/LoginScreen';
 import { Navbar } from './components/Navbar';
 import { DispatchPage } from './components/DispatchPage';
 import { MonitoringPage } from './components/MonitoringPage';
+import { EvaluationPage } from './components/EvaluationPage';
+import { WarehousePage } from './components/WarehousePage';
 import { ArchivePage } from './components/ArchivePage';
 import { TechnicianView } from './components/TechnicianView';
 import { PushNotificationToast } from './components/PushNotificationToast';
@@ -71,6 +96,10 @@ export default function App() {
   const [whatsappTemplate, setWhatsappTemplate] = useState<string>(DEFAULT_WHATSAPP_TEMPLATE);
   const [deductionSettings, setDeductionSettings] = useState<DeductionSettings>(DEFAULT_DEDUCTION_SETTINGS);
   const [deductionRecords, setDeductionRecords] = useState<DeductionRecord[]>([]);
+  const [materials, setMaterials] = useState<MaterialItem[]>([]);
+  const [technicianStocks, setTechnicianStocks] = useState<TechnicianMaterialStock[]>([]);
+  const [materialUsages, setMaterialUsages] = useState<MaterialUsageRecord[]>([]);
+  const [materialTransfers, setMaterialTransfers] = useState<MaterialTransferRecord[]>([]);
   const [dismissedOverdueTaskIds, setDismissedOverdueTaskIds] = useState<Set<string>>(new Set());
 
   const knownTaskIdsRef = useRef<Set<string>>(new Set());
@@ -204,12 +233,30 @@ export default function App() {
       setDeductionRecords(records);
     });
 
+    // Subscribe to warehouse materials, technician custody, usages, and transfers
+    const unsubMaterials = subscribeToMaterials((items) => {
+      setMaterials(items);
+    });
+    const unsubTechStocks = subscribeToTechnicianInventories((stocks) => {
+      setTechnicianStocks(stocks);
+    });
+    const unsubMaterialUsages = subscribeToMaterialUsages((usages) => {
+      setMaterialUsages(usages);
+    });
+    const unsubMaterialTransfers = subscribeToMaterialTransfers((transfers) => {
+      setMaterialTransfers(transfers);
+    });
+
     return () => {
       unsubUsers();
       unsubTasks();
       unsubWhatsAppTemplate();
       unsubDeductionSettings();
       unsubDeductions();
+      unsubMaterials();
+      unsubTechStocks();
+      unsubMaterialUsages();
+      unsubMaterialTransfers();
     };
   }, []);
 
@@ -600,6 +647,89 @@ export default function App() {
     setDismissedOverdueTaskIds((prev) => new Set([...prev, taskId]));
   };
 
+  // Warehouse & Material Custody Handlers
+  const handleSaveMaterial = async (params: {
+    id?: string;
+    name: string;
+    unit: string;
+    stockQuantity: number;
+    unitPrice: number;
+    notes?: string;
+    existingCreatedAt?: string;
+  }) => {
+    await saveMaterialToFirebase(params);
+    playSuccessSound();
+  };
+
+  const handleDeleteMaterial = async (materialId: string) => {
+    await deleteMaterialFromFirebase(materialId);
+    playSuccessSound();
+  };
+
+  const handleIssueMaterial = async (params: {
+    materialId: string;
+    technicianId: string;
+    technicianName: string;
+    quantity: number;
+    performedBy: string;
+    note?: string;
+  }) => {
+    await issueMaterialToTechnicianTransaction(params);
+    playSuccessSound();
+  };
+
+  const handleReturnMaterial = async (params: {
+    stockId: string;
+    materialId: string;
+    technicianId: string;
+    technicianName: string;
+    quantity: number;
+    performedBy: string;
+    note?: string;
+  }) => {
+    await returnMaterialFromTechnicianTransaction(params);
+    playSuccessSound();
+  };
+
+  const handleConsumeMaterialOnTask = async (params: {
+    task: MaintenanceTask;
+    materialId: string;
+    quantity: number;
+    billingType: MaterialBillingType;
+    totalAmountIqd: number;
+    note?: string;
+  }) => {
+    if (!currentUser) return;
+    await consumeMaterialOnTaskTransaction({
+      ...params,
+      technician: {
+        id: currentUser.id,
+        fullName: currentUser.fullName,
+      },
+    });
+    playSuccessSound();
+  };
+
+  const handleSettleTechnicianDebt = async (params: {
+    technicianId: string;
+    technicianName: string;
+    unsettledUsageIds: string[];
+    performedBy: string;
+    note?: string;
+  }) => {
+    const cleared = await settleTechnicianMaterialDebtTransaction(params);
+    playSuccessSound();
+    return cleared;
+  };
+
+  const handleSettleSingleUsage = async (params: {
+    usageId: string;
+    performedBy: string;
+  }) => {
+    await settleSingleMaterialUsageTransaction(params);
+    playSuccessSound();
+  };
+
   if (!isLoaded) {
     return (
       <>
@@ -673,16 +803,20 @@ export default function App() {
         {currentUser.role === 'technician' ? (
           <TechnicianView
             technician={currentUser}
+            allTechnicians={technicians}
             tasks={tasks}
             whatsappTemplate={whatsappTemplate}
             deductionSettings={deductionSettings}
             deductionRecords={deductionRecords}
+            technicianStocks={technicianStocks}
+            materialUsages={materialUsages}
             onAcceptTask={handleAcceptTask}
             onPauseTask={handlePauseTask}
             onSuspendTask={handleSuspendTask}
             onResumeTask={handleResumeTask}
             onRejectTask={handleRejectTask}
             onCompleteTask={handleCompleteTask}
+            onConsumeMaterialOnTask={handleConsumeMaterialOnTask}
           />
         ) : (
           <>
@@ -699,6 +833,7 @@ export default function App() {
               <MonitoringPage
                 tasks={tasks}
                 technicians={technicians}
+                materialUsages={materialUsages}
                 whatsappTemplate={whatsappTemplate}
                 onOpenWhatsAppTemplate={() => setShowWhatsAppTemplateModal(true)}
                 onDeleteTask={handleDeleteTask}
@@ -709,10 +844,36 @@ export default function App() {
               />
             )}
 
+            {currentPage === 'evaluation' && (
+              <EvaluationPage
+                tasks={tasks}
+                technicians={technicians}
+                deductionSettings={deductionSettings}
+              />
+            )}
+
+            {currentPage === 'warehouse' && (
+              <WarehousePage
+                manager={currentUser}
+                technicians={technicians}
+                materials={materials}
+                technicianStocks={technicianStocks}
+                materialUsages={materialUsages}
+                materialTransfers={materialTransfers}
+                onSaveMaterial={handleSaveMaterial}
+                onDeleteMaterial={handleDeleteMaterial}
+                onIssueMaterial={handleIssueMaterial}
+                onReturnMaterial={handleReturnMaterial}
+                onSettleTechnicianDebt={handleSettleTechnicianDebt}
+                onSettleSingleUsage={handleSettleSingleUsage}
+              />
+            )}
+
             {currentPage === 'archive' && (
               <ArchivePage
                 tasks={tasks}
                 technicians={technicians}
+                materialUsages={materialUsages}
                 whatsappTemplate={whatsappTemplate}
                 onOpenWhatsAppTemplate={() => setShowWhatsAppTemplateModal(true)}
                 onDeleteTask={handleDeleteTask}
@@ -770,6 +931,8 @@ export default function App() {
       {showTechManagementModal && currentUser.role === 'manager' && (
         <TechniciansManagementModal
           technicians={technicians}
+          tasks={tasks}
+          deductionSettings={deductionSettings}
           deductionUnitLabel={deductionSettings.unitLabel}
           onOpenDeductions={() => setShowDeductionsModal(true)}
           onSaveTechnician={handleSaveTechnician}

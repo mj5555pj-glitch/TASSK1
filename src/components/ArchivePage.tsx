@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
-import { MaintenanceTask, User } from '../types';
+import { MaintenanceTask, User, MaterialUsageRecord } from '../types';
 import { formatArabicDateTime, getRetentionCountdown } from '../utils/time';
 import { getTelUrl } from '../utils/whatsapp';
+import { formatIQD, formatQuantity } from '../utils/warehouse';
 import { WhatsAppPreviewModal } from './WhatsAppPreviewModal';
 import { TaskEditModal, TaskModalMode, TaskEditPayload } from './TaskEditModal';
 import {
@@ -20,6 +21,7 @@ import {
   Play,
   Filter,
   X,
+  Package,
 } from 'lucide-react';
 
 type ArchiveStatusFilter =
@@ -34,6 +36,7 @@ type ArchiveStatusFilter =
 interface Props {
   tasks: MaintenanceTask[];
   technicians: User[];
+  materialUsages?: MaterialUsageRecord[];
   whatsappTemplate?: string;
   onOpenWhatsAppTemplate?: () => void;
   onDeleteTask: (taskId: string) => Promise<void>;
@@ -57,6 +60,7 @@ const resolveArchiveTaskStatus = (
 export const ArchivePage: React.FC<Props> = ({
   tasks,
   technicians,
+  materialUsages = [],
   whatsappTemplate,
   onOpenWhatsAppTemplate,
   onDeleteTask,
@@ -533,6 +537,29 @@ export const ArchivePage: React.FC<Props> = ({
                     {task.completionNotes}
                   </div>
                 )}
+
+                {(() => {
+                  const taskUsages = materialUsages.filter((u) => u.taskId === task.id);
+                  if (taskUsages.length === 0) return null;
+                  return (
+                    <div className="mt-2 p-2.5 bg-indigo-50 dark:bg-indigo-950/25 border border-indigo-200 dark:border-indigo-500/30 rounded-xl text-xs space-y-1">
+                      <span className="text-indigo-700 dark:text-indigo-300 font-bold flex items-center gap-1">
+                        <Package className="w-3.5 h-3.5" />
+                        <span>المواد المصروفة ({taskUsages.length}):</span>
+                      </span>
+                      {taskUsages.map((u) => (
+                        <div key={u.id} className="flex items-center justify-between gap-2 text-[11px]">
+                          <span className="font-semibold text-slate-800 dark:text-slate-200">
+                            {u.materialName} × {formatQuantity(u.quantity)} {u.unit}
+                          </span>
+                          <span className="font-mono font-bold text-rose-700 dark:text-rose-400" dir="ltr">
+                            {u.billingType === 'free' ? 'مجاني' : `${formatIQD(u.totalAmount)} ${u.isSettled ? '(مصفّر)' : '(بالذمة)'}`}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  );
+                })()}
 
                 {/* Timestamps */}
                 <div className="mt-3 pt-3 border-t border-slate-200 dark:border-slate-800/80 grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">

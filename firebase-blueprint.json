@@ -63,7 +63,8 @@
         "phone": { "type": "string" },
         "specialty": { "type": "string" },
         "status": { "type": "string" },
-        "deductionBalance": { "type": "number" }
+        "deductionBalance": { "type": "number" },
+        "materialDebtBalance": { "type": "number" }
       },
       "required": ["id", "username", "password", "fullName", "role"]
     },
@@ -102,6 +103,88 @@
         "note": { "type": "string", "maxLength": 300 }
       },
       "required": ["id", "userId", "userName", "taskId", "taskNumber", "reason", "amount", "createdAt"]
+    },
+    "MaterialItem": {
+      "title": "MaterialItem",
+      "description": "Warehouse material item with stock quantity and IQD unit price",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string", "maxLength": 150 },
+        "unit": { "type": "string", "maxLength": 50 },
+        "stockQuantity": { "type": "number" },
+        "unitPrice": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["id", "name", "unit", "stockQuantity", "unitPrice", "createdAt", "updatedAt"]
+    },
+    "TechnicianMaterialStock": {
+      "title": "TechnicianMaterialStock",
+      "description": "Material custody inventory currently held by a technician",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "technicianId": { "type": "string" },
+        "technicianName": { "type": "string" },
+        "materialId": { "type": "string" },
+        "materialName": { "type": "string" },
+        "unit": { "type": "string" },
+        "unitPrice": { "type": "number" },
+        "quantity": { "type": "number" },
+        "totalReceived": { "type": "number" },
+        "totalUsed": { "type": "number" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["id", "technicianId", "technicianName", "materialId", "materialName", "unit", "unitPrice", "quantity", "updatedAt"]
+    },
+    "MaterialUsageRecord": {
+      "title": "MaterialUsageRecord",
+      "description": "Material consumed by a technician on a maintenance task with free or IQD sale pricing and settlement status",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "taskId": { "type": "string" },
+        "taskNumber": { "type": "string" },
+        "subscriberName": { "type": "string" },
+        "technicianId": { "type": "string" },
+        "technicianName": { "type": "string" },
+        "materialId": { "type": "string" },
+        "materialName": { "type": "string" },
+        "unit": { "type": "string" },
+        "quantity": { "type": "number" },
+        "referenceUnitPrice": { "type": "number" },
+        "billingType": { "type": "string", "enum": ["free", "paid"] },
+        "saleUnitPrice": { "type": "number" },
+        "totalAmount": { "type": "number" },
+        "isSettled": { "type": "boolean" },
+        "settledAt": { "type": "string" },
+        "settledBy": { "type": "string" },
+        "note": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["id", "taskId", "taskNumber", "technicianId", "technicianName", "materialId", "materialName", "quantity", "billingType", "totalAmount", "isSettled", "createdAt"]
+    },
+    "MaterialTransferRecord": {
+      "title": "MaterialTransferRecord",
+      "description": "Audit log of warehouse stock issues to technicians, returns, and IQD debt settlements",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "type": { "type": "string", "enum": ["issue_to_tech", "return_to_warehouse", "debt_settlement"] },
+        "technicianId": { "type": "string" },
+        "technicianName": { "type": "string" },
+        "materialId": { "type": "string" },
+        "materialName": { "type": "string" },
+        "unit": { "type": "string" },
+        "quantity": { "type": "number" },
+        "amountCleared": { "type": "number" },
+        "performedBy": { "type": "string" },
+        "note": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["id", "type", "technicianId", "technicianName", "performedBy", "createdAt"]
     }
   },
   "firestore": {
@@ -120,6 +203,22 @@
     "/deductions/{deductionId}": {
       "schema": "DeductionRecord",
       "description": "Collection of technician delay deduction records"
+    },
+    "/materials/{materialId}": {
+      "schema": "MaterialItem",
+      "description": "Collection of warehouse materials and IQD prices"
+    },
+    "/technician_inventory/{stockId}": {
+      "schema": "TechnicianMaterialStock",
+      "description": "Collection of materials held in technician custody"
+    },
+    "/material_usages/{usageId}": {
+      "schema": "MaterialUsageRecord",
+      "description": "Collection of material consumptions on tasks and IQD debt liability"
+    },
+    "/material_transfers/{transferId}": {
+      "schema": "MaterialTransferRecord",
+      "description": "Audit log of warehouse transfers and debt settlements"
     }
   }
 }

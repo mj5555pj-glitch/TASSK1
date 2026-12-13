@@ -11,6 +11,7 @@ export interface User {
   specialty?: string;
   status: 'available' | 'busy' | 'offline';
   deductionBalance?: number; // Strictly employee deduction balance only
+  materialDebtBalance?: number; // Total unsettled IQD amount owed by technician for consumed materials
 }
 
 // Exactly the 4 required types
@@ -64,7 +65,7 @@ export interface MaintenanceTask {
   completionDeductionAmount?: number;
 }
 
-export type PageView = 'dispatch' | 'monitoring' | 'technician_queue' | 'archive';
+export type PageView = 'dispatch' | 'monitoring' | 'evaluation' | 'warehouse' | 'technician_queue' | 'archive';
 
 export interface CleanupLog {
   timestamp: string;
@@ -104,3 +105,70 @@ export interface DeductionRecord {
   createdAt: string;
   note?: string;
 }
+
+export interface MaterialItem {
+  id: string;
+  name: string;
+  unit: string;
+  stockQuantity: number;
+  unitPrice: number; // IQD
+  notes?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface TechnicianMaterialStock {
+  id: string;
+  technicianId: string;
+  technicianName: string;
+  materialId: string;
+  materialName: string;
+  unit: string;
+  unitPrice: number; // Reference warehouse price in IQD
+  quantity: number;
+  totalReceived: number;
+  totalUsed: number;
+  updatedAt: string;
+}
+
+export type MaterialBillingType = 'free' | 'paid';
+
+export interface MaterialUsageRecord {
+  id: string;
+  taskId: string;
+  taskNumber: string;
+  subscriberName: string;
+  technicianId: string;
+  technicianName: string;
+  materialId: string;
+  materialName: string;
+  unit: string;
+  quantity: number;
+  referenceUnitPrice: number;
+  billingType: MaterialBillingType;
+  saleUnitPrice: number;
+  totalAmount: number; // IQD amount owed (0 if free)
+  isSettled: boolean;
+  settledAt?: string | null;
+  settledBy?: string;
+  note?: string;
+  createdAt: string;
+}
+
+export type MaterialTransferType = 'issue_to_tech' | 'return_to_warehouse' | 'debt_settlement';
+
+export interface MaterialTransferRecord {
+  id: string;
+  type: MaterialTransferType;
+  technicianId: string;
+  technicianName: string;
+  materialId?: string;
+  materialName?: string;
+  unit?: string;
+  quantity?: number;
+  amountCleared?: number;
+  performedBy: string;
+  note?: string;
+  createdAt: string;
+}
+

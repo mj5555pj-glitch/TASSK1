@@ -12,7 +12,9 @@ import {
   Wallet,
   Settings,
   ChevronDown,
-  ChevronLeft
+  ChevronLeft,
+  Package,
+  Trophy
 } from 'lucide-react';
 import { PWAInstallButton } from './PWAInstallButton';
 import { ThemeToggleButton } from './ThemeToggleButton';
@@ -229,6 +231,37 @@ export const Navbar: React.FC<Props> = ({
               <button
                 onClick={() => {
                   setSettingsOpen(false);
+                  onPageChange('evaluation');
+                }}
+                className={`flex items-center gap-1.5 px-2 lg:px-3 py-1.5 rounded-lg font-bold transition-all whitespace-nowrap ${
+                  currentPage === 'evaluation'
+                    ? 'bg-blue-600 text-white shadow-sm'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-white dark:hover:bg-slate-800'
+                }`}
+              >
+                <Trophy className={`w-3.5 h-3.5 shrink-0 ${currentPage === 'evaluation' ? 'text-amber-200' : 'text-amber-600 dark:text-amber-400'}`} />
+                <span className="xl:hidden">التقييم</span>
+                <span className="hidden xl:inline">تقييم الفنيين</span>
+              </button>
+
+              <button
+                onClick={() => {
+                  setSettingsOpen(false);
+                  onPageChange('warehouse');
+                }}
+                className={`flex items-center gap-1.5 px-2 lg:px-3 py-1.5 rounded-lg font-bold transition-all whitespace-nowrap ${
+                  currentPage === 'warehouse'
+                    ? 'bg-blue-600 text-white shadow-sm'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-white dark:hover:bg-slate-800'
+                }`}
+              >
+                <Package className={`w-3.5 h-3.5 shrink-0 ${currentPage === 'warehouse' ? 'text-white' : 'text-indigo-600 dark:text-indigo-400'}`} />
+                <span>المخزن</span>
+              </button>
+
+              <button
+                onClick={() => {
+                  setSettingsOpen(false);
                   onPageChange('archive');
                 }}
                 className={`flex items-center gap-1.5 px-2 lg:px-3 py-1.5 rounded-lg font-bold transition-all whitespace-nowrap ${
@@ -312,15 +345,15 @@ export const Navbar: React.FC<Props> = ({
           </div>
         </div>
 
-        {/* Mobile Sub-Navigation Bar for Manager - 4 clean columns */}
+        {/* Mobile Sub-Navigation Bar for Manager - 6 clean columns */}
         {isManager && (
-          <div className="grid grid-cols-4 gap-1.5 sm:hidden border-t border-slate-200 dark:border-slate-800/80 py-1.5 text-[11px] w-full">
+          <div className="grid grid-cols-6 gap-1 sm:hidden border-t border-slate-200 dark:border-slate-800/80 py-1.5 text-[10px] w-full">
             <button
               onClick={() => {
                 setSettingsOpen(false);
                 onPageChange('dispatch');
               }}
-              className={`flex flex-col items-center justify-center py-1 px-1 rounded-lg transition-all ${
+              className={`flex flex-col items-center justify-center py-1 px-0.5 rounded-lg transition-all ${
                 currentPage === 'dispatch' ? 'bg-blue-600 text-white font-bold' : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
@@ -332,7 +365,7 @@ export const Navbar: React.FC<Props> = ({
                 setSettingsOpen(false);
                 onPageChange('monitoring');
               }}
-              className={`flex flex-col items-center justify-center py-1 px-1 rounded-lg transition-all relative ${
+              className={`flex flex-col items-center justify-center py-1 px-0.5 rounded-lg transition-all relative ${
                 currentPage === 'monitoring' ? 'bg-blue-600 text-white font-bold' : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
@@ -347,9 +380,33 @@ export const Navbar: React.FC<Props> = ({
             <button
               onClick={() => {
                 setSettingsOpen(false);
+                onPageChange('evaluation');
+              }}
+              className={`flex flex-col items-center justify-center py-1 px-0.5 rounded-lg transition-all ${
+                currentPage === 'evaluation' ? 'bg-blue-600 text-white font-bold' : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              <Trophy className="w-3.5 h-3.5 mb-0.5" />
+              <span className="truncate w-full text-center">التقييم</span>
+            </button>
+            <button
+              onClick={() => {
+                setSettingsOpen(false);
+                onPageChange('warehouse');
+              }}
+              className={`flex flex-col items-center justify-center py-1 px-0.5 rounded-lg transition-all ${
+                currentPage === 'warehouse' ? 'bg-blue-600 text-white font-bold' : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              <Package className="w-3.5 h-3.5 mb-0.5" />
+              <span className="truncate w-full text-center">المخزن</span>
+            </button>
+            <button
+              onClick={() => {
+                setSettingsOpen(false);
                 onPageChange('archive');
               }}
-              className={`flex flex-col items-center justify-center py-1 px-1 rounded-lg transition-all ${
+              className={`flex flex-col items-center justify-center py-1 px-0.5 rounded-lg transition-all ${
                 currentPage === 'archive' ? 'bg-blue-600 text-white font-bold' : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
               }`}
             >

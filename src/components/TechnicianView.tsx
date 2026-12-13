@@ -1,5 +1,13 @@
-import React, { useState, useEffect } from 'react';
-import { User, MaintenanceTask, DeductionSettings, DeductionRecord } from '../types';
+import React, { useState, useEffect, useMemo } from 'react';
+import {
+  User,
+  MaintenanceTask,
+  DeductionSettings,
+  DeductionRecord,
+  TechnicianMaterialStock,
+  MaterialUsageRecord,
+  MaterialBillingType,
+} from '../types';
 import { 
   formatArabicDateTime, 
   formatDigitalTimer, 
@@ -12,6 +20,9 @@ import {
   getDeductionReasonLabel, 
   isTaskSecondaryOrExempt 
 } from '../utils/deductions';
+import { formatIQD, formatQuantity } from '../utils/warehouse';
+import { evaluateSingleTechnician } from '../utils/evaluation';
+import { TechnicianOwnEvaluationCard } from './TechnicianEvaluationSection';
 import { WhatsAppPreviewModal } from './WhatsAppPreviewModal';
 import { NotificationSettingsBanner } from './NotificationSettingsBanner';
 import { 
@@ -35,35 +46,54 @@ import {
   Wallet,
   ChevronDown,
   ChevronUp,
-  XCircle
+  XCircle,
+  Package,
+  Coins,
+  Ban,
+  AlertCircle
 } from 'lucide-react';
 
 interface Props {
   technician: User;
+  allTechnicians?: User[];
   tasks: MaintenanceTask[];
   whatsappTemplate?: string;
   deductionSettings?: DeductionSettings;
   deductionRecords?: DeductionRecord[];
+  technicianStocks?: TechnicianMaterialStock[];
+  materialUsages?: MaterialUsageRecord[];
   onAcceptTask: (taskId: string) => Promise<void>;
   onPauseTask: (task: MaintenanceTask, pauseReason?: string) => Promise<void>;
   onSuspendTask: (task: MaintenanceTask, suspendReason?: string) => Promise<void>;
   onResumeTask: (taskId: string) => Promise<void>;
   onRejectTask: (task: MaintenanceTask, rejectReason: string) => Promise<void>;
   onCompleteTask: (task: MaintenanceTask, notes?: string) => Promise<void>;
+  onConsumeMaterialOnTask?: (params: {
+    task: MaintenanceTask;
+    materialId: string;
+    quantity: number;
+    billingType: MaterialBillingType;
+    totalAmountIqd: number;
+    note?: string;
+  }) => Promise<void>;
 }
 
 export const TechnicianView: React.FC<Props> = ({
   technician,
+  allTechnicians = [],
   tasks,
   whatsappTemplate,
   deductionSettings = DEFAULT_DEDUCTION_SETTINGS,
   deductionRecords = [],
+  technicianStocks = [],
+  materialUsages = [],
   onAcceptTask,
   onPauseTask,
   onSuspendTask,
   onResumeTask,
   onRejectTask,
   onCompleteTask,
+  onConsumeMaterialOnTask,
 }) => {
   const [activeTab, setActiveTab] = useState<'broadcast' | 'pending' | 'in_progress' | 'paused' | 'suspended' | 'rejected' | 'completed' | 'all'>('broadcast');
   const [deductionListCollapsed, setDeductionListCollapsed] = useState(false);
@@ -77,6 +107,14 @@ export const TechnicianView: React.FC<Props> = ({
   const [rejectingTaskId, setRejectingTaskId] = useState<string | null>(null);
   const [rejectReason, setRejectReason] = useState('');
   const [rejectError, setRejectError] = useState<string | null>(null);
+  const [custodyExpanded, setCustodyExpanded] = useState(false);
+  const [consumingTaskId, setConsumingTaskId] = useState<string | null>(null);
+  const [consumeMaterialId, setConsumeMaterialId] = useState('');
+  const [consumeQty, setConsumeQty] = useState('1');
+  const [consumeBillingType, setConsumeBillingType] = useState<MaterialBillingType>('paid');
+  const [consumeAmountIqd, setConsumeAmountIqd] = useState('0');
+  const [consumeNote, setConsumeNote] = useState('');
+  const [consumeError, setConsumeError] = useState<string | null>(null);
   const [currentTime, setCurrentTime] = useState(Date.now());
   const [actionLoading, setActionLoading] = useState(false);
 
@@ -85,6 +123,11 @@ export const TechnicianView: React.FC<Props> = ({
     const timer = setInterval(() => setCurrentTime(Date.now()), 1000);
     return () => clearInterval(timer);
   }, []);
+
+  const ownPerformance = useMemo(
+    () => evaluateSingleTechnician(technician, allTechnicians, tasks, deductionSettings),
+    [technician, allTechnicians, tasks, deductionSettings]
+  );
 
   // 1. Tasks broadcast to ALL technicians (unclaimed)
   const broadcastTasks = tasks.filter(
@@ -280,6 +323,101 @@ export const TechnicianView: React.FC<Props> = ({
     }
   };
 
+  const myStocks = technicianStocks.filter((s) => s.technicianId === technician.id);
+  const availableStocks = myStocks.filter((s) => (Number(s.quantity) || 0) > 0);
+  const myMaterialUsages = materialUsages.filter((u) => u.technicianId === technician.id);
+  const myUnsettledUsages = myMaterialUsages.filter(
+    (u) => u.billingType === 'paid' && !u.isSettled && (Number(u.totalAmount) || 0) > 0
+  );
+  const myMaterialDebt = Math.max(
+    typeof technician.materialDebtBalance === 'number' ? technician.materialDebtBalance : 0,
+    myUnsettledUsages.reduce((sum, u) => sum + (Number(u.totalAmount) || 0), 0)
+  );
+
+  const handleStartConsumeMaterial = (taskId: string) => {
+    setConsumingTaskId(taskId);
+    setCompletingTaskId(null);
+    setPausingTaskId(null);
+    setSuspendingTaskId(null);
+    setRejectingTaskId(null);
+    setConsumeError(null);
+    setConsumeNote('');
+    setConsumeBillingType('paid');
+
+    const firstStock = availableStocks[0];
+    if (firstStock) {
+      setConsumeMaterialId(firstStock.id ? firstStock.materialId : '');
+      setConsumeQty('1');
+      setConsumeAmountIqd(String(Math.round(firstStock.unitPrice || 0)));
+    } else {
+      setConsumeMaterialId('');
+      setConsumeQty('1');
+      setConsumeAmountIqd('0');
+    }
+  };
+
+  const handleSelectConsumeMaterial = (materialId: string) => {
+    setConsumeMaterialId(materialId);
+    setConsumeError(null);
+    const st = availableStocks.find((s) => s.materialId === materialId);
+    const qtyNum = Math.max(0, Number(consumeQty) || 1);
+    if (st) {
+      setConsumeAmountIqd(String(Math.round((st.unitPrice || 0) * qtyNum)));
+    }
+  };
+
+  const handleChangeConsumeQty = (val: string) => {
+    setConsumeQty(val);
+    setConsumeError(null);
+    const st = availableStocks.find((s) => s.materialId === consumeMaterialId);
+    const qtyNum = Number(val);
+    if (st && !isNaN(qtyNum) && qtyNum > 0) {
+      setConsumeAmountIqd(String(Math.round((st.unitPrice || 0) * qtyNum)));
+    }
+  };
+
+  const handleConfirmConsumeMaterial = async (task: MaintenanceTask) => {
+    if (!onConsumeMaterialOnTask) return;
+    setConsumeError(null);
+
+    const st = availableStocks.find((s) => s.materialId === consumeMaterialId);
+    if (!st) {
+      setConsumeError('يرجى اختيار مادة متوفرة في عهدتك.');
+      return;
+    }
+
+    const qtyNum = Number(consumeQty);
+    if (isNaN(qtyNum) || qtyNum <= 0 || qtyNum > st.quantity) {
+      setConsumeError(`يرجى إدخال كمية صحيحة (المتوفر لديك: ${formatQuantity(st.quantity)} ${st.unit}).`);
+      return;
+    }
+
+    const amountNum = consumeBillingType === 'free' ? 0 : Math.round(Number(consumeAmountIqd) || 0);
+    if (consumeBillingType === 'paid' && amountNum <= 0) {
+      setConsumeError('يرجى إدخال سعر البيع بالدينار العراقي أكبر من صفر أو اختيار "مجاني".');
+      return;
+    }
+
+    try {
+      setActionLoading(true);
+      await onConsumeMaterialOnTask({
+        task,
+        materialId: st.materialId,
+        quantity: qtyNum,
+        billingType: consumeBillingType,
+        totalAmountIqd: amountNum,
+        note: consumeNote,
+      });
+      setConsumingTaskId(null);
+      setConsumeNote('');
+      setConsumeError(null);
+    } catch (err) {
+      setConsumeError(err instanceof Error ? err.message : 'تعذر تسجيل صرف المادة.');
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
   const getTaskTypeBadge = (type: string) => {
     switch (type) {
       case 'صيانة':
@@ -363,6 +501,12 @@ export const TechnicianView: React.FC<Props> = ({
 
       {/* Push Notification Setup & Test Banner */}
       <NotificationSettingsBanner />
+
+      {/* تقييم أداء الفني (بناءً على عدد الطلبات المنجزة وسرعة الإنجاز) */}
+      <TechnicianOwnEvaluationCard
+        evaluation={ownPerformance.evaluation}
+        totalTechnicians={ownPerformance.totalTechnicians}
+      />
 
       {/* رصيد الخصومات ونسب الخصم وتفاصيل أسباب الخصم الخاص بالموظف */}
       {(() => {
@@ -530,6 +674,142 @@ export const TechnicianView: React.FC<Props> = ({
           </div>
         );
       })()}
+
+      {/* عهدة المواد من المخزن والذمة المالية بالدينار العراقي */}
+      <div
+        className={`rounded-2xl border p-4 sm:p-5 shadow-sm dark:shadow-lg transition-all space-y-3 ${
+          myMaterialDebt > 0
+            ? 'bg-white dark:bg-slate-900 border-indigo-300 dark:border-indigo-500/40'
+            : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800'
+        }`}
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-indigo-50 dark:bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-500/30 flex items-center justify-center shrink-0">
+              <Package className="w-5 h-5" />
+            </div>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="text-sm sm:text-base font-bold text-slate-900 dark:text-white">
+                  مواد المخزن بعهدتي والذمة المالية
+                </span>
+                <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-500/30">
+                  {availableStocks.length} صنف متوفر لدي
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
+                المواد المستلمة من المخزن للصرف على المهام — المبالغ المباعة تبقى في ذمتك حتى تصفيرها من المدير
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 self-end sm:self-center flex-wrap">
+            <div
+              className={`px-3.5 py-2 rounded-xl border text-xs sm:text-sm font-black tabular-nums ${
+                myMaterialDebt > 0
+                  ? 'bg-rose-50 dark:bg-rose-500/15 border-rose-200 dark:border-rose-500/35 text-rose-700 dark:text-rose-300'
+                  : 'bg-emerald-50 dark:bg-emerald-500/10 border-emerald-200 dark:border-emerald-500/25 text-emerald-700 dark:text-emerald-300'
+              }`}
+              dir="ltr"
+            >
+              الذمة: {formatIQD(myMaterialDebt)}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setCustodyExpanded((prev) => !prev)}
+              className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold flex items-center gap-1 border border-slate-200 dark:border-slate-700 cursor-pointer"
+            >
+              <span>{custodyExpanded ? 'إخفاء المواد والسجل' : `عرض المواد (${availableStocks.length})`}</span>
+              {custodyExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+            </button>
+          </div>
+        </div>
+
+        {custodyExpanded && (
+          <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-4">
+            {/* Available custody items */}
+            <div className="space-y-2">
+              <div className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                المواد المتوفرة في عهدتك ({availableStocks.length}):
+              </div>
+              {availableStocks.length === 0 ? (
+                <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 text-xs text-slate-500 text-center">
+                  لا توجد مواد مستلمة في عهدتك حالياً.
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                  {availableStocks.map((st) => (
+                    <div
+                      key={st.id}
+                      className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-indigo-200 dark:border-indigo-500/25 flex items-center justify-between gap-2 text-xs"
+                    >
+                      <div>
+                        <div className="font-bold text-slate-900 dark:text-white">{st.materialName}</div>
+                        <div className="text-[11px] text-emerald-700 dark:text-emerald-400 font-semibold">
+                          سعر المخزن: {formatIQD(st.unitPrice)} / {st.unit}
+                        </div>
+                      </div>
+                      <span className="px-2.5 py-1 rounded-lg bg-indigo-100 dark:bg-indigo-500/20 text-indigo-800 dark:text-indigo-300 font-black shrink-0">
+                        {formatQuantity(st.quantity)} {st.unit}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Unsettled & Recent material usages */}
+            {myMaterialUsages.length > 0 && (
+              <div className="space-y-2">
+                <div className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                  سجل المواد المصروفة على المهام ({myMaterialUsages.length}):
+                </div>
+                <div className="space-y-1.5 max-h-52 overflow-y-auto">
+                  {myMaterialUsages.slice(0, 20).map((u) => (
+                    <div
+                      key={u.id}
+                      className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs"
+                    >
+                      <div>
+                        <span className="font-bold text-slate-900 dark:text-white">
+                          {u.materialName} ({formatQuantity(u.quantity)} {u.unit})
+                        </span>
+                        <span className="text-slate-500 mx-1.5">·</span>
+                        <span className="font-mono text-blue-600 dark:text-blue-400" dir="ltr">{u.taskNumber}</span>
+                        <span className="text-slate-500 mx-1.5">·</span>
+                        <span className="text-slate-600 dark:text-slate-400">{u.subscriberName}</span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        {u.billingType === 'free' ? (
+                          <span className="px-2 py-0.5 rounded-md bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold text-[11px]">
+                            مجاني
+                          </span>
+                        ) : (
+                          <>
+                            <span className="font-mono font-black text-rose-700 dark:text-rose-400" dir="ltr">
+                              {formatIQD(u.totalAmount)}
+                            </span>
+                            <span
+                              className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
+                                u.isSettled
+                                  ? 'bg-emerald-100 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300'
+                                  : 'bg-rose-100 dark:bg-rose-500/20 text-rose-700 dark:text-rose-300'
+                              }`}
+                            >
+                              {u.isSettled ? 'تم التصفير' : 'في الذمة'}
+                            </span>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
 
       {/* بطاقة جديدة في حساب الفني للمهام المرسلة للكل */}
       <div className="bg-white dark:bg-slate-900 border-2 border-emerald-300 dark:border-emerald-500/40 rounded-2xl p-4 sm:p-5 shadow-sm dark:shadow-xl space-y-3.5">
@@ -1096,6 +1376,38 @@ export const TechnicianView: React.FC<Props> = ({
                     </div>
                   )}
 
+                  {/* المواد المصروفة على هذه المهمة */}
+                  {(() => {
+                    const taskUsages = materialUsages.filter((u) => u.taskId === task.id);
+                    if (taskUsages.length === 0) return null;
+                    return (
+                      <div className="mt-2 p-2.5 rounded-xl bg-indigo-50 dark:bg-indigo-950/25 border border-indigo-200 dark:border-indigo-500/30 text-xs space-y-1.5">
+                        <span className="font-bold text-indigo-800 dark:text-indigo-300 flex items-center gap-1.5">
+                          <Package className="w-3.5 h-3.5" />
+                          <span>المواد المصروفة على المهمة ({taskUsages.length}):</span>
+                        </span>
+                        <div className="space-y-1">
+                          {taskUsages.map((u) => (
+                            <div key={u.id} className="flex items-center justify-between gap-2 text-[11px] bg-white/80 dark:bg-slate-900/70 px-2.5 py-1.5 rounded-lg border border-indigo-100 dark:border-indigo-500/20">
+                              <span className="font-bold text-slate-800 dark:text-slate-200">
+                                {u.materialName} × {formatQuantity(u.quantity)} {u.unit}
+                              </span>
+                              {u.billingType === 'free' ? (
+                                <span className="px-2 py-0.5 rounded bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold text-[10px]">
+                                  مجاني
+                                </span>
+                              ) : (
+                                <span className="font-mono font-black text-rose-700 dark:text-rose-400" dir="ltr">
+                                  {formatIQD(u.totalAmount)} {u.isSettled ? '(مصفّر)' : '(بالذمة)'}
+                                </span>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })()}
+
                   {/* توثيق الأوقات: وقت الإرسال، وقت القبول، وقت الانتهاء، والوقت المستغرق */}
                   <div className="mt-3.5 pt-3 border-t border-slate-200 dark:border-slate-800/80 grid grid-cols-2 gap-2 text-[11px]">
                     <div>
@@ -1340,58 +1652,258 @@ export const TechnicianView: React.FC<Props> = ({
                             </button>
                           </div>
                         </div>
+                      ) : consumingTaskId === task.id ? (
+                        <div className="space-y-2.5 p-3 bg-indigo-50 dark:bg-indigo-950/25 border border-indigo-200 dark:border-indigo-500/40 rounded-xl">
+                          <div className="flex items-center justify-between">
+                            <span className="text-xs font-bold text-indigo-900 dark:text-indigo-200 flex items-center gap-1.5">
+                              <Package className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+                              <span>صرف مادة من عهدتك لهذه المهمة</span>
+                            </span>
+                          </div>
+
+                          {availableStocks.length === 0 ? (
+                            <div className="space-y-2">
+                              <p className="text-xs text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 p-2.5 rounded-lg border border-amber-200 dark:border-amber-500/30 font-semibold">
+                                لا توجد مواد متوفرة في عهدتك حالياً. اطلب من المدير تسليمك مواد من صفحة المخزن.
+                              </p>
+                              <button
+                                type="button"
+                                onClick={() => setConsumingTaskId(null)}
+                                className="w-full py-2 bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 text-xs font-bold rounded-lg"
+                              >
+                                إغلاق
+                              </button>
+                            </div>
+                          ) : (
+                            <>
+                              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                                <div className="sm:col-span-2">
+                                  <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
+                                    المادة:
+                                  </label>
+                                  <select
+                                    value={consumeMaterialId}
+                                    onChange={(e) => handleSelectConsumeMaterial(e.target.value)}
+                                    className="w-full p-2 bg-white dark:bg-slate-900 border border-indigo-300 dark:border-indigo-500/40 rounded-lg text-xs text-slate-900 dark:text-white"
+                                  >
+                                    {availableStocks.map((st) => (
+                                      <option key={st.id} value={st.materialId}>
+                                        {st.materialName} (متوفر: {formatQuantity(st.quantity)} {st.unit} · {formatIQD(st.unitPrice)})
+                                      </option>
+                                    ))}
+                                  </select>
+                                </div>
+
+                                <div>
+                                  <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
+                                    الكمية:
+                                  </label>
+                                  <input
+                                    type="number"
+                                    min="0.01"
+                                    step="any"
+                                    max={availableStocks.find((s) => s.materialId === consumeMaterialId)?.quantity ?? undefined}
+                                    value={consumeQty}
+                                    onChange={(e) => handleChangeConsumeQty(e.target.value)}
+                                    dir="ltr"
+                                    className="w-full p-2 bg-white dark:bg-slate-900 border border-indigo-300 dark:border-indigo-500/40 rounded-lg text-xs font-mono font-bold text-slate-900 dark:text-white"
+                                  />
+                                </div>
+                              </div>
+
+                              {/* Free vs Paid IQD Selection */}
+                              <div className="space-y-1.5">
+                                <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300">
+                                  تحديد سعر البيع للمشترك:
+                                </label>
+                                <div className="grid grid-cols-2 gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setConsumeBillingType('free');
+                                      setConsumeError(null);
+                                    }}
+                                    className={`py-2 px-3 rounded-lg text-xs font-bold border flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                                      consumeBillingType === 'free'
+                                        ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-950 border-slate-900'
+                                        : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700'
+                                    }`}
+                                  >
+                                    <Ban className="w-3.5 h-3.5" />
+                                    <span>مجاني (0 د.ع)</span>
+                                  </button>
+
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setConsumeBillingType('paid');
+                                      setConsumeError(null);
+                                    }}
+                                    className={`py-2 px-3 rounded-lg text-xs font-bold border flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                                      consumeBillingType === 'paid'
+                                        ? 'bg-emerald-600 text-white border-emerald-500 shadow-sm'
+                                        : 'bg-white dark:bg-slate-900 text-emerald-700 dark:text-emerald-300 border-emerald-300 dark:border-emerald-500/40'
+                                    }`}
+                                  >
+                                    <Coins className="w-3.5 h-3.5" />
+                                    <span>بمبلغ بالدينار العراقي</span>
+                                  </button>
+                                </div>
+                              </div>
+
+                              {consumeBillingType === 'paid' && (
+                                <div className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-emerald-300 dark:border-emerald-500/40 space-y-1.5">
+                                  <div className="flex items-center justify-between text-[11px]">
+                                    <label className="font-bold text-emerald-800 dark:text-emerald-300">
+                                      المبلغ بالدينار العراقي (د.ع):
+                                    </label>
+                                    {(() => {
+                                      const st = availableStocks.find((s) => s.materialId === consumeMaterialId);
+                                      if (!st) return null;
+                                      const refTotal = Math.round((st.unitPrice || 0) * (Number(consumeQty) || 0));
+                                      return (
+                                        <span className="text-slate-500 dark:text-slate-400">
+                                          سعر المخزن: {formatIQD(refTotal)}
+                                        </span>
+                                      );
+                                    })()}
+                                  </div>
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    step="250"
+                                    value={consumeAmountIqd}
+                                    onChange={(e) => {
+                                      setConsumeAmountIqd(e.target.value);
+                                      setConsumeError(null);
+                                    }}
+                                    dir="ltr"
+                                    className="w-full p-2 bg-slate-50 dark:bg-slate-950 border border-emerald-300 dark:border-emerald-500/40 rounded-lg text-xs font-mono font-black text-emerald-700 dark:text-emerald-400"
+                                  />
+                                  <p className="text-[10px] text-rose-700 dark:text-rose-400 font-bold">
+                                    يبقى هذا المبلغ في ذمتك المالية حتى يتم تصفيره من قبل المدير.
+                                  </p>
+                                </div>
+                              )}
+
+                              <input
+                                type="text"
+                                maxLength={300}
+                                value={consumeNote}
+                                onChange={(e) => setConsumeNote(e.target.value)}
+                                placeholder="ملاحظة صرف المادة (اختياري)..."
+                                className="w-full p-2 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-xs text-slate-900 dark:text-white"
+                              />
+
+                              {consumeError && (
+                                <div className="text-[11px] text-rose-600 dark:text-rose-400 font-bold flex items-center gap-1">
+                                  <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                                  <span>{consumeError}</span>
+                                </div>
+                              )}
+
+                              <div className="flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  disabled={actionLoading}
+                                  onClick={() => handleConfirmConsumeMaterial(task)}
+                                  className="flex-1 py-2 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold rounded-lg transition-colors flex items-center justify-center gap-1.5 disabled:opacity-50 cursor-pointer"
+                                >
+                                  <Check className="w-3.5 h-3.5" />
+                                  <span>تأكيد صرف المادة</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setConsumingTaskId(null);
+                                    setConsumeError(null);
+                                  }}
+                                  className="px-3 py-2 bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 text-xs font-medium rounded-lg cursor-pointer"
+                                >
+                                  إلغاء
+                                </button>
+                              </div>
+                            </>
+                          )}
+                        </div>
                       ) : (isPaused || isSuspended) ? (
-                        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
-                          <button
-                            type="button"
-                            disabled={actionLoading}
-                            onClick={() => handleResume(task.id)}
-                            className="flex-1 py-2.5 px-4 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-2 shadow-md disabled:opacity-50"
-                          >
-                            <PlayCircle className="w-4 h-4" />
-                            <span>استئناف العمل على المهمة</span>
-                          </button>
-                          <button
-                            type="button"
-                            disabled={actionLoading}
-                            onClick={() => handleStartComplete(task.id)}
-                            className="py-2.5 px-3 bg-blue-50 dark:bg-blue-600/20 hover:bg-blue-600 text-blue-700 dark:text-blue-300 hover:text-white border border-blue-200 dark:border-blue-500/30 text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-1.5 disabled:opacity-50"
-                          >
-                            <CheckCircle2 className="w-4 h-4" />
-                            <span>إتمام المهمة</span>
-                          </button>
+                        <div className="space-y-2">
+                          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={actionLoading}
+                              onClick={() => handleResume(task.id)}
+                              className="flex-1 py-2.5 px-4 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-2 shadow-md disabled:opacity-50"
+                            >
+                              <PlayCircle className="w-4 h-4" />
+                              <span>استئناف العمل على المهمة</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={actionLoading}
+                              onClick={() => handleStartComplete(task.id)}
+                              className="py-2.5 px-3 bg-blue-50 dark:bg-blue-600/20 hover:bg-blue-600 text-blue-700 dark:text-blue-300 hover:text-white border border-blue-200 dark:border-blue-500/30 text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-1.5 disabled:opacity-50"
+                            >
+                              <CheckCircle2 className="w-4 h-4" />
+                              <span>إتمام المهمة</span>
+                            </button>
+                          </div>
+                          {onConsumeMaterialOnTask && (
+                            <button
+                              type="button"
+                              disabled={actionLoading}
+                              onClick={() => handleStartConsumeMaterial(task.id)}
+                              className="w-full py-2 px-3 bg-indigo-50 dark:bg-indigo-500/15 hover:bg-indigo-600 text-indigo-700 dark:text-indigo-300 hover:text-white border border-indigo-200 dark:border-indigo-500/30 text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-1.5 disabled:opacity-50 cursor-pointer"
+                            >
+                              <Package className="w-4 h-4 shrink-0" />
+                              <span>صرف مادة من المخزن للمهمة</span>
+                            </button>
+                          )}
                         </div>
                       ) : (
-                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                          <button
-                            type="button"
-                            disabled={actionLoading}
-                            onClick={() => handleStartComplete(task.id)}
-                            className="py-2.5 px-3 bg-blue-600 hover:bg-blue-500 active:bg-blue-700 text-white text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-1.5 shadow-md disabled:opacity-50"
-                          >
-                            <CheckCircle2 className="w-4 h-4 shrink-0" />
-                            <span>إتمام المهمة</span>
-                          </button>
-                          <button
-                            type="button"
-                            disabled={actionLoading}
-                            onClick={() => handleStartPause(task.id)}
-                            className="py-2.5 px-3 bg-yellow-50 dark:bg-yellow-500/15 hover:bg-yellow-500 text-yellow-800 dark:text-yellow-300 hover:text-slate-950 border border-yellow-300 dark:border-yellow-500/30 text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-1.5 disabled:opacity-50"
-                            title="إيقاف المهمة مؤقتاً مع حفظ الوقت"
-                          >
-                            <Pause className="w-4 h-4 shrink-0" />
-                            <span>إيقاف مؤقت</span>
-                          </button>
-                          <button
-                            type="button"
-                            disabled={actionLoading}
-                            onClick={() => handleStartSuspend(task.id)}
-                            className="py-2.5 px-3 bg-orange-50 dark:bg-orange-500/15 hover:bg-orange-500 text-orange-700 dark:text-orange-300 hover:text-slate-950 border border-orange-200 dark:border-orange-500/30 text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-1.5 disabled:opacity-50"
-                            title="تعليق المهمة ونقلها إلى قائمة المهام المعلقة"
-                          >
-                            <PauseCircle className="w-4 h-4 shrink-0" />
-                            <span>تعليق المهمة</span>
-                          </button>
+                        <div className="space-y-2">
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                            <button
+                              type="button"
+                              disabled={actionLoading}
+                              onClick={() => handleStartComplete(task.id)}
+                              className="py-2.5 px-3 bg-blue-600 hover:bg-blue-500 active:bg-blue-700 text-white text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-1.5 shadow-md disabled:opacity-50"
+                            >
+                              <CheckCircle2 className="w-4 h-4 shrink-0" />
+                              <span>إتمام المهمة</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={actionLoading}
+                              onClick={() => handleStartPause(task.id)}
+                              className="py-2.5 px-3 bg-yellow-50 dark:bg-yellow-500/15 hover:bg-yellow-500 text-yellow-800 dark:text-yellow-300 hover:text-slate-950 border border-yellow-300 dark:border-yellow-500/30 text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-1.5 disabled:opacity-50"
+                              title="إيقاف المهمة مؤقتاً مع حفظ الوقت"
+                            >
+                              <Pause className="w-4 h-4 shrink-0" />
+                              <span>إيقاف مؤقت</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={actionLoading}
+                              onClick={() => handleStartSuspend(task.id)}
+                              className="py-2.5 px-3 bg-orange-50 dark:bg-orange-500/15 hover:bg-orange-500 text-orange-700 dark:text-orange-300 hover:text-slate-950 border border-orange-200 dark:border-orange-500/30 text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-1.5 disabled:opacity-50"
+                              title="تعليق المهمة ونقلها إلى قائمة المهام المعلقة"
+                            >
+                              <PauseCircle className="w-4 h-4 shrink-0" />
+                              <span>تعليق المهمة</span>
+                            </button>
+                          </div>
+                          {onConsumeMaterialOnTask && (
+                            <button
+                              type="button"
+                              disabled={actionLoading}
+                              onClick={() => handleStartConsumeMaterial(task.id)}
+                              className="w-full py-2 px-3 bg-indigo-50 dark:bg-indigo-500/15 hover:bg-indigo-600 text-indigo-700 dark:text-indigo-300 hover:text-white border border-indigo-200 dark:border-indigo-500/30 text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-1.5 disabled:opacity-50 cursor-pointer"
+                            >
+                              <Package className="w-4 h-4 shrink-0" />
+                              <span>صرف مادة من المخزن للمهمة</span>
+                            </button>
+                          )}
                         </div>
                       )}
                     </>

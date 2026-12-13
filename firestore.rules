@@ -21,6 +21,26 @@ service cloud.firestore {
       allow read, write: if true;
     }
 
+    // Warehouse materials catalog & stock
+    match /materials/{materialId} {
+      allow read, write: if true;
+    }
+
+    // Technician custody inventory
+    match /technician_inventory/{stockId} {
+      allow read, write: if true;
+    }
+
+    // Task material consumption and IQD liability ledger
+    match /material_usages/{usageId} {
+      allow read, write: if true;
+    }
+
+    // Warehouse transfer and debt settlement audit log
+    match /material_transfers/{transferId} {
+      allow read, write: if true;
+    }
+
     match /{document=**} {
       allow read, write: if false;
     }
