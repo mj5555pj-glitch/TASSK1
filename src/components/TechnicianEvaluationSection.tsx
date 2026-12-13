@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Award, CheckCircle2, ChevronDown, ChevronUp, Clock, Gauge, Star, Trophy, Zap } from 'lucide-react';
+import { Award, Calendar, CheckCircle2, ChevronDown, ChevronUp, Clock, Filter, Gauge, Star, Trophy, Zap } from 'lucide-react';
 import { RatingTone, TechnicianEvaluation } from '../utils/evaluation';
 
 function getToneClasses(tone: RatingTone) {
@@ -285,7 +285,7 @@ export const TechnicianOwnEvaluationCard: React.FC<TechnicianOwnCardProps> = ({
           <div className="min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
               <span className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
-                تقييم أدائك الوظيفي
+                تقييم أدائك الأسبوعي
               </span>
               <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold border ${tone.badge}`}>
                 {evaluation.ratingLabel}
@@ -295,9 +295,13 @@ export const TechnicianOwnEvaluationCard: React.FC<TechnicianOwnCardProps> = ({
                   الترتيب #{evaluation.rank} من {totalTechnicians}
                 </span>
               )}
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-500/30">
+                <Calendar className="w-3 h-3" />
+                <span>{evaluation.weekLabel}</span>
+              </span>
             </div>
             <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
-              تقييم مباشر يعتمد على عدد الطلبات المنجزة وسرعة إنجازك للمهام
+              يتجدد التقييم كل يوم أحد · المهام المقفولة بأقل من 5 دقائق لا تُحتسب كمهمة ولا في وقت الإنجاز
             </p>
           </div>
         </div>
@@ -325,7 +329,7 @@ export const TechnicianOwnEvaluationCard: React.FC<TechnicianOwnCardProps> = ({
         <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-3">
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
             <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
-              <span className="text-[11px] text-slate-500 dark:text-slate-400 block mb-0.5">الطلبات المنجزة</span>
+              <span className="text-[11px] text-slate-500 dark:text-slate-400 block mb-0.5">الطلبات المحتسبة</span>
               <span className="text-base font-black text-emerald-700 dark:text-emerald-400 tabular-nums">
                 {evaluation.completedCount} طلب
               </span>
@@ -386,6 +390,14 @@ export const TechnicianOwnEvaluationCard: React.FC<TechnicianOwnCardProps> = ({
               </div>
             </div>
           </div>
+          {evaluation.excludedUnder5MinCount > 0 && (
+            <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-500/30 text-xs text-amber-800 dark:text-amber-300">
+              <span className="flex items-center gap-1.5 font-semibold">
+                <Filter className="w-3.5 h-3.5 shrink-0" />
+                <span>تم استبعاد {evaluation.excludedUnder5MinCount} مهمة مقفولة بأقل من 5 دقائق من العدد ووقت الإنجاز</span>
+              </span>
+            </div>
+          )}
         </div>
       )}
     </div>

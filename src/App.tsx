@@ -12,7 +12,7 @@ import {
   MaterialBillingType,
   MaterialTransferRecord,
 } from './types';
-import { getUsers, getCurrentUser, setCurrentUser } from './utils/storage';
+import { getUsers, getCurrentUser, setCurrentUser, saveUsersCache } from './utils/storage';
 import { 
   subscribeToFirestoreTasks, 
   subscribeToFirestoreUsers,
@@ -524,11 +524,23 @@ export default function App() {
   // Technician Account Management (Manager actions)
   const handleSaveTechnician = async (tech: User) => {
     await saveUserToFirebase(tech);
+    setUsers((prev) => {
+      const next = prev.some((u) => u.id === tech.id)
+        ? prev.map((u) => (u.id === tech.id ? tech : u))
+        : [...prev, tech];
+      saveUsersCache(next);
+      return next;
+    });
     playSuccessSound();
   };
 
   const handleDeleteTechnician = async (techId: string) => {
     await deleteUserFromFirebase(techId);
+    setUsers((prev) => {
+      const next = prev.filter((u) => u.id !== techId);
+      saveUsersCache(next);
+      return next;
+    });
     playSuccessSound();
   };
 
@@ -537,6 +549,14 @@ export default function App() {
     await saveUserToFirebase(updatedManager);
     setLoggedUser(updatedManager);
     setCurrentUser(updatedManager);
+    currentUserRef.current = updatedManager;
+    setUsers((prev) => {
+      const next = prev.some((u) => u.id === updatedManager.id)
+        ? prev.map((u) => (u.id === updatedManager.id ? updatedManager : u))
+        : [updatedManager, ...prev];
+      saveUsersCache(next);
+      return next;
+    });
     playSuccessSound();
   };
 

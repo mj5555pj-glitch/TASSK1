@@ -100,6 +100,20 @@ export function getUsers(): User[] {
 }
 
 /**
+ * Persist synced users list into localStorage cache
+ */
+export function saveUsersCache(users: User[]): void {
+  try {
+    const cleaned = users.filter((u) => !isDemoTechnicianUser(u));
+    if (cleaned.length > 0) {
+      localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(cleaned));
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+/**
  * Get currently logged-in user
  */
 export function getCurrentUser(): User | null {

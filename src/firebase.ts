@@ -5,6 +5,7 @@ import {
   doc, 
   setDoc, 
   getDocs, 
+  getDocsFromServer,
   getDocFromServer,
   onSnapshot, 
   updateDoc, 
@@ -237,6 +238,49 @@ export async function addTaskToFirebase(taskData: {
 }
 
 const USERS_COLLECTION = 'users';
+let didCheckBootstrapManager = false;
+
+/**
+ * Safely checks Firestore server (never empty cache) and seeds default manager ONLY if no manager exists and user_admin doc does not exist.
+ */
+async function ensureBootstrapManagerExists(): Promise<import('./types').User | null> {
+  if (didCheckBootstrapManager) return null;
+  didCheckBootstrapManager = true;
+
+  try {
+    const { DEFAULT_USERS } = await import('./utils/storage');
+    if (DEFAULT_USERS.length === 0) return null;
+
+    const serverSnapshot = await getDocsFromServer(collection(db, USERS_COLLECTION));
+    let hasManagerOnServer = false;
+    serverSnapshot.forEach((docSnap) => {
+      const data = docSnap.data() as Partial<import('./types').User>;
+      if (data.role === 'manager' || docSnap.id === 'user_admin') {
+        hasManagerOnServer = true;
+      }
+    });
+
+    if (hasManagerOnServer) {
+      return null;
+    }
+
+    const adminRef = doc(db, USERS_COLLECTION, DEFAULT_USERS[0].id);
+    const created = await runTransaction(db, async (tx) => {
+      const snap = await tx.get(adminRef);
+      if (!snap.exists()) {
+        tx.set(adminRef, DEFAULT_USERS[0]);
+        return true;
+      }
+      return false;
+    });
+
+    return created ? DEFAULT_USERS[0] : null;
+  } catch (err) {
+    console.warn('Bootstrap manager server check skipped:', err);
+    didCheckBootstrapManager = false;
+    return null;
+  }
+}
 
 /**
  * Permanently purge any leftover demo technician accounts from Firestore
@@ -272,19 +316,19 @@ export function subscribeToFirestoreUsers(
   return onSnapshot(
     usersRef,
     async (snapshot) => {
-      const { DEFAULT_USERS } = await import('./utils/storage');
+      const { getUsers, saveUsersCache } = await import('./utils/storage');
 
       if (snapshot.empty) {
-        // Seed manager bootstrap account only (no demo technicians)
-        onUpdate(DEFAULT_USERS);
-
-        try {
-          for (const u of DEFAULT_USERS) {
-            await setDoc(doc(db, USERS_COLLECTION, u.id), u);
+        // Never overwrite Firestore from an empty local cache snapshot
+        if (!snapshot.metadata.fromCache) {
+          const seeded = await ensureBootstrapManagerExists();
+          if (seeded) {
+            saveUsersCache([seeded]);
+            onUpdate([seeded]);
+            return;
           }
-        } catch (e) {
-          console.warn('Could not seed default manager to Firestore:', e);
         }
+        onUpdate(getUsers());
         return;
       }
 
@@ -304,19 +348,25 @@ export function subscribeToFirestoreUsers(
         users.push(userData);
       });
 
-      // Always guarantee at least one manager account exists
+      // Only verify bootstrap manager on server-confirmed snapshots if no manager exists
       const hasManager = users.some((u) => u.role === 'manager' || u.id === 'user_admin');
-      if (!hasManager && DEFAULT_USERS.length > 0) {
-        users.unshift(DEFAULT_USERS[0]);
-        setDoc(doc(db, USERS_COLLECTION, DEFAULT_USERS[0].id), DEFAULT_USERS[0]).catch(() => {});
+      if (!hasManager && !snapshot.metadata.fromCache) {
+        const seeded = await ensureBootstrapManagerExists();
+        if (seeded && !users.some((u) => u.id === seeded.id)) {
+          users.unshift(seeded);
+        }
       }
 
+      if (users.length > 0) {
+        saveUsersCache(users);
+      }
       onUpdate(users);
     },
     (error) => {
       console.error('Firestore users onSnapshot error:', error);
-      import('./utils/storage').then(({ DEFAULT_USERS }) => {
-        onUpdate(DEFAULT_USERS);
+      // Fallback to cached users (never overwrite modified manager with DEFAULT_USERS)
+      import('./utils/storage').then(({ getUsers }) => {
+        onUpdate(getUsers());
       });
       if (onError) onError(error);
       handleFirestoreError(error, OperationType.GET, USERS_COLLECTION);
@@ -329,7 +379,10 @@ export function subscribeToFirestoreUsers(
  */
 export async function saveUserToFirebase(user: import('./types').User): Promise<void> {
   try {
-    await setDoc(doc(db, USERS_COLLECTION, user.id), user, { merge: true });
+    const cleanUser = Object.fromEntries(
+      Object.entries(user).filter(([, value]) => value !== undefined)
+    );
+    await setDoc(doc(db, USERS_COLLECTION, user.id), cleanUser, { merge: true });
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `${USERS_COLLECTION}/${user.id}`);
     throw error;

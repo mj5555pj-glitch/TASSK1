@@ -406,7 +406,7 @@ export const TechniciansManagementModal: React.FC<Props> = ({
                       <div className="flex items-center gap-3 text-[11px] text-slate-600 dark:text-slate-400 flex-wrap">
                         <span className="inline-flex items-center gap-1">
                           <CheckCircle2 className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
-                          <span>المنجزة: <strong className="text-slate-800 dark:text-slate-200 tabular-nums">{evalData.completedCount}</strong></span>
+                          <span>محتسبة هذا الأسبوع: <strong className="text-slate-800 dark:text-slate-200 tabular-nums">{evalData.completedCount}</strong></span>
                         </span>
                         <span className="inline-flex items-center gap-1">
                           <Clock className="w-3 h-3 text-blue-600 dark:text-blue-400" />

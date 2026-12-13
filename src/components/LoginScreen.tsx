@@ -24,13 +24,16 @@ export const LoginScreen: React.FC<Props> = ({ users, onLogin, theme, onToggleTh
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
 
-  // Pool of all users: combined Firestore users + DEFAULT_USERS
+  // Pool of all users: use Firestore users; only add DEFAULT_USERS fallback if no manager exists
   const pool = [...users];
-  DEFAULT_USERS.forEach((def) => {
-    if (!pool.some((u) => u.username.toLowerCase() === def.username.toLowerCase())) {
-      pool.push(def);
-    }
-  });
+  const hasManagerInUsers = pool.some((u) => u.role === 'manager' || u.id === 'user_admin');
+  if (!hasManagerInUsers) {
+    DEFAULT_USERS.forEach((def) => {
+      if (!pool.some((u) => u.id === def.id || u.username.toLowerCase() === def.username.toLowerCase())) {
+        pool.push(def);
+      }
+    });
+  }
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();

@@ -1,8 +1,8 @@
-import React, { useMemo, useState } from 'react';
-import { Award, CheckCircle2, Clock, Search, Trophy, Users, Zap } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Award, Calendar, CheckCircle2, Clock, Filter, Search, Trophy, Users, Zap } from 'lucide-react';
 import { DeductionSettings, MaintenanceTask, User } from '../types';
 import { DEFAULT_DEDUCTION_SETTINGS } from '../utils/deductions';
-import { evaluateAllTechnicians } from '../utils/evaluation';
+import { evaluateAllTechnicians, getCurrentEvaluationWeekWindow } from '../utils/evaluation';
 import { StarRatingRow } from './TechnicianEvaluationSection';
 
 interface Props {
@@ -17,10 +17,23 @@ export const EvaluationPage: React.FC<Props> = ({
   deductionSettings = DEFAULT_DEDUCTION_SETTINGS,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  // تحديث تلقائي كل دقيقة لضمان بدء التقييم من جديد عند دخول يوم الأحد
+  useEffect(() => {
+    const interval = setInterval(() => setNowMs(Date.now()), 60000);
+    return () => clearInterval(interval);
+  }, []);
+
+  const referenceDate = useMemo(() => new Date(nowMs), [nowMs]);
+  const weekWindow = useMemo(
+    () => getCurrentEvaluationWeekWindow(referenceDate),
+    [referenceDate]
+  );
 
   const evaluations = useMemo(
-    () => evaluateAllTechnicians(technicians, tasks, deductionSettings),
-    [technicians, tasks, deductionSettings]
+    () => evaluateAllTechnicians(technicians, tasks, deductionSettings, referenceDate),
+    [technicians, tasks, deductionSettings, referenceDate]
   );
 
   const filteredEvaluations = useMemo(() => {
@@ -36,6 +49,7 @@ export const EvaluationPage: React.FC<Props> = ({
 
   const topTech = evaluations.find((e) => e.completedCount > 0) || null;
   const totalCompletedByTeam = evaluations.reduce((sum, e) => sum + e.completedCount, 0);
+  const totalExcludedUnder5Min = evaluations.reduce((sum, e) => sum + e.excludedUnder5MinCount, 0);
   const targetMinutes = Math.max(
     10,
     deductionSettings?.completionDelayMinutes || DEFAULT_DEDUCTION_SETTINGS.completionDelayMinutes
@@ -85,12 +99,12 @@ export const EvaluationPage: React.FC<Props> = ({
 
   return (
     <div className="space-y-6" dir="rtl">
-      {/* ملخص التقييم العام للفريق */}
+      {/* ملخص التقييم الأسبوعي العام للفريق */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         <div className="bg-white dark:bg-slate-900 border border-amber-200 dark:border-amber-500/30 rounded-2xl p-4 shadow-sm flex items-center justify-between gap-3">
           <div className="min-w-0">
             <span className="text-xs font-bold text-amber-800 dark:text-amber-300 block mb-0.5 truncate">
-              أفضل فني أداءً
+              أفضل فني هذا الأسبوع
             </span>
             <div className="text-sm sm:text-base font-black text-slate-900 dark:text-white truncate">
               {topTech ? topTech.technicianName : 'لا يوجد بعد'}
@@ -107,13 +121,15 @@ export const EvaluationPage: React.FC<Props> = ({
         <div className="bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-500/30 rounded-2xl p-4 shadow-sm flex items-center justify-between gap-3">
           <div className="min-w-0">
             <span className="text-xs font-bold text-emerald-800 dark:text-emerald-300 block mb-0.5 truncate">
-              إجمالي الطلبات المنجزة
+              الطلبات المحتسبة هذا الأسبوع
             </span>
             <div className="text-xl sm:text-2xl font-black text-emerald-600 dark:text-emerald-400 tabular-nums">
               {totalCompletedByTeam} <span className="text-xs font-normal text-slate-500">طلب</span>
             </div>
             <span className="text-[11px] text-slate-500 dark:text-slate-400 block mt-0.5 truncate">
-              مجموع إنجاز الفنيين
+              {totalExcludedUnder5Min > 0
+                ? `مستبعد (<5 د): ${totalExcludedUnder5Min}`
+                : 'بمدة 5 دقائق فأكثر'}
             </span>
           </div>
           <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-emerald-50 dark:bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-500/20 flex items-center justify-center shrink-0">
@@ -130,7 +146,7 @@ export const EvaluationPage: React.FC<Props> = ({
               {targetMinutes} <span className="text-xs font-normal text-slate-500">دقيقة</span>
             </div>
             <span className="text-[11px] text-slate-500 dark:text-slate-400 block mt-0.5 truncate">
-              معيار احتساب السرعة
+              تُستبعد المهام أقل من 5 دقائق
             </span>
           </div>
           <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-blue-50 dark:bg-blue-500/15 text-blue-600 dark:text-blue-400 border border-blue-200 dark:border-blue-500/20 flex items-center justify-center shrink-0">
@@ -147,7 +163,7 @@ export const EvaluationPage: React.FC<Props> = ({
               {evaluations.length} <span className="text-xs font-normal text-slate-500">فني</span>
             </div>
             <span className="text-[11px] text-slate-500 dark:text-slate-400 block mt-0.5 truncate">
-              50% للإنجاز · 50% للسرعة
+              يتجدد التقييم كل يوم أحد
             </span>
           </div>
           <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-indigo-50 dark:bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-500/20 flex items-center justify-center shrink-0">
@@ -156,7 +172,7 @@ export const EvaluationPage: React.FC<Props> = ({
         </div>
       </div>
 
-      {/* شريط البحث وشرح معايير التقييم */}
+      {/* شريط البحث وشرح معايير التقييم الأسبوعي */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-xs space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
@@ -164,11 +180,17 @@ export const EvaluationPage: React.FC<Props> = ({
               <Trophy className="w-5 h-5" />
             </div>
             <div>
-              <h1 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
-                تقييم وترتيب الفنيين (عدد الطلبات المنجزة وسرعة الإنجاز)
-              </h1>
-              <p className="text-[11px] text-slate-600 dark:text-slate-400">
-                تقييم مباشر من 100 نقطة: 50 نقطة لعدد الطلبات المنجزة و50 نقطة لسرعة الإنجاز الفعلي
+              <div className="flex items-center gap-2 flex-wrap">
+                <h1 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
+                  تقييم الفنيين الأسبوعي (عدد الطلبات وسرعة الإنجاز)
+                </h1>
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg text-[11px] font-bold bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-500/30">
+                  <Calendar className="w-3 h-3" />
+                  <span>{weekWindow.weekLabel}</span>
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
+                يبدأ التقييم من جديد كل يوم أحد · المهام التي يُقفلها الفني بأقل من 5 دقائق لا تُحتسب كمهمة ولا تُحتسب وقت إنجاز
               </p>
             </div>
           </div>
@@ -253,7 +275,7 @@ export const EvaluationPage: React.FC<Props> = ({
                     <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
                       <div className="flex items-center gap-1 text-[11px] text-slate-500 dark:text-slate-400 mb-0.5">
                         <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                        <span>الطلبات المنجزة</span>
+                        <span>الطلبات المحتسبة</span>
                       </div>
                       <div className="text-base font-black text-slate-900 dark:text-white tabular-nums">
                         {ev.completedCount} <span className="text-[11px] font-semibold text-slate-500">طلب</span>
@@ -270,6 +292,16 @@ export const EvaluationPage: React.FC<Props> = ({
                       </div>
                     </div>
                   </div>
+
+                  {ev.excludedUnder5MinCount > 0 && (
+                    <div className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-500/30 text-[11px] text-amber-800 dark:text-amber-300">
+                      <span className="flex items-center gap-1 font-semibold">
+                        <Filter className="w-3 h-3 shrink-0" />
+                        <span>مهام مقفولة بأقل من 5 دقائق (غير محتسبة)</span>
+                      </span>
+                      <span className="font-black tabular-nums">{ev.excludedUnder5MinCount}</span>
+                    </div>
+                  )}
 
                   {/* Progress Bars */}
                   <div className="space-y-2.5 pt-1 text-xs">
