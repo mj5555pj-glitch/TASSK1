@@ -333,6 +333,17 @@ export const TechnicianView: React.FC<Props> = ({
     typeof technician.materialDebtBalance === 'number' ? technician.materialDebtBalance : 0,
     myUnsettledUsages.reduce((sum, u) => sum + (Number(u.totalAmount) || 0), 0)
   );
+  const myAllCollectionTasks = completedTasks.filter(
+    (t) => (Number(t.collectionAmount) || 0) > 0
+  );
+  const myUnsettledCollectionTasks = myAllCollectionTasks.filter(
+    (t) => !t.collectionSettled
+  );
+  const myTaskCollectionDebt = myUnsettledCollectionTasks.reduce(
+    (sum, t) => sum + (Number(t.collectionAmount) || 0),
+    0
+  );
+  const myTotalFinancialDebt = myMaterialDebt + myTaskCollectionDebt;
 
   const handleStartConsumeMaterial = (taskId: string) => {
     setConsumingTaskId(taskId);
@@ -675,11 +686,11 @@ export const TechnicianView: React.FC<Props> = ({
         );
       })()}
 
-      {/* عهدة المواد من المخزن والذمة المالية بالدينار العراقي */}
+      {/* عهدة المواد من المخزن ومبالغ تحصيل المهام والذمة المالية بالدينار العراقي */}
       <div
         className={`rounded-2xl border p-4 sm:p-5 shadow-sm dark:shadow-lg transition-all space-y-3 ${
-          myMaterialDebt > 0
-            ? 'bg-white dark:bg-slate-900 border-indigo-300 dark:border-indigo-500/40'
+          myTotalFinancialDebt > 0
+            ? 'bg-white dark:bg-slate-900 border-rose-300 dark:border-rose-500/40'
             : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800'
         }`}
       >
@@ -691,28 +702,47 @@ export const TechnicianView: React.FC<Props> = ({
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
                 <span className="text-sm sm:text-base font-bold text-slate-900 dark:text-white">
-                  مواد المخزن بعهدتي والذمة المالية
+                  الذمة المالية وعهدة المخزن
                 </span>
                 <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-500/30">
-                  {availableStocks.length} صنف متوفر لدي
+                  {availableStocks.length} مادة متوفرة
                 </span>
+                {myUnsettledCollectionTasks.length > 0 && (
+                  <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-50 dark:bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-500/30">
+                    {myUnsettledCollectionTasks.length} مهمة تحصيل غير مصفرة
+                  </span>
+                )}
               </div>
               <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
-                المواد المستلمة من المخزن للصرف على المهام — المبالغ المباعة تبقى في ذمتك حتى تصفيرها من المدير
+                مبالغ التحصيل من المشتركين وقيمة المواد المباعة تبقى في ذمتك حتى تصفيرها من المدير
               </p>
+              {myTotalFinancialDebt > 0 && (
+                <div className="flex flex-wrap items-center gap-2 mt-1.5 text-[11px] font-bold">
+                  {myTaskCollectionDebt > 0 && (
+                    <span className="px-2 py-0.5 rounded-md bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-500/30">
+                      ذمة تحصيل المهام: {formatIQD(myTaskCollectionDebt)}
+                    </span>
+                  )}
+                  {myMaterialDebt > 0 && (
+                    <span className="px-2 py-0.5 rounded-md bg-indigo-50 dark:bg-indigo-950/40 text-indigo-800 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-500/30">
+                      ذمة مواد المخزن: {formatIQD(myMaterialDebt)}
+                    </span>
+                  )}
+                </div>
+              )}
             </div>
           </div>
 
           <div className="flex items-center gap-2 self-end sm:self-center flex-wrap">
             <div
               className={`px-3.5 py-2 rounded-xl border text-xs sm:text-sm font-black tabular-nums ${
-                myMaterialDebt > 0
+                myTotalFinancialDebt > 0
                   ? 'bg-rose-50 dark:bg-rose-500/15 border-rose-200 dark:border-rose-500/35 text-rose-700 dark:text-rose-300'
                   : 'bg-emerald-50 dark:bg-emerald-500/10 border-emerald-200 dark:border-emerald-500/25 text-emerald-700 dark:text-emerald-300'
               }`}
               dir="ltr"
             >
-              الذمة: {formatIQD(myMaterialDebt)}
+              إجمالي الذمة: {formatIQD(myTotalFinancialDebt)}
             </div>
 
             <button
@@ -720,7 +750,11 @@ export const TechnicianView: React.FC<Props> = ({
               onClick={() => setCustodyExpanded((prev) => !prev)}
               className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold flex items-center gap-1 border border-slate-200 dark:border-slate-700 cursor-pointer"
             >
-              <span>{custodyExpanded ? 'إخفاء المواد والسجل' : `عرض المواد (${availableStocks.length})`}</span>
+              <span>
+                {custodyExpanded
+                  ? 'إخفاء التفاصيل'
+                  : `التفاصيل (${availableStocks.length + myUnsettledCollectionTasks.length})`}
+              </span>
               {custodyExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
             </button>
           </div>
@@ -728,6 +762,55 @@ export const TechnicianView: React.FC<Props> = ({
 
         {custodyExpanded && (
           <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-4">
+            {/* Task subscriber collection amounts owed */}
+            {myAllCollectionTasks.length > 0 && (
+              <div className="space-y-2">
+                <div className="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+                  <Coins className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+                  <span>سجل مبالغ التحصيل من المشتركين ({myAllCollectionTasks.length}):</span>
+                </div>
+                <div className="space-y-1.5 max-h-52 overflow-y-auto">
+                  {myAllCollectionTasks.slice(0, 20).map((t) => (
+                    <div
+                      key={t.id}
+                      className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs"
+                    >
+                      <div>
+                        <span className="font-mono font-bold text-blue-600 dark:text-blue-400" dir="ltr">
+                          {t.taskNumber}
+                        </span>
+                        <span className="text-slate-500 mx-1.5">·</span>
+                        <span className="font-bold text-slate-900 dark:text-white">{t.subscriberName}</span>
+                        <span className="text-slate-500 mx-1.5">·</span>
+                        <span className="text-[11px] text-slate-500 dark:text-slate-400">{t.taskType}</span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={`font-mono font-black ${
+                            t.collectionSettled
+                              ? 'text-emerald-700 dark:text-emerald-400'
+                              : 'text-rose-700 dark:text-rose-400'
+                          }`}
+                          dir="ltr"
+                        >
+                          {formatIQD(t.collectionAmount || 0)}
+                        </span>
+                        <span
+                          className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
+                            t.collectionSettled
+                              ? 'bg-emerald-100 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300'
+                              : 'bg-rose-100 dark:bg-rose-500/20 text-rose-700 dark:text-rose-300'
+                          }`}
+                        >
+                          {t.collectionSettled ? 'تم التصفير' : 'بذمتك للمدير'}
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
             {/* Available custody items */}
             <div className="space-y-2">
               <div className="text-xs font-bold text-slate-700 dark:text-slate-300">
@@ -877,6 +960,18 @@ export const TechnicianView: React.FC<Props> = ({
                     <span className="text-slate-700 dark:text-slate-300 font-medium">{formatArabicDateTime(task.createdAt)}</span>
                   </div>
                 </div>
+
+                {(Number(task.collectionAmount) || 0) > 0 && (
+                  <div className="p-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/35 border border-emerald-300 dark:border-emerald-500/40 flex items-center justify-between gap-2 text-xs">
+                    <span className="font-bold text-emerald-800 dark:text-emerald-300 flex items-center gap-1.5">
+                      <Coins className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                      <span>المبلغ المطلوب تحصيله من المشترك:</span>
+                    </span>
+                    <span className="font-mono font-black text-emerald-700 dark:text-emerald-300" dir="ltr">
+                      {formatIQD(task.collectionAmount || 0)}
+                    </span>
+                  </div>
+                )}
 
                 {/* زر أخذ المهمة أو رفضها مع سبب إجباري */}
                 {rejectingTaskId === `broadcast_${task.id}` ? (
@@ -1234,6 +1329,83 @@ export const TechnicianView: React.FC<Props> = ({
                       </span>
                     )}
                   </div>
+
+                  {/* المبلغ المطلوب تحصيله من المشترك */}
+                  {(() => {
+                    const collectAmt = Math.max(0, Number(task.collectionAmount) || 0);
+                    if (collectAmt <= 0) return null;
+
+                    if (isRejected) {
+                      return (
+                        <div className="mt-2.5 p-2.5 rounded-xl bg-slate-100 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 flex items-center justify-between gap-2 text-xs">
+                          <span className="text-slate-600 dark:text-slate-400 font-semibold flex items-center gap-1.5">
+                            <Coins className="w-4 h-4 text-slate-400 shrink-0" />
+                            <span>تحصيل المشترك (مغلقة/غير محتسب):</span>
+                          </span>
+                          <span className="font-mono font-bold text-slate-500 line-through" dir="ltr">
+                            {formatIQD(collectAmt)}
+                          </span>
+                        </div>
+                      );
+                    }
+
+                    if (isCompleted && task.collectionSettled) {
+                      return (
+                        <div className="mt-2.5 p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-300 dark:border-emerald-500/40 flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <div>
+                            <div className="font-bold text-emerald-800 dark:text-emerald-300 flex items-center gap-1.5">
+                              <Coins className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                              <span>تحصيل من المشترك — تم التصفير من المدير ✓</span>
+                            </div>
+                            {task.collectionSettledAt && (
+                              <span className="text-[10px] text-emerald-700/80 dark:text-emerald-300/80 block mt-0.5">
+                                بواسطة {task.collectionSettledBy || 'المدير'} بتاريخ {formatArabicDateTime(task.collectionSettledAt)}
+                              </span>
+                            )}
+                          </div>
+                          <span className="font-mono font-black text-emerald-700 dark:text-emerald-300 bg-white/80 dark:bg-slate-900 px-2.5 py-1 rounded-lg border border-emerald-200 dark:border-emerald-500/30" dir="ltr">
+                            {formatIQD(collectAmt)}
+                          </span>
+                        </div>
+                      );
+                    }
+
+                    if (isCompleted) {
+                      return (
+                        <div className="mt-2.5 p-3 rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-300 dark:border-rose-500/40 flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <div>
+                            <div className="font-bold text-rose-800 dark:text-rose-300 flex items-center gap-1.5">
+                              <Coins className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
+                              <span>مبلغ محصّل بذمتك للمدير</span>
+                            </div>
+                            <span className="text-[10px] text-rose-700/90 dark:text-rose-300/85 block mt-0.5">
+                              يبقى في ذمتك لحين تصفيره من قبل المدير
+                            </span>
+                          </div>
+                          <span className="font-mono font-black text-rose-700 dark:text-rose-300 bg-white/80 dark:bg-slate-900 px-2.5 py-1 rounded-lg border border-rose-200 dark:border-rose-500/30" dir="ltr">
+                            {formatIQD(collectAmt)}
+                          </span>
+                        </div>
+                      );
+                    }
+
+                    return (
+                      <div className="mt-2.5 p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-300 dark:border-emerald-500/40 flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <div>
+                          <div className="font-bold text-emerald-900 dark:text-emerald-200 flex items-center gap-1.5">
+                            <Coins className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                            <span>المبلغ المطلوب تحصيله من المشترك:</span>
+                          </div>
+                          <span className="text-[10px] text-emerald-700 dark:text-emerald-300/85 block mt-0.5">
+                            يبقى المبلغ بذمتك عند إتمام المهمة لحين التصفير من المدير
+                          </span>
+                        </div>
+                        <span className="font-mono font-black text-sm text-emerald-800 dark:text-emerald-200 bg-white/90 dark:bg-slate-900 px-3 py-1 rounded-lg border border-emerald-300 dark:border-emerald-500/40" dir="ltr">
+                          {formatIQD(collectAmt)}
+                        </span>
+                      </div>
+                    );
+                  })()}
 
                   {isPending ? (
                     <div className="mt-2.5 p-3.5 sm:p-4 rounded-xl bg-amber-50/70 dark:bg-slate-950/80 border border-amber-200 dark:border-amber-500/30 space-y-2">

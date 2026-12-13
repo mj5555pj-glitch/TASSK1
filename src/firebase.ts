@@ -196,11 +196,13 @@ export async function addTaskToFirebase(taskData: {
   createdBy: string;
   deductionExempt?: boolean;
   deductionExemptReason?: string;
+  collectionAmount?: number;
 }): Promise<MaintenanceTask> {
   const now = new Date();
   const randomNum = Math.floor(1000 + Math.random() * 9000);
   const taskId = `tsk_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
   const isBroadcast = taskData.assignedToId === 'all' || !taskData.assignedToId;
+  const cleanCollectionAmount = Math.max(0, Math.round(Number(taskData.collectionAmount) || 0));
 
   const newTask: MaintenanceTask = {
     id: taskId,
@@ -226,6 +228,10 @@ export async function addTaskToFirebase(taskData: {
     acceptDeductionAmount: 0,
     completionDeductionApplied: false,
     completionDeductionAmount: 0,
+    collectionAmount: cleanCollectionAmount,
+    collectionSettled: false,
+    collectionSettledAt: null,
+    collectionSettledBy: '',
   };
 
   try {
@@ -619,11 +625,16 @@ export async function resendExistingTaskInFirebase(
     assignedToName: string;
     deductionExempt?: boolean;
     deductionExemptReason?: string;
+    collectionAmount?: number;
   }
 ): Promise<void> {
   const now = new Date();
   const nowIso = now.toISOString();
   const isBroadcast = overrides.assignedToId === 'all' || !overrides.assignedToId;
+  const cleanCollectionAmount = Math.max(
+    0,
+    Math.round(Number(overrides.collectionAmount ?? task.collectionAmount) || 0)
+  );
 
   try {
     const taskDocRef = doc(db, TASKS_COLLECTION, task.id);
@@ -660,6 +671,10 @@ export async function resendExistingTaskInFirebase(
       acceptDeductionAmount: 0,
       completionDeductionApplied: false,
       completionDeductionAmount: 0,
+      collectionAmount: cleanCollectionAmount,
+      collectionSettled: false,
+      collectionSettledAt: null,
+      collectionSettledBy: '',
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `${TASKS_COLLECTION}/${task.id}`);
@@ -1593,6 +1608,120 @@ export async function settleSingleMaterialUsageTransaction(params: {
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `${MATERIAL_USAGES_COLLECTION}/${params.usageId}`);
+    throw error;
+  }
+}
+
+/**
+ * Settle (clear) a single task's subscriber collection amount held by a technician
+ */
+export async function settleTaskCollectionInFirebase(params: {
+  taskId: string;
+  performedBy: string;
+}): Promise<number> {
+  const taskRef = doc(db, TASKS_COLLECTION, params.taskId);
+  const nowIso = new Date().toISOString();
+
+  try {
+    const cleared = await runTransaction(db, async (transaction) => {
+      const taskSnap = await transaction.get(taskRef);
+      if (!taskSnap.exists()) return 0;
+
+      const task = taskSnap.data() as MaintenanceTask;
+      const amount = Math.max(0, Math.round(Number(task.collectionAmount) || 0));
+      if (task.collectionSettled || amount <= 0) {
+        return 0;
+      }
+
+      transaction.update(taskRef, {
+        collectionSettled: true,
+        collectionSettledAt: nowIso,
+        collectionSettledBy: params.performedBy,
+      });
+
+      const transferId = `settle_tsk_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+      const transferRef = doc(db, MATERIAL_TRANSFERS_COLLECTION, transferId);
+      const transfer: MaterialTransferRecord = {
+        id: transferId,
+        type: 'debt_settlement',
+        technicianId: task.assignedToId || 'unknown',
+        technicianName: task.assignedToName || 'فني',
+        amountCleared: amount,
+        performedBy: params.performedBy,
+        note: `تصفير مبلغ تحصيل المهمة ${task.taskNumber} (${task.subscriberName})`,
+        createdAt: nowIso,
+      };
+      transaction.set(transferRef, transfer);
+
+      return amount;
+    });
+
+    return cleared;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `${TASKS_COLLECTION}/${params.taskId}`);
+    throw error;
+  }
+}
+
+/**
+ * Settle all unsettled task collection custody amounts for a specific technician
+ */
+export async function settleTechnicianCollectionsTransaction(params: {
+  technicianId: string;
+  technicianName: string;
+  taskIds: string[];
+  performedBy: string;
+  note?: string;
+}): Promise<number> {
+  if (params.taskIds.length === 0) return 0;
+  const nowIso = new Date().toISOString();
+
+  try {
+    const clearedTotal = await runTransaction(db, async (transaction) => {
+      const taskRefs = params.taskIds.map((id) => doc(db, TASKS_COLLECTION, id));
+      const taskSnaps = await Promise.all(taskRefs.map((r) => transaction.get(r)));
+
+      let total = 0;
+      const settledTaskNumbers: string[] = [];
+
+      taskSnaps.forEach((snap) => {
+        if (!snap.exists()) return;
+        const data = snap.data() as MaintenanceTask;
+        const amount = Math.max(0, Math.round(Number(data.collectionAmount) || 0));
+        const isCompleted = data.status === 'completed' || !!data.completedAt;
+        if (isCompleted && !data.collectionSettled && amount > 0) {
+          total += amount;
+          settledTaskNumbers.push(data.taskNumber);
+          transaction.update(snap.ref, {
+            collectionSettled: true,
+            collectionSettledAt: nowIso,
+            collectionSettledBy: params.performedBy,
+          });
+        }
+      });
+
+      if (total > 0) {
+        const transferId = `settle_cols_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+        const transferRef = doc(db, MATERIAL_TRANSFERS_COLLECTION, transferId);
+        const transfer: MaterialTransferRecord = {
+          id: transferId,
+          type: 'debt_settlement',
+          technicianId: params.technicianId,
+          technicianName: params.technicianName,
+          amountCleared: Math.round(total),
+          performedBy: params.performedBy,
+          note: (params.note || `تصفير مبالغ تحصيل المهام (${settledTaskNumbers.join('، ')})`).trim().slice(0, 300),
+          createdAt: nowIso,
+        };
+        transaction.set(transferRef, transfer);
+      }
+
+      return Math.round(total);
+    });
+
+    return clearedTotal;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `${TASKS_COLLECTION}/batch_settle`);
     throw error;
   }
 }

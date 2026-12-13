@@ -5,6 +5,7 @@ import {
   AllowedTaskType,
   TASK_TYPES,
 } from '../types';
+import { formatIQD } from '../utils/warehouse';
 import {
   X,
   Save,
@@ -17,6 +18,7 @@ import {
   Users,
   CheckCircle2,
   AlertCircle,
+  Coins,
 } from 'lucide-react';
 
 export type TaskModalMode = 'edit' | 'resend_existing' | 'resend_completed';
@@ -28,6 +30,7 @@ export interface TaskEditPayload {
   notes: string;
   assignedToId: string;
   assignedToName: string;
+  collectionAmount?: number;
 }
 
 interface Props {
@@ -59,6 +62,9 @@ export const TaskEditModal: React.FC<Props> = ({
   const [subscriberName, setSubscriberName] = useState(task.subscriberName);
   const [phone, setPhone] = useState(task.phone);
   const [notes, setNotes] = useState(task.notes || '');
+  const [collectionAmount, setCollectionAmount] = useState<string>(
+    task.collectionAmount && task.collectionAmount > 0 ? String(task.collectionAmount) : ''
+  );
 
   const initialIsAll = task.assignedToId === 'all' || !task.assignedToId;
   const [dispatchTarget, setDispatchTarget] = useState<'all' | 'specific'>(
@@ -122,6 +128,8 @@ export const TaskEditModal: React.FC<Props> = ({
       return;
     }
 
+    const parsedAmount = Math.max(0, Math.round(Number(collectionAmount) || 0));
+
     const payload: TaskEditPayload = {
       taskType,
       subscriberName: subscriberName.trim(),
@@ -129,6 +137,7 @@ export const TaskEditModal: React.FC<Props> = ({
       notes: notes.trim(),
       assignedToId: assignee.id,
       assignedToName: assignee.name,
+      collectionAmount: parsedAmount,
     };
 
     try {
@@ -382,6 +391,34 @@ export const TaskEditModal: React.FC<Props> = ({
                 </span>
               </label>
             )}
+          </div>
+
+          {/* Collection Amount (Optional IQD) */}
+          <div className="p-3 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-500/30 space-y-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="text-xs font-bold text-emerald-900 dark:text-emerald-200 flex items-center gap-1.5">
+                <Coins className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                <span>المبلغ المطلوب تحصيله من المشترك (د.ع) — اختياري:</span>
+              </label>
+              {(Number(collectionAmount) || 0) > 0 && (
+                <span className="px-2 py-0.5 rounded-md bg-emerald-600 text-white text-[11px] font-black tabular-nums" dir="ltr">
+                  {formatIQD(Math.round(Number(collectionAmount) || 0))}
+                </span>
+              )}
+            </div>
+            <input
+              type="number"
+              min="0"
+              step="250"
+              value={collectionAmount}
+              onChange={(e) => setCollectionAmount(e.target.value)}
+              dir="ltr"
+              placeholder="0 (بدون تحصيل)"
+              className="w-full px-3 py-2 bg-white dark:bg-slate-950 border border-emerald-300 dark:border-emerald-500/40 rounded-xl text-xs sm:text-sm font-mono font-bold text-emerald-800 dark:text-emerald-300 text-right placeholder:text-right placeholder:font-sans placeholder:font-normal focus:outline-none focus:border-emerald-500"
+            />
+            <p className="text-[10px] text-emerald-800/80 dark:text-emerald-300/80">
+              يظهر للفني عند استلام المهمة ويبقى بذمته عند الإتمام حتى تصفيره من المدير.
+            </p>
           </div>
 
           {/* Notes */}

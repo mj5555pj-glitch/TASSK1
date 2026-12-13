@@ -50,7 +50,9 @@ import {
   subscribeToMaterialTransfers,
   consumeMaterialOnTaskTransaction,
   settleTechnicianMaterialDebtTransaction,
-  settleSingleMaterialUsageTransaction
+  settleSingleMaterialUsageTransaction,
+  settleTaskCollectionInFirebase,
+  settleTechnicianCollectionsTransaction
 } from './firebase';
 import { playNewTaskAlertSound, playSuccessSound } from './utils/audio';
 import { sendDevicePushNotification, sendManagerOverdueNotification } from './utils/notifications';
@@ -415,6 +417,7 @@ export default function App() {
     notes: string;
     assignedToId: string;
     assignedToName: string;
+    collectionAmount?: number;
   }) => {
     if (!currentUser) return;
     const isSpecificTech = taskData.assignedToId && taskData.assignedToId !== 'all';
@@ -750,6 +753,27 @@ export default function App() {
     playSuccessSound();
   };
 
+  const handleSettleTaskCollection = async (taskId: string): Promise<number> => {
+    const cleared = await settleTaskCollectionInFirebase({
+      taskId,
+      performedBy: currentUser?.fullName || 'المدير',
+    });
+    playSuccessSound();
+    return cleared;
+  };
+
+  const handleSettleTechnicianCollections = async (params: {
+    technicianId: string;
+    technicianName: string;
+    taskIds: string[];
+    performedBy: string;
+    note?: string;
+  }): Promise<number> => {
+    const cleared = await settleTechnicianCollectionsTransaction(params);
+    playSuccessSound();
+    return cleared;
+  };
+
   if (!isLoaded) {
     return (
       <>
@@ -876,6 +900,7 @@ export default function App() {
               <WarehousePage
                 manager={currentUser}
                 technicians={technicians}
+                tasks={tasks}
                 materials={materials}
                 technicianStocks={technicianStocks}
                 materialUsages={materialUsages}
@@ -886,6 +911,8 @@ export default function App() {
                 onReturnMaterial={handleReturnMaterial}
                 onSettleTechnicianDebt={handleSettleTechnicianDebt}
                 onSettleSingleUsage={handleSettleSingleUsage}
+                onSettleTaskCollection={handleSettleTaskCollection}
+                onSettleTechnicianCollections={handleSettleTechnicianCollections}
               />
             )}
 
@@ -900,6 +927,9 @@ export default function App() {
                 onUpdateTask={handleUpdateTask}
                 onResendExistingTask={handleResendExistingTask}
                 onResendCompletedTask={handleResendCompletedTask}
+                onSettleTaskCollection={async (taskId) => {
+                  await handleSettleTaskCollection(taskId);
+                }}
                 onPurgeExpired={handlePurgeExpired}
               />
             )}

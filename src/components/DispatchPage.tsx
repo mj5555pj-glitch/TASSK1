@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { User, AllowedTaskType, TASK_TYPES } from '../types';
+import { formatIQD } from '../utils/warehouse';
 import { 
   Send, 
   Wrench, 
@@ -9,7 +10,8 @@ import {
   CheckCircle2, 
   User as UserIcon, 
   Phone, 
-  FileText
+  FileText,
+  Coins
 } from 'lucide-react';
 
 interface Props {
@@ -22,6 +24,7 @@ interface Props {
     notes: string;
     assignedToId: string;
     assignedToName: string;
+    collectionAmount?: number;
   }) => Promise<void>;
   onOpenWhatsAppTemplate?: () => void;
 }
@@ -36,6 +39,7 @@ export const DispatchPage: React.FC<Props> = ({
   const [notes, setNotes] = useState('');
   const [dispatchTarget, setDispatchTarget] = useState<'all' | 'specific'>('all');
   const [assignedTechId, setAssignedTechId] = useState(technicians[0]?.id || '');
+  const [collectionAmount, setCollectionAmount] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successToast, setSuccessToast] = useState<string | null>(null);
@@ -64,6 +68,8 @@ export const DispatchPage: React.FC<Props> = ({
       return;
     }
 
+    const parsedAmount = Math.max(0, Math.round(Number(collectionAmount) || 0));
+
     try {
       setIsSubmitting(true);
       await onAddTask({
@@ -73,11 +79,13 @@ export const DispatchPage: React.FC<Props> = ({
         notes: notes.trim(),
         assignedToId: assignedTech.id,
         assignedToName: assignedTech.fullName,
+        collectionAmount: parsedAmount,
       });
 
       setSubscriberName('');
       setPhone('');
       setNotes('');
+      setCollectionAmount('');
       setSuccessToast(
         isAssignedToAll 
           ? 'تم إرسال المهمة للكل بنجاح! سيصل إشعار فوري لكافة الفنيين ويمكن لأي فني قبولها ونسبها لنفسه.'
@@ -286,6 +294,36 @@ export const DispatchPage: React.FC<Props> = ({
                 )}
               </div>
             )}
+          </div>
+
+          {/* المبلغ المطلوب تحصيله من المشترك (اختياري) */}
+          <div className="p-3.5 sm:p-4 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-500/30 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="text-xs sm:text-sm font-bold text-emerald-900 dark:text-emerald-200 flex items-center gap-1.5">
+                <Coins className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                <span>المبلغ المطلوب تحصيله من المشترك (د.ع) — اختياري</span>
+              </label>
+              {(Number(collectionAmount) || 0) > 0 && (
+                <span className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-xs font-black tabular-nums" dir="ltr">
+                  {formatIQD(Math.round(Number(collectionAmount) || 0))}
+                </span>
+              )}
+            </div>
+            <div className="relative">
+              <input
+                type="number"
+                min="0"
+                step="250"
+                value={collectionAmount}
+                onChange={(e) => setCollectionAmount(e.target.value)}
+                dir="ltr"
+                placeholder="0 (اتركه فارغاً أو 0 إذا كانت المهمة بدون تحصيل)"
+                className="w-full px-4 py-2.5 bg-white dark:bg-slate-950 border border-emerald-300 dark:border-emerald-500/40 rounded-xl text-sm font-mono font-bold text-emerald-800 dark:text-emerald-300 text-right placeholder:text-right placeholder:font-sans placeholder:font-normal placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-emerald-500"
+              />
+            </div>
+            <p className="text-[11px] text-emerald-800/80 dark:text-emerald-300/80 leading-relaxed">
+              مثال: عند إسناد مهمة <strong>تنصيب</strong> أو صيانة مأجورة، حدد المبلغ هنا ليظهر للفني لتحصيله من المشترك ويبقى بذمة الفني لحين تصفيره من قبل المدير.
+            </p>
           </div>
 
           {/* ملاحظات فقط */}

@@ -63,6 +63,10 @@ export interface MaintenanceTask {
   acceptDeductionAmount?: number;
   completionDeductionApplied?: boolean;
   completionDeductionAmount?: number;
+  collectionAmount?: number; // IQD amount to collect from subscriber (stays in technician custody until manager settles)
+  collectionSettled?: boolean; // True once settled/cleared by manager
+  collectionSettledAt?: string | null;
+  collectionSettledBy?: string;
 }
 
 export type PageView = 'dispatch' | 'monitoring' | 'evaluation' | 'warehouse' | 'technician_queue' | 'archive';

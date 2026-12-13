@@ -43,6 +43,10 @@
         "acceptDeductionAmount": { "type": "number" },
         "completionDeductionApplied": { "type": "boolean" },
         "completionDeductionAmount": { "type": "number" },
+        "collectionAmount": { "type": "number" },
+        "collectionSettled": { "type": "boolean" },
+        "collectionSettledAt": { "type": "string" },
+        "collectionSettledBy": { "type": "string" },
         "status": {
           "type": "string",
           "enum": ["pending", "in_progress", "paused", "suspended", "rejected", "completed"]

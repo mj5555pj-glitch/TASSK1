@@ -4,6 +4,7 @@ import {
   TechnicianMaterialStock,
   MaterialUsageRecord,
   MaterialTransferRecord,
+  MaintenanceTask,
   User,
 } from '../types';
 import { formatIQD, formatQuantity } from '../utils/warehouse';
@@ -32,6 +33,7 @@ import {
 interface Props {
   manager: User;
   technicians: User[];
+  tasks?: MaintenanceTask[];
   materials: MaterialItem[];
   technicianStocks: TechnicianMaterialStock[];
   materialUsages: MaterialUsageRecord[];
@@ -74,6 +76,14 @@ interface Props {
     usageId: string;
     performedBy: string;
   }) => Promise<void>;
+  onSettleTaskCollection?: (taskId: string) => Promise<number>;
+  onSettleTechnicianCollections?: (params: {
+    technicianId: string;
+    technicianName: string;
+    taskIds: string[];
+    performedBy: string;
+    note?: string;
+  }) => Promise<number>;
 }
 
 type WarehouseTab = 'materials' | 'custody' | 'debts' | 'transfers';
@@ -84,6 +94,7 @@ const PRESET_UNITS = ['قطعة', 'متر', 'علبة', 'لفة', 'طقم'];
 export const WarehousePage: React.FC<Props> = ({
   manager,
   technicians,
+  tasks = [],
   materials,
   technicianStocks,
   materialUsages,
@@ -94,6 +105,8 @@ export const WarehousePage: React.FC<Props> = ({
   onReturnMaterial,
   onSettleTechnicianDebt,
   onSettleSingleUsage,
+  onSettleTaskCollection,
+  onSettleTechnicianCollections,
 }) => {
   const [activeTab, setActiveTab] = useState<WarehouseTab>('materials');
   const [searchQuery, setSearchQuery] = useState('');
@@ -139,7 +152,7 @@ export const WarehousePage: React.FC<Props> = ({
   );
   const totalHeldByTechsUnits = technicianStocks.reduce((sum, s) => sum + (Number(s.quantity) || 0), 0);
 
-  // Compute debt per technician (use stored materialDebtBalance synced via transactions, fallback/verify with unsettled usages)
+  // Compute debt per technician (materials + subscriber task collections)
   const getTechUnsettledUsages = (techId: string) =>
     materialUsages.filter(
       (u) =>
@@ -149,7 +162,7 @@ export const WarehousePage: React.FC<Props> = ({
         (Number(u.totalAmount) || 0) > 0
     );
 
-  const getTechDebtAmount = (tech: User) => {
+  const getTechMaterialDebtAmount = (tech: User) => {
     const stored = typeof tech.materialDebtBalance === 'number' ? tech.materialDebtBalance : 0;
     const fromUsages = getTechUnsettledUsages(tech.id).reduce(
       (sum, u) => sum + (Number(u.totalAmount) || 0),
@@ -157,6 +170,24 @@ export const WarehousePage: React.FC<Props> = ({
     );
     return Math.max(stored, fromUsages);
   };
+
+  const getTechUnsettledCollections = (techId: string) =>
+    tasks.filter(
+      (t) =>
+        t.assignedToId === techId &&
+        (t.status === 'completed' || !!t.completedAt) &&
+        !t.collectionSettled &&
+        (Number(t.collectionAmount) || 0) > 0
+    );
+
+  const getTechCollectionDebtAmount = (techId: string) =>
+    getTechUnsettledCollections(techId).reduce(
+      (sum, t) => sum + (Number(t.collectionAmount) || 0),
+      0
+    );
+
+  const getTechDebtAmount = (tech: User) =>
+    getTechMaterialDebtAmount(tech) + getTechCollectionDebtAmount(tech.id);
 
   const totalTechsDebtIqd = technicians.reduce((sum, t) => sum + getTechDebtAmount(t), 0);
 
@@ -326,16 +357,33 @@ export const WarehousePage: React.FC<Props> = ({
   const handleConfirmSettleTech = async (tech: User) => {
     setError(null);
     const unsettled = getTechUnsettledUsages(tech.id);
+    const unsettledCollections = getTechUnsettledCollections(tech.id);
+    const matDebt = getTechMaterialDebtAmount(tech);
+
     try {
       setBusyKey(`settle_${tech.id}`);
-      const cleared = await onSettleTechnicianDebt({
-        technicianId: tech.id,
-        technicianName: tech.fullName,
-        unsettledUsageIds: unsettled.map((u) => u.id),
-        performedBy: manager.fullName,
-      });
+      let clearedTotal = 0;
+
+      if (matDebt > 0 || unsettled.length > 0) {
+        clearedTotal += await onSettleTechnicianDebt({
+          technicianId: tech.id,
+          technicianName: tech.fullName,
+          unsettledUsageIds: unsettled.map((u) => u.id),
+          performedBy: manager.fullName,
+        });
+      }
+
+      if (unsettledCollections.length > 0 && onSettleTechnicianCollections) {
+        clearedTotal += await onSettleTechnicianCollections({
+          technicianId: tech.id,
+          technicianName: tech.fullName,
+          taskIds: unsettledCollections.map((t) => t.id),
+          performedBy: manager.fullName,
+        });
+      }
+
       setConfirmSettleTechId(null);
-      showSuccessToast(`تم تصفير ذمة الفني ${tech.fullName} بمبلغ ${formatIQD(cleared)} بنجاح.`);
+      showSuccessToast(`تم تصفير ذمة الفني ${tech.fullName} بمبلغ ${formatIQD(clearedTotal)} بنجاح.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'تعذر تصفير ذمة الفني.');
     } finally {
@@ -354,6 +402,20 @@ export const WarehousePage: React.FC<Props> = ({
       showSuccessToast(`تم تصفير مبلغ ${formatIQD(usage.totalAmount)} عن (${usage.materialName}).`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'تعذر تصفير هذه العملية.');
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleSettleSingleCollection = async (task: MaintenanceTask) => {
+    if (!onSettleTaskCollection) return;
+    setError(null);
+    try {
+      setBusyKey(`settle_tsk_${task.id}`);
+      const cleared = await onSettleTaskCollection(task.id);
+      showSuccessToast(`تم تصفير مبلغ التحصيل ${formatIQD(cleared)} للمهمة ${task.taskNumber}.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'تعذر تصفير مبلغ تحصيل المهمة.');
     } finally {
       setBusyKey(null);
     }
@@ -1101,9 +1163,12 @@ export const WarehousePage: React.FC<Props> = ({
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {technicians.map((tech) => {
-                  const debtAmount = getTechDebtAmount(tech);
+                  const matDebtAmount = getTechMaterialDebtAmount(tech);
+                  const colDebtAmount = getTechCollectionDebtAmount(tech.id);
+                  const debtAmount = matDebtAmount + colDebtAmount;
                   const unsettledList = getTechUnsettledUsages(tech.id);
-                  const hasDebt = debtAmount > 0 || unsettledList.length > 0;
+                  const unsettledCollections = getTechUnsettledCollections(tech.id);
+                  const hasDebt = debtAmount > 0 || unsettledList.length > 0 || unsettledCollections.length > 0;
 
                   return (
                     <div
@@ -1118,8 +1183,22 @@ export const WarehousePage: React.FC<Props> = ({
                         <div>
                           <div className="text-sm sm:text-base font-black text-slate-900 dark:text-white">{tech.fullName}</div>
                           <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                            عمليات بيع غير مصفرة: {unsettledList.length}
+                            مهام تحصيل: {unsettledCollections.length} · مواد مباعة: {unsettledList.length}
                           </div>
+                          {hasDebt && (
+                            <div className="flex flex-wrap items-center gap-1.5 mt-1 text-[10px] font-bold">
+                              {colDebtAmount > 0 && (
+                                <span className="px-2 py-0.5 rounded-md bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-500/30">
+                                  تحصيل المهام: {formatIQD(colDebtAmount)}
+                                </span>
+                              )}
+                              {matDebtAmount > 0 && (
+                                <span className="px-2 py-0.5 rounded-md bg-indigo-50 dark:bg-indigo-950/40 text-indigo-800 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-500/30">
+                                  المواد: {formatIQD(matDebtAmount)}
+                                </span>
+                              )}
+                            </div>
+                          )}
                         </div>
 
                         <div
@@ -1134,8 +1213,54 @@ export const WarehousePage: React.FC<Props> = ({
                         </div>
                       </div>
 
+                      {unsettledCollections.length > 0 && (
+                        <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
+                          <div className="text-[11px] font-bold text-amber-800 dark:text-amber-300 flex items-center gap-1">
+                            <Coins className="w-3.5 h-3.5" />
+                            <span>مبالغ تحصيل المهام من المشتركين ({unsettledCollections.length}):</span>
+                          </div>
+                          {unsettledCollections.map((t) => (
+                            <div
+                              key={t.id}
+                              className="p-2.5 rounded-xl bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-500/30 flex items-center justify-between gap-2 text-xs"
+                            >
+                              <div className="min-w-0">
+                                <div className="font-bold text-slate-900 dark:text-white truncate">
+                                  {t.taskType} — {t.subscriberName}
+                                </div>
+                                <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                                  المهمة {t.taskNumber} · أُنجزت {formatArabicDateTime(t.completedAt)}
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-2 shrink-0">
+                                <span className="font-mono font-black text-rose-700 dark:text-rose-400" dir="ltr">
+                                  {formatIQD(t.collectionAmount || 0)}
+                                </span>
+                                {onSettleTaskCollection && (
+                                  <button
+                                    type="button"
+                                    disabled={busyKey === `settle_tsk_${t.id}`}
+                                    onClick={() => handleSettleSingleCollection(t)}
+                                    className="px-2 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-600 dark:bg-emerald-500/15 dark:hover:bg-emerald-600 text-emerald-700 dark:text-emerald-300 hover:text-white border border-emerald-200 dark:border-emerald-500/30 text-[10px] font-bold cursor-pointer"
+                                    title="تصفير تحصيل هذه المهمة فقط"
+                                  >
+                                    تصفير
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
                       {unsettledList.length > 0 && (
                         <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
+                          {unsettledCollections.length > 0 && (
+                            <div className="text-[11px] font-bold text-indigo-800 dark:text-indigo-300 flex items-center gap-1 pt-1">
+                              <Package className="w-3.5 h-3.5" />
+                              <span>المواد المصروفة بالذمة ({unsettledList.length}):</span>
+                            </div>
+                          )}
                           {unsettledList.map((u) => (
                             <div
                               key={u.id}

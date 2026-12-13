@@ -1,6 +1,7 @@
 import React from 'react';
 import { MaintenanceTask } from '../types';
-import { Bell, Play, X, Lock } from 'lucide-react';
+import { formatIQD } from '../utils/warehouse';
+import { Bell, Play, X, Lock, Coins } from 'lucide-react';
 
 interface Props {
   task: MaintenanceTask;
@@ -13,6 +14,8 @@ export const PushNotificationToast: React.FC<Props> = ({
   onAccept,
   onDismiss,
 }) => {
+  const collectAmt = Math.max(0, Number(task.collectionAmount) || 0);
+
   return (
     <div 
       className="fixed top-20 left-4 right-4 sm:left-auto sm:right-6 sm:w-[420px] z-50 animate-in slide-in-from-top-6 fade-in duration-300"
@@ -50,6 +53,18 @@ export const PushNotificationToast: React.FC<Props> = ({
             <X className="w-4 h-4" />
           </button>
         </div>
+
+        {collectAmt > 0 && (
+          <div className="mt-2.5 p-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/35 border border-emerald-300 dark:border-emerald-500/40 flex items-center justify-between gap-2 text-xs">
+            <span className="font-bold text-emerald-800 dark:text-emerald-300 flex items-center gap-1.5">
+              <Coins className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+              <span>مطلوب تحصيل من المشترك:</span>
+            </span>
+            <span className="font-mono font-black text-emerald-700 dark:text-emerald-300" dir="ltr">
+              {formatIQD(collectAmt)}
+            </span>
+          </div>
+        )}
 
         {/* Hidden Details Notice until Accepted */}
         <div className="mt-3 p-3 rounded-xl bg-amber-50 dark:bg-slate-950/90 border border-amber-200 dark:border-amber-500/30 flex items-center gap-2.5 text-xs text-amber-900 dark:text-amber-200">

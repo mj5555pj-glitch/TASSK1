@@ -29,7 +29,8 @@ import {
   Filter,
   X,
   XCircle,
-  Package
+  Package,
+  Coins
 } from 'lucide-react';
 
 type MonitoringStatusFilter = 'all' | 'in_progress' | 'suspended' | 'paused' | 'rejected' | 'pending';
@@ -538,6 +539,18 @@ export const MonitoringPage: React.FC<Props> = ({
                         <span className="text-slate-500 dark:text-slate-400">الفني المكلف:</span>
                         <span className="text-emerald-700 dark:text-emerald-400 font-semibold">{task.assignedToName}</span>
                       </div>
+
+                      {(Number(task.collectionAmount) || 0) > 0 && (
+                        <div className="flex items-center justify-between text-xs pt-1.5 border-t border-slate-200 dark:border-slate-800/80">
+                          <span className="text-emerald-700 dark:text-emerald-300 font-bold flex items-center gap-1">
+                            <Coins className="w-3.5 h-3.5" />
+                            <span>تحصيل من المشترك:</span>
+                          </span>
+                          <span className="font-mono font-black text-emerald-700 dark:text-emerald-300" dir="ltr">
+                            {formatIQD(task.collectionAmount || 0)}
+                          </span>
+                        </div>
+                      )}
                     </div>
 
                     {/* Notes only */}
@@ -696,6 +709,18 @@ export const MonitoringPage: React.FC<Props> = ({
                       <span className="text-slate-500 dark:text-slate-400">الفني المكلف:</span>
                       <span className="text-emerald-700 dark:text-emerald-400 font-semibold">{task.assignedToName}</span>
                     </div>
+
+                    {(Number(task.collectionAmount) || 0) > 0 && (
+                      <div className="flex items-center justify-between text-xs pt-1.5 border-t border-slate-200 dark:border-slate-800/80">
+                        <span className="text-emerald-700 dark:text-emerald-300 font-bold flex items-center gap-1">
+                          <Coins className="w-3.5 h-3.5" />
+                          <span>تحصيل من المشترك:</span>
+                        </span>
+                        <span className="font-mono font-black text-emerald-700 dark:text-emerald-300" dir="ltr">
+                          {formatIQD(task.collectionAmount || 0)}
+                        </span>
+                      </div>
+                    )}
                   </div>
 
                   {task.suspendReason && (
@@ -842,6 +867,18 @@ export const MonitoringPage: React.FC<Props> = ({
                       <span className="text-slate-500 dark:text-slate-400">الفني المكلف:</span>
                       <span className="text-emerald-700 dark:text-emerald-400 font-semibold">{task.assignedToName}</span>
                     </div>
+
+                    {(Number(task.collectionAmount) || 0) > 0 && (
+                      <div className="flex items-center justify-between text-xs pt-1.5 border-t border-slate-200 dark:border-slate-800/80">
+                        <span className="text-emerald-700 dark:text-emerald-300 font-bold flex items-center gap-1">
+                          <Coins className="w-3.5 h-3.5" />
+                          <span>تحصيل من المشترك:</span>
+                        </span>
+                        <span className="font-mono font-black text-emerald-700 dark:text-emerald-300" dir="ltr">
+                          {formatIQD(task.collectionAmount || 0)}
+                        </span>
+                      </div>
+                    )}
                   </div>
 
                   {task.pauseReason && (
@@ -990,6 +1027,18 @@ export const MonitoringPage: React.FC<Props> = ({
                           {task.rejectedByName || task.assignedToName}
                         </span>
                       </div>
+
+                      {(Number(task.collectionAmount) || 0) > 0 && (
+                        <div className="flex items-center justify-between text-xs pt-1.5 border-t border-slate-200 dark:border-slate-800/80">
+                          <span className="text-slate-500 dark:text-slate-400 font-semibold flex items-center gap-1">
+                            <Coins className="w-3.5 h-3.5" />
+                            <span>تحصيل المشترك (مغلقة):</span>
+                          </span>
+                          <span className="font-mono font-bold text-slate-500 line-through" dir="ltr">
+                            {formatIQD(task.collectionAmount || 0)}
+                          </span>
+                        </div>
+                      )}
                     </div>
 
                     <div className="mt-2.5 p-2.5 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-500/30 rounded-xl text-xs text-rose-900 dark:text-rose-200">
@@ -1144,6 +1193,18 @@ export const MonitoringPage: React.FC<Props> = ({
                         <span className="text-slate-500 dark:text-slate-400">الفني الموجه إليه:</span>
                         <span className="text-amber-700 dark:text-amber-300 font-semibold">{task.assignedToName}</span>
                       </div>
+
+                      {(Number(task.collectionAmount) || 0) > 0 && (
+                        <div className="flex items-center justify-between text-xs pt-1.5 border-t border-slate-200 dark:border-slate-800/80">
+                          <span className="text-emerald-700 dark:text-emerald-300 font-bold flex items-center gap-1">
+                            <Coins className="w-3.5 h-3.5" />
+                            <span>مطلوب تحصيل من المشترك:</span>
+                          </span>
+                          <span className="font-mono font-black text-emerald-700 dark:text-emerald-300" dir="ltr">
+                            {formatIQD(task.collectionAmount || 0)}
+                          </span>
+                        </div>
+                      )}
                     </div>
 
                     {/* Notes only */}
