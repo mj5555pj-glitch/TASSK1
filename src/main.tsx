@@ -26,7 +26,23 @@ console.error = (...args: unknown[]) => {
   origConsoleError.apply(console, args);
 };
 
-// Register PWA service worker immediately for offline & installability
-registerSW({ immediate: true });
+// Register PWA service worker immediately and reload automatically when an updated build activates
+let isRefreshingForSwUpdate = false;
+if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (isRefreshingForSwUpdate) return;
+    isRefreshingForSwUpdate = true;
+    window.location.reload();
+  });
+}
+
+registerSW({
+  immediate: true,
+  onRegisteredSW(_swUrl, registration) {
+    if (registration) {
+      void registration.update();
+    }
+  },
+});
 
 createRoot(document.getElementById('root')!).render(<App />);
