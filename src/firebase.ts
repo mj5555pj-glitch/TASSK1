@@ -194,6 +194,7 @@ export async function addTaskToFirebase(taskData: {
   assignedToId: string;
   assignedToName: string;
   createdBy: string;
+  initialStatus?: 'ready' | 'pending';
   deductionExempt?: boolean;
   deductionExemptReason?: string;
   collectionAmount?: number;
@@ -201,7 +202,8 @@ export async function addTaskToFirebase(taskData: {
   const now = new Date();
   const randomNum = Math.floor(1000 + Math.random() * 9000);
   const taskId = `tsk_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
-  const isBroadcast = taskData.assignedToId === 'all' || !taskData.assignedToId;
+  const isReadyBoard = taskData.initialStatus === 'ready';
+  const isBroadcast = !isReadyBoard && (taskData.assignedToId === 'all' || !taskData.assignedToId);
   const cleanCollectionAmount = Math.max(0, Math.round(Number(taskData.collectionAmount) || 0));
 
   const newTask: MaintenanceTask = {
@@ -211,8 +213,8 @@ export async function addTaskToFirebase(taskData: {
     subscriberName: taskData.subscriberName.trim(),
     phone: taskData.phone.trim(),
     notes: taskData.notes.trim(),
-    assignedToId: taskData.assignedToId,
-    assignedToName: taskData.assignedToName,
+    assignedToId: isReadyBoard ? 'board' : taskData.assignedToId,
+    assignedToName: isReadyBoard ? 'لوحة المهام (بانتظار التحديد)' : taskData.assignedToName,
     createdBy: taskData.createdBy,
     createdAt: now.toISOString(),
     acceptedAt: null,
@@ -220,10 +222,10 @@ export async function addTaskToFirebase(taskData: {
     durationSeconds: null,
     durationFormatted: null,
     expiresAt: new Date(now.getTime() + SEVEN_DAYS_MS).toISOString(),
-    status: 'pending',
+    status: isReadyBoard ? 'ready' : 'pending',
     originallyBroadcast: isBroadcast,
-    deductionExempt: !!taskData.deductionExempt,
-    deductionExemptReason: taskData.deductionExemptReason || '',
+    deductionExempt: isReadyBoard ? false : !!taskData.deductionExempt,
+    deductionExemptReason: isReadyBoard ? '' : (taskData.deductionExemptReason || ''),
     acceptDeductionApplied: false,
     acceptDeductionAmount: 0,
     completionDeductionApplied: false,
@@ -239,6 +241,41 @@ export async function addTaskToFirebase(taskData: {
     return newTask;
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `${TASKS_COLLECTION}/${taskId}`);
+    throw error;
+  }
+}
+
+/**
+ * Dispatch a staged ready task from the Ready Tasks Board to a technician or to all technicians
+ */
+export async function dispatchReadyTaskFromBoardInFirebase(params: {
+  taskId: string;
+  assignedToId: string;
+  assignedToName: string;
+  deductionExempt?: boolean;
+  deductionExemptReason?: string;
+}): Promise<void> {
+  const now = new Date();
+  const nowIso = now.toISOString();
+  const isBroadcast = params.assignedToId === 'all' || !params.assignedToId;
+
+  try {
+    const taskDocRef = doc(db, TASKS_COLLECTION, params.taskId);
+    await updateDoc(taskDocRef, {
+      status: 'pending',
+      assignedToId: isBroadcast ? 'all' : params.assignedToId,
+      assignedToName: isBroadcast
+        ? 'متاحة للكل (يمكن لأي فني نسبها لنفسه)'
+        : params.assignedToName,
+      createdAt: nowIso,
+      expiresAt: new Date(now.getTime() + SEVEN_DAYS_MS).toISOString(),
+      lastBroadcastAt: nowIso,
+      originallyBroadcast: isBroadcast,
+      deductionExempt: isBroadcast ? false : !!params.deductionExempt,
+      deductionExemptReason: isBroadcast ? '' : (params.deductionExemptReason || ''),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `${TASKS_COLLECTION}/${params.taskId}`);
     throw error;
   }
 }

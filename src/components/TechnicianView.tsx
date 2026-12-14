@@ -129,8 +129,10 @@ export const TechnicianView: React.FC<Props> = ({
     [technician, allTechnicians, tasks, deductionSettings]
   );
 
+  const visibleTasks = tasks.filter((t) => t.status !== 'ready');
+
   // 1. Tasks broadcast to ALL technicians (unclaimed)
-  const broadcastTasks = tasks.filter(
+  const broadcastTasks = visibleTasks.filter(
     (t) =>
       t.status !== 'rejected' &&
       !t.rejectedAt &&
@@ -139,7 +141,7 @@ export const TechnicianView: React.FC<Props> = ({
   );
 
   // 2. Tasks assigned directly to this technician and pending acceptance
-  const directPendingTasks = tasks.filter(
+  const directPendingTasks = visibleTasks.filter(
     (t) =>
       t.status !== 'rejected' &&
       !t.rejectedAt &&
@@ -148,7 +150,7 @@ export const TechnicianView: React.FC<Props> = ({
   );
 
   // 3. Tasks currently in-progress by this technician
-  const inProgressTasks = tasks.filter(
+  const inProgressTasks = visibleTasks.filter(
     (t) =>
       t.assignedToId === technician.id &&
       t.status !== 'paused' &&
@@ -159,17 +161,17 @@ export const TechnicianView: React.FC<Props> = ({
   );
 
   // 4. Tasks temporarily paused by this technician
-  const pausedTasks = tasks.filter(
+  const pausedTasks = visibleTasks.filter(
     (t) => t.assignedToId === technician.id && t.status === 'paused' && !t.completedAt
   );
 
   // 5. Tasks suspended / put on hold ("المهام المعلقة")
-  const suspendedTasks = tasks.filter(
+  const suspendedTasks = visibleTasks.filter(
     (t) => t.assignedToId === technician.id && t.status === 'suspended' && !t.completedAt
   );
 
   // 6. Tasks rejected / closed by this technician ("المهام المغلقة")
-  const rejectedTasks = tasks.filter(
+  const rejectedTasks = visibleTasks.filter(
     (t) =>
       (t.status === 'rejected' || !!t.rejectedAt) &&
       !t.completedAt &&
@@ -177,12 +179,12 @@ export const TechnicianView: React.FC<Props> = ({
   );
 
   // 7. Tasks completed by this technician
-  const completedTasks = tasks.filter(
+  const completedTasks = visibleTasks.filter(
     (t) => t.assignedToId === technician.id && (t.status === 'completed' || !!t.completedAt)
   );
 
   // 8. All tasks relevant to this technician
-  const myAllTasks = tasks.filter(
+  const myAllTasks = visibleTasks.filter(
     (t) =>
       t.assignedToId === technician.id ||
       t.rejectedById === technician.id ||

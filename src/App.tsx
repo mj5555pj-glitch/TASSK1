@@ -19,6 +19,7 @@ import {
   saveUserToFirebase,
   deleteUserFromFirebase,
   addTaskToFirebase, 
+  dispatchReadyTaskFromBoardInFirebase,
   acceptTaskInFirebase, 
   pauseTaskInFirebase,
   suspendTaskInFirebase,
@@ -63,9 +64,15 @@ import {
   isTaskSecondaryOrExempt, 
   getActiveTaskWorkingSeconds 
 } from './utils/deductions';
+import {
+  getEffectivePermissions,
+  canAccessPage,
+  getFirstAllowedPage,
+} from './utils/permissions';
 import { LoginScreen } from './components/LoginScreen';
 import { Navbar } from './components/Navbar';
 import { DispatchPage } from './components/DispatchPage';
+import { TaskBoardPage } from './components/TaskBoardPage';
 import { MonitoringPage } from './components/MonitoringPage';
 import { EvaluationPage } from './components/EvaluationPage';
 import { WarehousePage } from './components/WarehousePage';
@@ -74,6 +81,7 @@ import { TechnicianView } from './components/TechnicianView';
 import { PushNotificationToast } from './components/PushNotificationToast';
 import { WhatsAppPreviewModal } from './components/WhatsAppPreviewModal';
 import { TechniciansManagementModal } from './components/TechniciansManagementModal';
+import { SupervisorsManagementModal } from './components/SupervisorsManagementModal';
 import { ManagerOverdueModal } from './components/ManagerOverdueModal';
 import { ManagerAccountModal } from './components/ManagerAccountModal';
 import { WhatsAppTemplateModal } from './components/WhatsAppTemplateModal';
@@ -81,6 +89,7 @@ import { DeductionsModal } from './components/DeductionsModal';
 import { TaskEditPayload } from './components/TaskEditModal';
 import { OfflineAlertCard } from './components/OfflineAlertCard';
 import { AppTheme, getStoredTheme, applyThemeToDocument } from './utils/theme';
+import { ShieldAlert } from 'lucide-react';
 
 export default function App() {
   const [theme, setTheme] = useState<AppTheme>(() => getStoredTheme());
@@ -92,6 +101,7 @@ export default function App() {
   const [activePushToastTask, setActivePushToastTask] = useState<MaintenanceTask | null>(null);
   const [whatsAppModalTask, setWhatsAppModalTask] = useState<MaintenanceTask | null>(null);
   const [showTechManagementModal, setShowTechManagementModal] = useState(false);
+  const [showSupervisorsModal, setShowSupervisorsModal] = useState(false);
   const [showManagerAccountModal, setShowManagerAccountModal] = useState(false);
   const [showWhatsAppTemplateModal, setShowWhatsAppTemplateModal] = useState(false);
   const [showDeductionsModal, setShowDeductionsModal] = useState(false);
@@ -138,10 +148,9 @@ export default function App() {
     if (saved) {
       setLoggedUser(saved);
       currentUserRef.current = saved;
-      if (saved.role === 'technician') {
-        setCurrentPage('technician_queue');
-      } else {
-        setCurrentPage('dispatch');
+      const firstPage = getFirstAllowedPage(saved);
+      if (firstPage) {
+        setCurrentPage(firstPage);
       }
     }
 
@@ -176,6 +185,7 @@ export default function App() {
         isInitialSnapshotRef.current = false;
       } else {
         const newDispatchedTasks = incomingTasks.filter((t) => {
+          if (t.status === 'ready') return false;
           const isNewTask = !knownTaskIdsRef.current.has(t.id);
           const prevBroadcast = knownBroadcastsRef.current.get(t.id);
           const isResentBroadcast =
@@ -206,7 +216,10 @@ export default function App() {
                 // In-App Notification Toast
                 setActivePushToastTask(task);
               }
-            } else if (activeUser && activeUser.role === 'manager') {
+            } else if (
+              activeUser &&
+              (activeUser.role === 'manager' || activeUser.role === 'supervisor')
+            ) {
               playNewTaskAlertSound();
             }
           });
@@ -271,6 +284,7 @@ export default function App() {
       const now = Date.now();
       const overdueTasks = tasks.filter(
         (t) =>
+          t.status !== 'ready' &&
           t.status !== 'rejected' &&
           t.status !== 'paused' &&
           t.status !== 'suspended' &&
@@ -306,6 +320,7 @@ export default function App() {
       const recordedIds = new Set(deductionRecords.map((r) => r.id));
 
       tasks.forEach((task) => {
+        if (task.status === 'ready') return;
         if (!task.assignedToId || task.assignedToId === 'all') return;
         if (task.status === 'rejected' || !!task.rejectedAt) return;
 
@@ -394,13 +409,23 @@ export default function App() {
     return () => clearInterval(interval);
   }, [isLoaded, currentUser, tasks, users, deductionSettings, deductionRecords]);
 
+  // Automatically enforce allowed page when supervisor permissions change or user logs in
+  useEffect(() => {
+    if (!currentUser) return;
+    if (!canAccessPage(currentUser, currentPage)) {
+      const fallback = getFirstAllowedPage(currentUser);
+      if (fallback) {
+        setCurrentPage(fallback);
+      }
+    }
+  }, [currentUser, currentPage]);
+
   const handleLogin = (user: User) => {
     setLoggedUser(user);
     setCurrentUser(user);
-    if (user.role === 'technician') {
-      setCurrentPage('technician_queue');
-    } else {
-      setCurrentPage('dispatch');
+    const firstPage = getFirstAllowedPage(user);
+    if (firstPage) {
+      setCurrentPage(firstPage);
     }
   };
 
@@ -409,7 +434,7 @@ export default function App() {
     setCurrentUser(null);
   };
 
-  // Add task to Firebase (exempts secondary tasks if technician already has an active uncompleted task)
+  // Add task to Firebase (supports uploading to Ready Tasks Board or immediate dispatch)
   const handleAddTask = async (taskData: {
     taskType: AllowedTaskType;
     subscriberName: string;
@@ -418,13 +443,16 @@ export default function App() {
     assignedToId: string;
     assignedToName: string;
     collectionAmount?: number;
+    saveToBoard?: boolean;
   }) => {
     if (!currentUser) return;
-    const isSpecificTech = taskData.assignedToId && taskData.assignedToId !== 'all';
+    const isBoard = !!taskData.saveToBoard;
+    const isSpecificTech = !isBoard && taskData.assignedToId && taskData.assignedToId !== 'all';
     const hasEarlierActiveTask = isSpecificTech
       ? tasks.some(
           (t) =>
             t.assignedToId === taskData.assignedToId &&
+            t.status !== 'ready' &&
             t.status !== 'completed' &&
             t.status !== 'rejected' &&
             !t.completedAt &&
@@ -433,8 +461,47 @@ export default function App() {
       : false;
 
     await addTaskToFirebase({
-      ...taskData,
+      taskType: taskData.taskType,
+      subscriberName: taskData.subscriberName,
+      phone: taskData.phone,
+      notes: taskData.notes,
+      assignedToId: taskData.assignedToId,
+      assignedToName: taskData.assignedToName,
+      collectionAmount: taskData.collectionAmount,
       createdBy: currentUser.fullName,
+      initialStatus: isBoard ? 'ready' : 'pending',
+      deductionExempt: hasEarlierActiveTask,
+      deductionExemptReason: hasEarlierActiveTask
+        ? 'مهمة إضافية — يُطبق الخصم على المهمة الأولى فقط'
+        : '',
+    });
+    playSuccessSound();
+  };
+
+  // Dispatch a staged task from the Ready Tasks Board to a selected technician (or all)
+  const handleDispatchReadyTask = async (
+    task: MaintenanceTask,
+    assignedToId: string,
+    assignedToName: string
+  ) => {
+    const isSpecificTech = assignedToId && assignedToId !== 'all';
+    const hasEarlierActiveTask = isSpecificTech
+      ? tasks.some(
+          (t) =>
+            t.id !== task.id &&
+            t.assignedToId === assignedToId &&
+            t.status !== 'ready' &&
+            t.status !== 'completed' &&
+            t.status !== 'rejected' &&
+            !t.completedAt &&
+            !t.rejectedAt
+        )
+      : false;
+
+    await dispatchReadyTaskFromBoardInFirebase({
+      taskId: task.id,
+      assignedToId,
+      assignedToName,
       deductionExempt: hasEarlierActiveTask,
       deductionExemptReason: hasEarlierActiveTask
         ? 'مهمة إضافية — يُطبق الخصم على المهمة الأولى فقط'
@@ -453,6 +520,7 @@ export default function App() {
             (t) =>
               t.id !== taskId &&
               t.assignedToId === currentUser.id &&
+              t.status !== 'ready' &&
               t.status !== 'completed' &&
               t.status !== 'rejected' &&
               !t.completedAt &&
@@ -594,6 +662,7 @@ export default function App() {
           (t) =>
             t.id !== task.id &&
             t.assignedToId === overrides.assignedToId &&
+            t.status !== 'ready' &&
             t.status !== 'completed' &&
             t.status !== 'rejected' &&
             !t.completedAt &&
@@ -619,6 +688,7 @@ export default function App() {
       ? tasks.some(
           (t) =>
             t.assignedToId === data.assignedToId &&
+            t.status !== 'ready' &&
             t.status !== 'completed' &&
             t.status !== 'rejected' &&
             !t.completedAt &&
@@ -797,14 +867,19 @@ export default function App() {
   }
 
   const technicians = users.filter((u) => u.role === 'technician');
+  const supervisors = users.filter((u) => u.role === 'supervisor');
+  const effectivePerms = getEffectivePermissions(currentUser);
+  const readyTasksCount = tasks.filter((t) => t.status === 'ready').length;
   const pendingCount = tasks.filter(
     (t) =>
+      t.status !== 'ready' &&
       t.status !== 'rejected' &&
       !t.rejectedAt &&
       (t.status === 'pending' || (!t.acceptedAt && !t.completedAt && t.status !== 'paused' && t.status !== 'suspended'))
   ).length;
   const inProgressCount = tasks.filter(
     (t) =>
+      t.status !== 'ready' &&
       t.status !== 'rejected' &&
       !t.rejectedAt &&
       (t.status === 'in_progress' || (!!t.acceptedAt && !t.completedAt && t.status !== 'paused' && t.status !== 'suspended'))
@@ -823,23 +898,51 @@ export default function App() {
       )
     : [];
 
+  const firstAllowedPage = getFirstAllowedPage(currentUser);
+
   return (
     <div className="min-h-screen w-full max-w-full overflow-x-clip bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col font-sans selection:bg-blue-600 selection:text-white transition-colors duration-200" dir="rtl">
       <OfflineAlertCard />
-      {/* Navbar with Page Switcher & Technician Management */}
+      {/* Navbar with Page Switcher & Role-Gated Management */}
       <Navbar
         currentUser={currentUser}
         currentPage={currentPage}
-        onPageChange={setCurrentPage}
+        onPageChange={(page) => {
+          if (canAccessPage(currentUser, page)) {
+            setCurrentPage(page);
+          }
+        }}
         onLogout={handleLogout}
         theme={theme}
         onToggleTheme={handleToggleTheme}
+        readyTasksCount={readyTasksCount}
         pendingCount={pendingCount}
         inProgressCount={inProgressCount}
-        onOpenTechManagement={() => setShowTechManagementModal(true)}
-        onOpenManagerAccount={() => setShowManagerAccountModal(true)}
-        onOpenWhatsAppTemplate={() => setShowWhatsAppTemplateModal(true)}
-        onOpenDeductions={() => setShowDeductionsModal(true)}
+        onOpenTechManagement={
+          effectivePerms.canManageTechnicians
+            ? () => setShowTechManagementModal(true)
+            : undefined
+        }
+        onOpenSupervisorsManagement={
+          currentUser.role === 'manager'
+            ? () => setShowSupervisorsModal(true)
+            : undefined
+        }
+        onOpenManagerAccount={
+          currentUser.role === 'manager'
+            ? () => setShowManagerAccountModal(true)
+            : undefined
+        }
+        onOpenWhatsAppTemplate={
+          effectivePerms.canEditWhatsAppTemplate
+            ? () => setShowWhatsAppTemplateModal(true)
+            : undefined
+        }
+        onOpenDeductions={
+          effectivePerms.canManageDeductions
+            ? () => setShowDeductionsModal(true)
+            : undefined
+        }
       />
 
       {/* Main Pages View */}
@@ -862,24 +965,65 @@ export default function App() {
             onCompleteTask={handleCompleteTask}
             onConsumeMaterialOnTask={handleConsumeMaterialOnTask}
           />
+        ) : !firstAllowedPage ? (
+          <div className="max-w-lg mx-auto mt-10 bg-white dark:bg-slate-900 border border-rose-200 dark:border-rose-500/30 rounded-2xl p-8 text-center space-y-3 shadow-sm">
+            <div className="w-12 h-12 mx-auto rounded-2xl bg-rose-50 dark:bg-rose-500/15 text-rose-600 dark:text-rose-400 flex items-center justify-center">
+              <ShieldAlert className="w-6 h-6" />
+            </div>
+            <h2 className="text-base font-bold text-slate-900 dark:text-white">
+              لا توجد صلاحيات صفحات مفعّلة لهذا الحساب حالياً
+            </h2>
+            <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+              يرجى التواصل مع المدير لتفعيل الصلاحيات المطلوبة لحساب «مسؤول الصيانات» من قائمة الإعدادات ← مسؤولي الصيانات.
+            </p>
+          </div>
         ) : (
           <>
-            {currentPage === 'dispatch' && (
+            {currentPage === 'dispatch' && effectivePerms.canDispatchTasks && (
               <DispatchPage
                 manager={currentUser}
                 technicians={technicians}
                 onAddTask={handleAddTask}
-                onOpenWhatsAppTemplate={() => setShowWhatsAppTemplateModal(true)}
+                onOpenWhatsAppTemplate={
+                  effectivePerms.canEditWhatsAppTemplate
+                    ? () => setShowWhatsAppTemplateModal(true)
+                    : undefined
+                }
               />
             )}
 
-            {currentPage === 'monitoring' && (
+            {currentPage === 'task_board' && effectivePerms.canUseTaskBoard && (
+              <TaskBoardPage
+                tasks={tasks}
+                technicians={technicians}
+                whatsappTemplate={whatsappTemplate}
+                onOpenWhatsAppTemplate={
+                  effectivePerms.canEditWhatsAppTemplate
+                    ? () => setShowWhatsAppTemplateModal(true)
+                    : undefined
+                }
+                onDispatchReadyTask={handleDispatchReadyTask}
+                onUpdateTask={handleUpdateTask}
+                onDeleteTask={handleDeleteTask}
+                onGoToDispatch={
+                  effectivePerms.canDispatchTasks
+                    ? () => setCurrentPage('dispatch')
+                    : undefined
+                }
+              />
+            )}
+
+            {currentPage === 'monitoring' && effectivePerms.canMonitorTasks && (
               <MonitoringPage
                 tasks={tasks}
                 technicians={technicians}
                 materialUsages={materialUsages}
                 whatsappTemplate={whatsappTemplate}
-                onOpenWhatsAppTemplate={() => setShowWhatsAppTemplateModal(true)}
+                onOpenWhatsAppTemplate={
+                  effectivePerms.canEditWhatsAppTemplate
+                    ? () => setShowWhatsAppTemplateModal(true)
+                    : undefined
+                }
                 onDeleteTask={handleDeleteTask}
                 onUpdateTask={handleUpdateTask}
                 onResendExistingTask={handleResendExistingTask}
@@ -888,7 +1032,7 @@ export default function App() {
               />
             )}
 
-            {currentPage === 'evaluation' && (
+            {currentPage === 'evaluation' && effectivePerms.canViewEvaluation && (
               <EvaluationPage
                 tasks={tasks}
                 technicians={technicians}
@@ -896,7 +1040,7 @@ export default function App() {
               />
             )}
 
-            {currentPage === 'warehouse' && (
+            {currentPage === 'warehouse' && effectivePerms.canAccessWarehouse && (
               <WarehousePage
                 manager={currentUser}
                 technicians={technicians}
@@ -913,23 +1057,32 @@ export default function App() {
                 onSettleSingleUsage={handleSettleSingleUsage}
                 onSettleTaskCollection={handleSettleTaskCollection}
                 onSettleTechnicianCollections={handleSettleTechnicianCollections}
+                canSettleDebts={effectivePerms.canSettleDebts}
               />
             )}
 
-            {currentPage === 'archive' && (
+            {currentPage === 'archive' && effectivePerms.canViewArchive && (
               <ArchivePage
                 tasks={tasks}
                 technicians={technicians}
                 materialUsages={materialUsages}
                 whatsappTemplate={whatsappTemplate}
-                onOpenWhatsAppTemplate={() => setShowWhatsAppTemplateModal(true)}
+                onOpenWhatsAppTemplate={
+                  effectivePerms.canEditWhatsAppTemplate
+                    ? () => setShowWhatsAppTemplateModal(true)
+                    : undefined
+                }
                 onDeleteTask={handleDeleteTask}
                 onUpdateTask={handleUpdateTask}
                 onResendExistingTask={handleResendExistingTask}
                 onResendCompletedTask={handleResendCompletedTask}
-                onSettleTaskCollection={async (taskId) => {
-                  await handleSettleTaskCollection(taskId);
-                }}
+                onSettleTaskCollection={
+                  effectivePerms.canSettleDebts
+                    ? async (taskId) => {
+                        await handleSettleTaskCollection(taskId);
+                      }
+                    : undefined
+                }
                 onPurgeExpired={handlePurgeExpired}
               />
             )}
@@ -969,7 +1122,7 @@ export default function App() {
           technicianName={currentUser.fullName}
           customTemplate={whatsappTemplate}
           onEditGlobalTemplate={
-            currentUser.role === 'manager'
+            effectivePerms.canEditWhatsAppTemplate
               ? () => setShowWhatsAppTemplateModal(true)
               : undefined
           }
@@ -977,17 +1130,33 @@ export default function App() {
         />
       )}
 
-      {/* Manager Technicians Management Modal */}
-      {showTechManagementModal && currentUser.role === 'manager' && (
+      {/* Technicians Management Modal */}
+      {showTechManagementModal && effectivePerms.canManageTechnicians && (
         <TechniciansManagementModal
           technicians={technicians}
+          allUsers={users}
           tasks={tasks}
           deductionSettings={deductionSettings}
           deductionUnitLabel={deductionSettings.unitLabel}
-          onOpenDeductions={() => setShowDeductionsModal(true)}
+          onOpenDeductions={
+            effectivePerms.canManageDeductions
+              ? () => setShowDeductionsModal(true)
+              : undefined
+          }
           onSaveTechnician={handleSaveTechnician}
           onDeleteTechnician={handleDeleteTechnician}
           onClose={() => setShowTechManagementModal(false)}
+        />
+      )}
+
+      {/* Manager Supervisors Management Modal */}
+      {showSupervisorsModal && currentUser.role === 'manager' && (
+        <SupervisorsManagementModal
+          supervisors={supervisors}
+          allUsers={users}
+          onSaveSupervisor={handleSaveTechnician}
+          onDeleteSupervisor={handleDeleteTechnician}
+          onClose={() => setShowSupervisorsModal(false)}
         />
       )}
 
@@ -1004,8 +1173,8 @@ export default function App() {
         />
       )}
 
-      {/* Manager WhatsApp Message Template Editor Modal */}
-      {showWhatsAppTemplateModal && currentUser.role === 'manager' && (
+      {/* WhatsApp Message Template Editor Modal */}
+      {showWhatsAppTemplateModal && effectivePerms.canEditWhatsAppTemplate && (
         <WhatsAppTemplateModal
           currentTemplate={whatsappTemplate}
           managerName={currentUser.fullName}
@@ -1014,8 +1183,8 @@ export default function App() {
         />
       )}
 
-      {/* Manager Employee Deduction Balances & Settings Modal */}
-      {showDeductionsModal && currentUser.role === 'manager' && (
+      {/* Employee Deduction Balances & Settings Modal */}
+      {showDeductionsModal && effectivePerms.canManageDeductions && (
         <DeductionsModal
           technicians={technicians}
           deductionSettings={deductionSettings}

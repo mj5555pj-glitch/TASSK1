@@ -49,26 +49,27 @@
         "collectionSettledBy": { "type": "string" },
         "status": {
           "type": "string",
-          "enum": ["pending", "in_progress", "paused", "suspended", "rejected", "completed"]
+          "enum": ["ready", "pending", "in_progress", "paused", "suspended", "rejected", "completed"]
         }
       },
       "required": ["taskNumber", "taskType", "subscriberName", "phone", "createdAt", "status"]
     },
     "User": {
       "title": "User",
-      "description": "System manager or technician account credentials, profile, and deduction balance",
+      "description": "System manager, maintenance supervisor, or technician account credentials, profile, permissions, and balances",
       "type": "object",
       "properties": {
         "id": { "type": "string" },
         "username": { "type": "string" },
         "password": { "type": "string" },
         "fullName": { "type": "string" },
-        "role": { "type": "string", "enum": ["manager", "technician"] },
+        "role": { "type": "string", "enum": ["manager", "supervisor", "technician"] },
         "phone": { "type": "string" },
         "specialty": { "type": "string" },
         "status": { "type": "string" },
         "deductionBalance": { "type": "number" },
-        "materialDebtBalance": { "type": "number" }
+        "materialDebtBalance": { "type": "number" },
+        "permissions": { "type": "object" }
       },
       "required": ["id", "username", "password", "fullName", "role"]
     },

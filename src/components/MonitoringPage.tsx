@@ -77,13 +77,15 @@ export const MonitoringPage: React.FC<Props> = ({
     return () => clearInterval(timer);
   }, []);
 
-  const pendingTasks = tasks.filter(
+  const activeBoardTasks = tasks.filter((t) => t.status !== 'ready');
+
+  const pendingTasks = activeBoardTasks.filter(
     (t) =>
       t.status !== 'rejected' &&
       !t.rejectedAt &&
       (t.status === 'pending' || (!t.acceptedAt && !t.completedAt && t.status !== 'paused' && t.status !== 'suspended'))
   );
-  const inProgressTasks = tasks.filter(
+  const inProgressTasks = activeBoardTasks.filter(
     (t) =>
       t.status !== 'paused' &&
       t.status !== 'suspended' &&
@@ -92,9 +94,9 @@ export const MonitoringPage: React.FC<Props> = ({
       !t.completedAt &&
       (t.status === 'in_progress' || !!t.acceptedAt)
   );
-  const pausedTasks = tasks.filter((t) => t.status === 'paused' && !t.completedAt);
-  const suspendedTasks = tasks.filter((t) => t.status === 'suspended' && !t.completedAt);
-  const rejectedTasks = tasks.filter((t) => (t.status === 'rejected' || !!t.rejectedAt) && !t.completedAt);
+  const pausedTasks = activeBoardTasks.filter((t) => t.status === 'paused' && !t.completedAt);
+  const suspendedTasks = activeBoardTasks.filter((t) => t.status === 'suspended' && !t.completedAt);
+  const rejectedTasks = activeBoardTasks.filter((t) => (t.status === 'rejected' || !!t.rejectedAt) && !t.completedAt);
 
   const filterTasks = (taskList: MaintenanceTask[]) => {
     return taskList.filter((t) => {

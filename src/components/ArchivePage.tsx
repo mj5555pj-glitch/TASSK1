@@ -80,14 +80,16 @@ export const ArchivePage: React.FC<Props> = ({
   const [settlingTaskId, setSettlingTaskId] = useState<string | null>(null);
   const [isPurging, setIsPurging] = useState(false);
 
-  const completedTasks = tasks.filter((t) => resolveArchiveTaskStatus(t) === 'completed');
-  const suspendedTasks = tasks.filter((t) => resolveArchiveTaskStatus(t) === 'suspended');
-  const rejectedTasks = tasks.filter((t) => resolveArchiveTaskStatus(t) === 'rejected');
-  const pausedTasks = tasks.filter((t) => resolveArchiveTaskStatus(t) === 'paused');
-  const inProgressTasks = tasks.filter((t) => resolveArchiveTaskStatus(t) === 'in_progress');
-  const pendingTasks = tasks.filter((t) => resolveArchiveTaskStatus(t) === 'pending');
+  const archiveTasks = tasks.filter((t) => t.status !== 'ready');
 
-  const filteredTasks = tasks.filter((t) => {
+  const completedTasks = archiveTasks.filter((t) => resolveArchiveTaskStatus(t) === 'completed');
+  const suspendedTasks = archiveTasks.filter((t) => resolveArchiveTaskStatus(t) === 'suspended');
+  const rejectedTasks = archiveTasks.filter((t) => resolveArchiveTaskStatus(t) === 'rejected');
+  const pausedTasks = archiveTasks.filter((t) => resolveArchiveTaskStatus(t) === 'paused');
+  const inProgressTasks = archiveTasks.filter((t) => resolveArchiveTaskStatus(t) === 'in_progress');
+  const pendingTasks = archiveTasks.filter((t) => resolveArchiveTaskStatus(t) === 'pending');
+
+  const filteredTasks = archiveTasks.filter((t) => {
     const taskStatus = resolveArchiveTaskStatus(t);
     const matchStatus = statusFilter === 'all' || taskStatus === statusFilter;
     const q = searchQuery.toLowerCase();

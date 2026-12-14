@@ -11,7 +11,7 @@ export const DEMO_TECHNICIAN_USERNAMES = new Set(['tech1', 'tech2', 'tech3']);
 export const DEMO_TECHNICIAN_NAMES = new Set(['عمر الصالح', 'يوسف النجار', 'كمال حسن']);
 
 export function isDemoTechnicianUser(user: Partial<User> | null | undefined): boolean {
-  if (!user || user.role === 'manager') return false;
+  if (!user || user.role === 'manager' || user.role === 'supervisor') return false;
   if (user.id && DEMO_TECHNICIAN_IDS.has(user.id)) return true;
   if (user.username && DEMO_TECHNICIAN_USERNAMES.has(user.username.trim().toLowerCase())) return true;
   if (user.fullName && DEMO_TECHNICIAN_NAMES.has(user.fullName.trim())) return true;

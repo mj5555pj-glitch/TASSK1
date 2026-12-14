@@ -162,6 +162,9 @@ export const TaskEditModal: React.FC<Props> = ({
           updates.rejectedById = '';
           updates.rejectedByName = '';
           updates.accumulatedSeconds = 0;
+          updates.collectionSettled = false;
+          updates.collectionSettledAt = null;
+          updates.collectionSettledBy = '';
           updates.lastBroadcastAt = nowIso;
         } else if (
           technicianChanged &&

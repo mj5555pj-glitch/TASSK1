@@ -84,6 +84,7 @@ interface Props {
     performedBy: string;
     note?: string;
   }) => Promise<number>;
+  canSettleDebts?: boolean;
 }
 
 type WarehouseTab = 'materials' | 'custody' | 'debts' | 'transfers';
@@ -107,6 +108,7 @@ export const WarehousePage: React.FC<Props> = ({
   onSettleSingleUsage,
   onSettleTaskCollection,
   onSettleTechnicianCollections,
+  canSettleDebts = true,
 }) => {
   const [activeTab, setActiveTab] = useState<WarehouseTab>('materials');
   const [searchQuery, setSearchQuery] = useState('');
@@ -1236,7 +1238,7 @@ export const WarehousePage: React.FC<Props> = ({
                                 <span className="font-mono font-black text-rose-700 dark:text-rose-400" dir="ltr">
                                   {formatIQD(t.collectionAmount || 0)}
                                 </span>
-                                {onSettleTaskCollection && (
+                                {canSettleDebts && onSettleTaskCollection && (
                                   <button
                                     type="button"
                                     disabled={busyKey === `settle_tsk_${t.id}`}
@@ -1278,15 +1280,17 @@ export const WarehousePage: React.FC<Props> = ({
                                 <span className="font-mono font-black text-rose-700 dark:text-rose-400" dir="ltr">
                                   {formatIQD(u.totalAmount)}
                                 </span>
-                                <button
-                                  type="button"
-                                  disabled={busyKey === `settle_use_${u.id}`}
-                                  onClick={() => handleSettleSingle(u)}
-                                  className="px-2 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-600 dark:bg-emerald-500/15 dark:hover:bg-emerald-600 text-emerald-700 dark:text-emerald-300 hover:text-white border border-emerald-200 dark:border-emerald-500/30 text-[10px] font-bold cursor-pointer"
-                                  title="تصفير هذا المبلغ فقط"
-                                >
-                                  تصفير
-                                </button>
+                                {canSettleDebts && (
+                                  <button
+                                    type="button"
+                                    disabled={busyKey === `settle_use_${u.id}`}
+                                    onClick={() => handleSettleSingle(u)}
+                                    className="px-2 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-600 dark:bg-emerald-500/15 dark:hover:bg-emerald-600 text-emerald-700 dark:text-emerald-300 hover:text-white border border-emerald-200 dark:border-emerald-500/30 text-[10px] font-bold cursor-pointer"
+                                    title="تصفير هذا المبلغ فقط"
+                                  >
+                                    تصفير
+                                  </button>
+                                )}
                               </div>
                             </div>
                           ))}
@@ -1298,6 +1302,11 @@ export const WarehousePage: React.FC<Props> = ({
                           <div className="text-xs text-emerald-700 dark:text-emerald-400 font-bold flex items-center gap-1.5">
                             <CheckCircle2 className="w-4 h-4" />
                             <span>ذمة الفني مصفرة بالكامل (0 د.ع)</span>
+                          </div>
+                        ) : !canSettleDebts ? (
+                          <div className="text-[11px] text-amber-700 dark:text-amber-300 font-semibold flex items-center gap-1.5 bg-amber-50 dark:bg-amber-950/20 px-3 py-2 rounded-xl border border-amber-200 dark:border-amber-500/30">
+                            <Ban className="w-3.5 h-3.5 shrink-0" />
+                            <span>تصفير الذمم المالية مخصص للمدير أو الحسابات المخولة فقط</span>
                           </div>
                         ) : confirmSettleTechId === tech.id ? (
                           <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-500/40 space-y-2">

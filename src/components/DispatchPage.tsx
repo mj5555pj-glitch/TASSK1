@@ -11,7 +11,8 @@ import {
   User as UserIcon, 
   Phone, 
   FileText,
-  Coins
+  Coins,
+  ClipboardList
 } from 'lucide-react';
 
 interface Props {
@@ -25,6 +26,7 @@ interface Props {
     assignedToId: string;
     assignedToName: string;
     collectionAmount?: number;
+    saveToBoard?: boolean;
   }) => Promise<void>;
   onOpenWhatsAppTemplate?: () => void;
 }
@@ -37,7 +39,7 @@ export const DispatchPage: React.FC<Props> = ({
   const [subscriberName, setSubscriberName] = useState('');
   const [phone, setPhone] = useState('');
   const [notes, setNotes] = useState('');
-  const [dispatchTarget, setDispatchTarget] = useState<'all' | 'specific'>('all');
+  const [dispatchTarget, setDispatchTarget] = useState<'all' | 'specific' | 'task_board'>('all');
   const [assignedTechId, setAssignedTechId] = useState(technicians[0]?.id || '');
   const [collectionAmount, setCollectionAmount] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -58,13 +60,16 @@ export const DispatchPage: React.FC<Props> = ({
       return;
     }
 
+    const isTaskBoard = dispatchTarget === 'task_board';
     const isAssignedToAll = dispatchTarget === 'all';
-    const assignedTech = isAssignedToAll 
+    const assignedTech = isTaskBoard
+      ? { id: 'board', fullName: 'لوحة المهام (بانتظار التحديد)' }
+      : isAssignedToAll
       ? { id: 'all', fullName: 'متاحة للكل (يمكن لأي فني نسبها لنفسه)' }
       : (technicians.find((t) => t.id === assignedTechId) || technicians[0]);
 
-    if (!assignedTech) {
-      setError('لا يوجد فنيين مسجلين حالياً. يرجى إضافة فني من الإعدادات ← الفنيين أو اختيار إرسال المهمة للكل.');
+    if (!isTaskBoard && !assignedTech) {
+      setError('لا يوجد فنيين مسجلين حالياً. يرجى إضافة فني من الإعدادات ← الفنيين أو اختيار إرسال المهمة للكل أو رفعها للوحة المهام.');
       return;
     }
 
@@ -80,6 +85,7 @@ export const DispatchPage: React.FC<Props> = ({
         assignedToId: assignedTech.id,
         assignedToName: assignedTech.fullName,
         collectionAmount: parsedAmount,
+        saveToBoard: isTaskBoard,
       });
 
       setSubscriberName('');
@@ -87,9 +93,11 @@ export const DispatchPage: React.FC<Props> = ({
       setNotes('');
       setCollectionAmount('');
       setSuccessToast(
-        isAssignedToAll 
+        isTaskBoard
+          ? 'تم رفع المهمة إلى لوحة المهام الجاهزة بنجاح! يمكنك الآن الدخول إلى «لوحة المهام» لتحديد الفني وإرسالها.'
+          : isAssignedToAll
           ? 'تم إرسال المهمة للكل بنجاح! سيصل إشعار فوري لكافة الفنيين ويمكن لأي فني قبولها ونسبها لنفسه.'
-          : `تم إرسال المهمة وتكليف الفني (${assignedTech.fullName}) وتوجيه إشعار فوري لجسابه بنجاح!`
+          : `تم إرسال المهمة وتكليف الفني (${assignedTech.fullName}) وتوجيه إشعار فوري لحسابه بنجاح!`
       );
       setTimeout(() => setSuccessToast(null), 5000);
     } catch (err) {
@@ -217,13 +225,13 @@ export const DispatchPage: React.FC<Props> = ({
             </div>
           </div>
 
-          {/* خيار إرسال المهمة للكل بحيث يمكن لأي فني نسبها لنفسه أو تحديد فني */}
+          {/* خيار إرسال المهمة للكل بحيث يمكن لأي فني نسبها لنفسه أو تحديد فني أو رفعها للوحة المهام */}
           <div className="space-y-3">
             <label className="block text-xs font-bold text-slate-800 dark:text-slate-200">
               توجيه المهمة والتكليف <span className="text-red-500 dark:text-red-400">*</span>
             </label>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <button
                 type="button"
                 onClick={() => setDispatchTarget('all')}
@@ -238,10 +246,10 @@ export const DispatchPage: React.FC<Props> = ({
                 </div>
                 <div>
                   <div className="text-xs font-bold text-emerald-700 dark:text-emerald-300 flex items-center gap-1.5">
-                    <span>📢 إرسال المهمة للكل (متاحة لجميع الفنيين)</span>
+                    <span>📢 إرسال المهمة للكل</span>
                   </div>
                   <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-1 leading-normal">
-                    يصل إشعار فوري لكافة الفنيين، وتظهر في بطاقة الانتظار بحيث يمكن لأي فني قبولها ونسبها لنفسه فوراً.
+                    تظهر فوراً لجميع الفنيين ويمكن لأي فني قبولها ونسبها لنفسه.
                   </p>
                 </div>
               </button>
@@ -260,10 +268,32 @@ export const DispatchPage: React.FC<Props> = ({
                 </div>
                 <div>
                   <div className="text-xs font-bold text-blue-700 dark:text-blue-300 flex items-center gap-1.5">
-                    <span>👤 تحديد فني معين للمهمة</span>
+                    <span>👤 تحديد فني معين</span>
                   </div>
                   <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-1 leading-normal">
                     إرسال المهمة حصراً لفني محدد بالاسم وتكليفه بالمهمة مباشرة.
+                  </p>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setDispatchTarget('task_board')}
+                className={`p-3.5 rounded-xl border text-right transition-all flex items-start gap-3 ${
+                  dispatchTarget === 'task_board'
+                    ? 'bg-indigo-50 dark:bg-indigo-600/20 border-indigo-500 text-indigo-950 dark:text-white shadow-sm dark:shadow-md ring-2 ring-indigo-500/30'
+                    : 'bg-slate-50 dark:bg-slate-950/60 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                }`}
+              >
+                <div className="w-5 h-5 rounded-full border border-indigo-500 dark:border-indigo-400 flex items-center justify-center shrink-0 mt-0.5">
+                  {dispatchTarget === 'task_board' && <div className="w-2.5 h-2.5 rounded-full bg-indigo-500 dark:bg-indigo-400" />}
+                </div>
+                <div>
+                  <div className="text-xs font-bold text-indigo-700 dark:text-indigo-300 flex items-center gap-1.5">
+                    <span>📋 لوحة المهام (المهام الجاهزة)</span>
+                  </div>
+                  <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-1 leading-normal">
+                    حفظ المهمة كمهمة جاهزة في صفحة لوحة المهام ليتم تحديد الفني وإرسالها لاحقاً.
                   </p>
                 </div>
               </button>
@@ -292,6 +322,15 @@ export const DispatchPage: React.FC<Props> = ({
                     ))}
                   </select>
                 )}
+              </div>
+            )}
+
+            {dispatchTarget === 'task_board' && (
+              <div className="mt-2 p-3 bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-500/30 rounded-xl text-xs text-indigo-800 dark:text-indigo-200 flex items-center gap-2 animate-in fade-in">
+                <ClipboardList className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                <span>
+                  لن يصل أي إشعار للفنيين الآن؛ سيتم حفظ المهمة في صفحة <strong>لوحة المهام</strong> لتحديد الفني وإرسالها بضغطة واحدة.
+                </span>
               </div>
             )}
           </div>
@@ -350,10 +389,24 @@ export const DispatchPage: React.FC<Props> = ({
             <button
               type="submit"
               disabled={isSubmitting}
-              className="w-full py-3.5 px-6 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 active:from-blue-700 active:to-indigo-700 text-white font-bold text-sm rounded-xl transition-all shadow-xl shadow-blue-600/25 flex items-center justify-center gap-2 disabled:opacity-50"
+              className={`w-full py-3.5 px-6 text-white font-bold text-sm rounded-xl transition-all shadow-xl flex items-center justify-center gap-2 disabled:opacity-50 ${
+                dispatchTarget === 'task_board'
+                  ? 'bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 shadow-indigo-600/25'
+                  : 'bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 shadow-blue-600/25'
+              }`}
             >
-              <Send className="w-4 h-4" />
-              <span>{isSubmitting ? 'جاري الإرسال والحفظ في فايبر بيس...' : 'إرسال المهمة وتكليف الفني الآن'}</span>
+              {dispatchTarget === 'task_board' ? (
+                <ClipboardList className="w-4 h-4" />
+              ) : (
+                <Send className="w-4 h-4" />
+              )}
+              <span>
+                {isSubmitting
+                  ? 'جاري الحفظ في فايبر بيس...'
+                  : dispatchTarget === 'task_board'
+                  ? 'رفع المهمة إلى لوحة المهام الجاهزة'
+                  : 'إرسال المهمة وتكليف الفني الآن'}
+              </span>
             </button>
           </div>
         </form>

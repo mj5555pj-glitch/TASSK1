@@ -22,6 +22,7 @@ import { evaluateAllTechnicians } from '../utils/evaluation';
 
 interface Props {
   technicians: User[];
+  allUsers?: User[];
   tasks?: MaintenanceTask[];
   deductionSettings?: DeductionSettings;
   deductionUnitLabel?: string;
@@ -33,6 +34,7 @@ interface Props {
 
 export const TechniciansManagementModal: React.FC<Props> = ({
   technicians,
+  allUsers = [],
   tasks = [],
   deductionSettings = DEFAULT_DEDUCTION_SETTINGS,
   deductionUnitLabel = 'د.ع',
@@ -113,12 +115,13 @@ export const TechniciansManagementModal: React.FC<Props> = ({
       return;
     }
 
-    // Check duplicate username
-    const existing = technicians.find(
+    // Check duplicate username across all registered accounts
+    const pool = allUsers.length > 0 ? allUsers : technicians;
+    const existing = pool.find(
       (t) => t.username.toLowerCase() === username.trim().toLowerCase() && t.id !== editingTech?.id
     );
     if (existing) {
-      setError('اسم المستخدم هذا مسجل مسبقاً لفني آخر، يرجى اختيار اسم مستخدم فريد');
+      setError('اسم المستخدم هذا مسجل مسبقاً لحساب آخر، يرجى اختيار اسم مستخدم فريد');
       return;
     }
 

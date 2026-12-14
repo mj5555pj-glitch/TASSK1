@@ -1,4 +1,17 @@
-export type UserRole = 'manager' | 'technician';
+export type UserRole = 'manager' | 'supervisor' | 'technician';
+
+export interface SupervisorPermissions {
+  canDispatchTasks: boolean;
+  canUseTaskBoard: boolean;
+  canMonitorTasks: boolean;
+  canViewEvaluation: boolean;
+  canAccessWarehouse: boolean;
+  canViewArchive: boolean;
+  canManageTechnicians: boolean;
+  canManageDeductions: boolean;
+  canEditWhatsAppTemplate: boolean;
+  canSettleDebts: boolean;
+}
 
 export interface User {
   id: string;
@@ -12,6 +25,7 @@ export interface User {
   status: 'available' | 'busy' | 'offline';
   deductionBalance?: number; // Strictly employee deduction balance only
   materialDebtBalance?: number; // Total unsettled IQD amount owed by technician for consumed materials
+  permissions?: SupervisorPermissions; // Granular manager-controlled permissions for supervisor accounts
 }
 
 // Exactly the 4 required types
@@ -24,7 +38,7 @@ export const TASK_TYPES: { id: AllowedTaskType; label: string; description: stri
   { id: 'مشاكل اخرى', label: 'مشاكل اخرى', description: 'بلاغات واستفسارات فنية أخرى لم تذكر أعلاه', icon: 'help-circle' },
 ];
 
-export type TaskStatus = 'pending' | 'in_progress' | 'paused' | 'suspended' | 'rejected' | 'completed';
+export type TaskStatus = 'ready' | 'pending' | 'in_progress' | 'paused' | 'suspended' | 'rejected' | 'completed';
 
 export interface MaintenanceTask {
   id: string;
@@ -69,7 +83,7 @@ export interface MaintenanceTask {
   collectionSettledBy?: string;
 }
 
-export type PageView = 'dispatch' | 'monitoring' | 'evaluation' | 'warehouse' | 'technician_queue' | 'archive';
+export type PageView = 'dispatch' | 'task_board' | 'monitoring' | 'evaluation' | 'warehouse' | 'technician_queue' | 'archive';
 
 export interface CleanupLog {
   timestamp: string;
