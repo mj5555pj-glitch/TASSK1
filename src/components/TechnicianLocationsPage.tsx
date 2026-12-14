@@ -1,15 +1,6 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import {
-  APIProvider,
-  Map as GoogleMap,
-  AdvancedMarker,
-  Pin,
-  InfoWindow,
-  useMap,
-  useAdvancedMarkerRef,
-  useApiLoadingStatus,
-  APILoadingStatus,
-} from '@vis.gl/react-google-maps';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import L from 'leaflet';
+import 'leaflet/dist/leaflet.css';
 import { User } from '../types';
 import {
   formatArabicDateTime,
@@ -20,11 +11,11 @@ import {
   MapPin,
   Navigation,
   Search,
-  ExternalLink,
-  AlertTriangle,
   Clock,
   Wrench,
-  Phone,
+  Layers,
+  Maximize2,
+  ExternalLink,
 } from 'lucide-react';
 
 interface Props {
@@ -39,205 +30,170 @@ interface TechnicianPinData {
   capturedAt: string;
 }
 
+type MapLayerMode = 'street' | 'satellite';
+
 const DEFAULT_IRAQ_CENTER = { lat: 33.3152, lng: 44.3661 };
 
 function getFreshnessStyle(ageMinutes: number | null) {
   if (ageMinutes === null) {
     return {
-      pinBg: '#64748b',
-      pinBorder: '#334155',
-      pillBg: '#475569',
+      pillClasses: 'bg-slate-600 border-white',
+      dotClasses: 'bg-slate-600 border-white',
       badgeClass:
         'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700',
     };
   }
   if (ageMinutes <= 15) {
     return {
-      pinBg: '#10b981',
-      pinBorder: '#065f46',
-      pillBg: '#047857',
+      pillClasses: 'bg-emerald-700 border-white',
+      dotClasses: 'bg-emerald-500 border-emerald-950',
       badgeClass:
         'bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-500/30',
     };
   }
   if (ageMinutes <= 60) {
     return {
-      pinBg: '#2563eb',
-      pinBorder: '#1e3a8a',
-      pillBg: '#1d4ed8',
+      pillClasses: 'bg-blue-700 border-white',
+      dotClasses: 'bg-blue-600 border-blue-950',
       badgeClass:
         'bg-blue-50 dark:bg-blue-500/15 text-blue-700 dark:text-blue-300 border-blue-200 dark:border-blue-500/30',
     };
   }
   return {
-    pinBg: '#f59e0b',
-    pinBorder: '#92400e',
-    pillBg: '#b45309',
+    pillClasses: 'bg-amber-700 border-white',
+    dotClasses: 'bg-amber-500 border-amber-950',
     badgeClass:
       'bg-amber-50 dark:bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-500/30',
   };
 }
 
-function MapCameraController({
-  targetLat,
-  targetLng,
-  targetZoom,
-  nonce,
-}: {
-  targetLat: number | null;
-  targetLng: number | null;
-  targetZoom: number;
-  nonce: number;
-}) {
-  const map = useMap();
-
-  useEffect(() => {
-    if (!map || targetLat === null || targetLng === null || nonce === 0) return;
-    map.panTo({ lat: targetLat, lng: targetLng });
-    map.setZoom(targetZoom);
-  }, [map, targetLat, targetLng, targetZoom, nonce]);
-
-  return null;
-}
-
-function MapApiStatusNotice() {
-  const status = useApiLoadingStatus();
-  if (
-    status !== APILoadingStatus.FAILED &&
-    status !== APILoadingStatus.AUTH_FAILURE
-  ) {
-    return null;
-  }
-
-  return (
-    <div className="absolute inset-x-3 top-3 z-20 p-3 rounded-xl bg-rose-50 dark:bg-rose-950/90 border border-rose-300 dark:border-rose-500/40 text-rose-800 dark:text-rose-200 text-xs font-semibold flex items-center gap-2 shadow-lg">
-      <AlertTriangle className="w-4 h-4 shrink-0 text-rose-600 dark:text-rose-400" />
-      <span>
-        تعذر تحميل خرائط Google في هذه اللحظة. يرجى التحقق من صلاحية مفتاح API أو حصة الاستخدام.
-      </span>
-    </div>
-  );
-}
-
-function TechnicianPinMarker({
-  item,
-  nowMs,
-  isSelected,
-  onSelect,
-  onClose,
-}: {
-  item: TechnicianPinData;
-  nowMs: number;
-  isSelected: boolean;
-  onSelect: (techId: string) => void;
-  onClose: () => void;
-}) {
-  const [markerRef, marker] = useAdvancedMarkerRef();
+function buildMarkerIcon(item: TechnicianPinData, nowMs: number): L.DivIcon {
   const ageMinutes = getLocationAgeMinutes(item.capturedAt, nowMs);
   const ageLabel = formatRelativeLocationAge(item.capturedAt, nowMs);
   const style = getFreshnessStyle(ageMinutes);
 
-  return (
-    <>
-      <AdvancedMarker
-        ref={markerRef}
-        position={{ lat: item.lat, lng: item.lng }}
-        onClick={() => onSelect(item.technician.id)}
-        title={`${item.technician.fullName} — ${ageLabel}`}
-      >
-        <div className="flex flex-col items-center cursor-pointer">
-          <div
-            className="px-2.5 py-0.5 mb-1 rounded-full text-white text-[10px] font-bold shadow-md border border-white/85 whitespace-nowrap flex items-center gap-1"
-            style={{ backgroundColor: style.pillBg }}
-          >
-            <span>{item.technician.fullName}</span>
-            <span className="opacity-85">·</span>
-            <span>{ageLabel}</span>
-          </div>
-          <Pin
-            background={style.pinBg}
-            borderColor={style.pinBorder}
-            glyphColor="#ffffff"
-            scale={1.15}
-          />
-        </div>
-      </AdvancedMarker>
+  const wrapper = document.createElement('div');
+  wrapper.className = 'flex flex-col items-center -translate-x-1/2 -translate-y-full select-none cursor-pointer';
+  wrapper.dir = 'rtl';
 
-      {isSelected && marker && (
-        <InfoWindow anchor={marker} onCloseClick={onClose} maxWidth={270}>
-          <div className="text-slate-900 text-right space-y-2 p-1" dir="rtl">
-            <div className="flex items-center justify-between gap-2 border-b border-slate-200 pb-1.5">
-              <span className="font-black text-xs text-slate-900">
-                {item.technician.fullName}
-              </span>
-              <span
-                className="px-2 py-0.5 rounded-full text-[10px] font-bold text-white shrink-0"
-                style={{ backgroundColor: style.pillBg }}
-              >
-                {ageLabel}
-              </span>
-            </div>
+  const pill = document.createElement('div');
+  pill.className = `px-2.5 py-0.5 mb-1 rounded-full text-white text-[11px] font-bold shadow-md border whitespace-nowrap flex items-center gap-1 ${style.pillClasses}`;
 
-            {item.technician.phone && (
-              <div className="text-[11px] text-slate-600 flex items-center gap-1.5">
-                <Phone className="w-3 h-3 text-slate-400 shrink-0" />
-                <span className="font-mono" dir="ltr">
-                  {item.technician.phone}
-                </span>
-              </div>
-            )}
+  const nameSpan = document.createElement('span');
+  nameSpan.textContent = item.technician.fullName;
 
-            <div className="text-[11px] text-slate-700 flex items-center gap-1.5">
-              <Clock className="w-3 h-3 text-slate-400 shrink-0" />
-              <span>
-                آخر تحديث للموقع: <strong>{ageLabel}</strong> ({formatArabicDateTime(item.capturedAt)})
-              </span>
-            </div>
+  const sepSpan = document.createElement('span');
+  sepSpan.className = 'opacity-80';
+  sepSpan.textContent = '·';
 
-            <div
-              className="text-[10px] font-mono text-slate-500 flex items-center justify-between gap-2 bg-slate-100 px-2 py-1 rounded-lg"
-              dir="ltr"
-            >
-              <span>
-                {item.lat.toFixed(5)}, {item.lng.toFixed(5)}
-              </span>
-              {typeof item.accuracy === 'number' && (
-                <span>±{item.accuracy}m</span>
-              )}
-            </div>
+  const ageSpan = document.createElement('span');
+  ageSpan.textContent = ageLabel;
 
-            <a
-              href={`https://www.google.com/maps/search/?api=1&query=${item.lat},${item.lng}`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="w-full py-1.5 px-2.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-bold flex items-center justify-center gap-1.5 transition-colors"
-            >
-              <ExternalLink className="w-3 h-3" />
-              <span>فتح في خرائط Google</span>
-            </a>
-          </div>
-        </InfoWindow>
-      )}
-    </>
-  );
+  pill.append(nameSpan, sepSpan, ageSpan);
+
+  const pinDot = document.createElement('div');
+  pinDot.className = `w-4 h-4 rounded-full border-2 shadow-lg ${style.dotClasses}`;
+
+  const stem = document.createElement('div');
+  stem.className = 'w-0.5 h-2 bg-slate-800/80 rounded-b-full';
+
+  wrapper.append(pill, pinDot, stem);
+
+  return L.divIcon({
+    html: wrapper,
+    className: '',
+    iconSize: [0, 0],
+    iconAnchor: [0, 0],
+    popupAnchor: [0, -34],
+  });
+}
+
+function buildPopupElement(item: TechnicianPinData, nowMs: number): HTMLElement {
+  const ageMinutes = getLocationAgeMinutes(item.capturedAt, nowMs);
+  const ageLabel = formatRelativeLocationAge(item.capturedAt, nowMs);
+  const style = getFreshnessStyle(ageMinutes);
+
+  const container = document.createElement('div');
+  container.dir = 'rtl';
+  container.className = 'text-right text-slate-900 space-y-2 min-w-[220px] font-sans';
+
+  const header = document.createElement('div');
+  header.className = 'flex items-center justify-between gap-2 border-b border-slate-200 pb-1.5';
+
+  const title = document.createElement('span');
+  title.className = 'font-black text-xs text-slate-900';
+  title.textContent = item.technician.fullName;
+
+  const badge = document.createElement('span');
+  badge.className = `px-2 py-0.5 rounded-full text-[10px] font-bold text-white shrink-0 ${style.pillClasses}`;
+  badge.textContent = ageLabel;
+
+  header.append(title, badge);
+  container.append(header);
+
+  if (item.technician.phone) {
+    const phoneRow = document.createElement('div');
+    phoneRow.className = 'text-[11px] text-slate-700 font-mono';
+    phoneRow.dir = 'ltr';
+    phoneRow.textContent = item.technician.phone;
+    container.append(phoneRow);
+  }
+
+  const timeRow = document.createElement('div');
+  timeRow.className = 'text-[11px] text-slate-700 leading-relaxed';
+  timeRow.textContent = `آخر تحديث للموقع: ${ageLabel} (${formatArabicDateTime(item.capturedAt)})`;
+  container.append(timeRow);
+
+  const coordsBox = document.createElement('div');
+  coordsBox.className =
+    'text-[10px] font-mono text-slate-600 flex items-center justify-between gap-2 bg-slate-100 px-2 py-1 rounded-lg';
+  coordsBox.dir = 'ltr';
+
+  const coordsText = document.createElement('span');
+  coordsText.textContent = `${item.lat.toFixed(5)}, ${item.lng.toFixed(5)}`;
+  coordsBox.append(coordsText);
+
+  if (typeof item.accuracy === 'number') {
+    const accText = document.createElement('span');
+    accText.textContent = `±${item.accuracy}m`;
+    coordsBox.append(accText);
+  }
+  container.append(coordsBox);
+
+  const actionsRow = document.createElement('div');
+  actionsRow.className = 'grid grid-cols-2 gap-1.5 pt-0.5';
+
+  const mapsMeLink = document.createElement('a');
+  mapsMeLink.href = `geo:${item.lat},${item.lng}?q=${item.lat},${item.lng}(${encodeURIComponent(item.technician.fullName)})`;
+  mapsMeLink.className =
+    'py-1.5 px-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 !text-white text-[10px] font-bold text-center no-underline transition-colors';
+  mapsMeLink.textContent = 'فتح في Maps.me';
+
+  const osmLink = document.createElement('a');
+  osmLink.href = `https://www.openstreetmap.org/?mlat=${item.lat}&mlon=${item.lng}#map=16/${item.lat}/${item.lng}`;
+  osmLink.target = '_blank';
+  osmLink.rel = 'noopener noreferrer';
+  osmLink.className =
+    'py-1.5 px-2 rounded-lg bg-blue-600 hover:bg-blue-700 !text-white text-[10px] font-bold text-center no-underline transition-colors';
+  osmLink.textContent = 'خريطة OSM';
+
+  actionsRow.append(mapsMeLink, osmLink);
+  container.append(actionsRow);
+
+  return container;
 }
 
 export const TechnicianLocationsPage: React.FC<Props> = ({ technicians }) => {
-  const apiKey = import.meta.env.VITE_GOOGLE_MAPS_API_KEY || '';
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedTechId, setSelectedTechId] = useState<string | null>(null);
+  const [mapLayer, setMapLayer] = useState<MapLayerMode>('street');
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
-  const [cameraTarget, setCameraTarget] = useState<{
-    lat: number | null;
-    lng: number | null;
-    zoom: number;
-    nonce: number;
-  }>({
-    lat: null,
-    lng: null,
-    zoom: 12,
-    nonce: 0,
-  });
+
+  const mapContainerRef = useRef<HTMLDivElement | null>(null);
+  const mapRef = useRef<L.Map | null>(null);
+  const tileLayerRef = useRef<L.TileLayer | null>(null);
+  const markersMapRef = useRef<Map<string, L.Marker>>(new Map());
+  const hasInitialFitRef = useRef<boolean>(false);
 
   // Live relative time ticker every 30 seconds
   useEffect(() => {
@@ -276,7 +232,6 @@ export const TechnicianLocationsPage: React.FC<Props> = ({ technicians }) => {
       );
     });
 
-    // Sort: freshest locations first, then technicians without location
     return [...list].sort((a, b) => {
       const aTime = a.lastLocation?.capturedAt
         ? new Date(a.lastLocation.capturedAt).getTime()
@@ -298,16 +253,6 @@ export const TechnicianLocationsPage: React.FC<Props> = ({ technicians }) => {
     );
   }, [technicianPins, searchQuery]);
 
-  const initialMapCenter = useMemo(() => {
-    if (visiblePins.length > 0) {
-      return { lat: visiblePins[0].lat, lng: visiblePins[0].lng };
-    }
-    if (technicianPins.length > 0) {
-      return { lat: technicianPins[0].lat, lng: technicianPins[0].lng };
-    }
-    return DEFAULT_IRAQ_CENTER;
-  }, [visiblePins, technicianPins]);
-
   const recent15MinCount = useMemo(
     () =>
       technicianPins.filter((p) => {
@@ -319,14 +264,139 @@ export const TechnicianLocationsPage: React.FC<Props> = ({ technicians }) => {
 
   const withoutLocationCount = technicians.length - technicianPins.length;
 
+  // Initialize Leaflet OpenStreetMap instance
+  useEffect(() => {
+    if (!mapContainerRef.current || mapRef.current) return;
+
+    const map = L.map(mapContainerRef.current, {
+      center: [DEFAULT_IRAQ_CENTER.lat, DEFAULT_IRAQ_CENTER.lng],
+      zoom: 6,
+      zoomControl: true,
+    });
+
+    mapRef.current = map;
+
+    const resizeObserver = new ResizeObserver(() => {
+      map.invalidateSize();
+    });
+    resizeObserver.observe(mapContainerRef.current);
+
+    return () => {
+      resizeObserver.disconnect();
+      markersMapRef.current.clear();
+      tileLayerRef.current = null;
+      map.remove();
+      mapRef.current = null;
+      hasInitialFitRef.current = false;
+    };
+  }, []);
+
+  // Switch between OpenStreetMap Streets & Esri Satellite (both keyless)
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    if (tileLayerRef.current) {
+      map.removeLayer(tileLayerRef.current);
+      tileLayerRef.current = null;
+    }
+
+    const tileUrl =
+      mapLayer === 'satellite'
+        ? 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
+        : 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+
+    const attribution =
+      mapLayer === 'satellite'
+        ? 'Esri World Imagery'
+        : '© OpenStreetMap contributors';
+
+    const layer = L.tileLayer(tileUrl, {
+      attribution,
+      maxZoom: 19,
+    });
+    layer.addTo(map);
+    tileLayerRef.current = layer;
+  }, [mapLayer]);
+
+  // Sync technician pins onto the map
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    const existing = markersMapRef.current;
+    const activeIds = new Set(visiblePins.map((p) => p.technician.id));
+
+    for (const [id, marker] of existing.entries()) {
+      if (!activeIds.has(id)) {
+        map.removeLayer(marker);
+        existing.delete(id);
+      }
+    }
+
+    visiblePins.forEach((pin) => {
+      const icon = buildMarkerIcon(pin, nowMs);
+      const popupEl = buildPopupElement(pin, nowMs);
+      const currentMarker = existing.get(pin.technician.id);
+
+      if (currentMarker) {
+        currentMarker.setLatLng([pin.lat, pin.lng]);
+        currentMarker.setIcon(icon);
+        if (currentMarker.getPopup()) {
+          currentMarker.setPopupContent(popupEl);
+        } else {
+          currentMarker.bindPopup(popupEl, { maxWidth: 280 });
+        }
+      } else {
+        const marker = L.marker([pin.lat, pin.lng], { icon })
+          .addTo(map)
+          .bindPopup(popupEl, { maxWidth: 280 });
+
+        marker.on('click', () => {
+          setSelectedTechId(pin.technician.id);
+        });
+
+        existing.set(pin.technician.id, marker);
+      }
+    });
+
+    if (visiblePins.length > 0 && !hasInitialFitRef.current) {
+      hasInitialFitRef.current = true;
+      if (visiblePins.length === 1) {
+        map.setView([visiblePins[0].lat, visiblePins[0].lng], 14);
+      } else {
+        const bounds = L.latLngBounds(visiblePins.map((p) => [p.lat, p.lng] as [number, number]));
+        map.fitBounds(bounds, { padding: [50, 50], maxZoom: 15 });
+      }
+    }
+  }, [visiblePins, nowMs]);
+
   const focusOnTechnician = (pin: TechnicianPinData) => {
     setSelectedTechId(pin.technician.id);
-    setCameraTarget((prev) => ({
-      lat: pin.lat,
-      lng: pin.lng,
-      zoom: 15,
-      nonce: prev.nonce + 1,
-    }));
+    const map = mapRef.current;
+    if (!map) return;
+
+    map.flyTo([pin.lat, pin.lng], 15, { duration: 0.65 });
+    const marker = markersMapRef.current.get(pin.technician.id);
+    if (marker) {
+      marker.openPopup();
+    }
+  };
+
+  const fitAllTechnicians = () => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    if (visiblePins.length === 0) {
+      map.setView([DEFAULT_IRAQ_CENTER.lat, DEFAULT_IRAQ_CENTER.lng], 6);
+      return;
+    }
+    if (visiblePins.length === 1) {
+      map.flyTo([visiblePins[0].lat, visiblePins[0].lng], 14, { duration: 0.6 });
+      return;
+    }
+    const bounds = L.latLngBounds(visiblePins.map((p) => [p.lat, p.lng] as [number, number]));
+    map.fitBounds(bounds, { padding: [50, 50], maxZoom: 15 });
   };
 
   return (
@@ -335,7 +405,7 @@ export const TechnicianLocationsPage: React.FC<Props> = ({ technicians }) => {
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-6 shadow-sm">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="flex items-center gap-3">
-            <div className="w-11 h-11 rounded-2xl bg-gradient-to-tr from-blue-600 to-indigo-600 text-white flex items-center justify-center shadow-md shrink-0">
+            <div className="w-11 h-11 rounded-2xl bg-gradient-to-tr from-emerald-600 to-teal-600 text-white flex items-center justify-center shadow-md shrink-0">
               <MapPin className="w-5 h-5" />
             </div>
             <div>
@@ -343,7 +413,7 @@ export const TechnicianLocationsPage: React.FC<Props> = ({ technicians }) => {
                 موقع الفنيين
               </h1>
               <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
-                عرض موقع كل فني على الخريطة مع وقت آخر تحديث للموقع
+                خرائط OpenStreetMap / Maps.me الحرة — عرض موقع كل فني ووقت آخر تحديث مباشرة بدون مفتاح API
               </p>
             </div>
           </div>
@@ -379,9 +449,8 @@ export const TechnicianLocationsPage: React.FC<Props> = ({ technicians }) => {
 
       {/* Map + Technicians List */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-        {/* Google Map */}
+        {/* OpenStreetMap / Maps.me Style Map */}
         <div className="lg:col-span-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-3 sm:p-4 shadow-sm space-y-3">
-          {/* Freshness Legend */}
           <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-semibold px-1">
             <div className="flex flex-wrap items-center gap-3">
               <span className="inline-flex items-center gap-1.5 text-emerald-700 dark:text-emerald-300">
@@ -397,57 +466,38 @@ export const TechnicianLocationsPage: React.FC<Props> = ({ technicians }) => {
                 أقدم من ساعة
               </span>
             </div>
-            <span className="text-slate-500 dark:text-slate-400">
-              الظاهر على الخريطة: <strong className="tabular-nums">{visiblePins.length}</strong>
-            </span>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setMapLayer((prev) => (prev === 'street' ? 'satellite' : 'street'))}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-slate-700 transition-colors cursor-pointer"
+              >
+                <Layers className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                <span>{mapLayer === 'street' ? 'عرض القمر الصناعي' : 'خريطة الشوارع (OSM)'}</span>
+              </button>
+
+              {visiblePins.length > 0 && (
+                <button
+                  type="button"
+                  onClick={fitAllTechnicians}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-blue-50 dark:bg-blue-500/15 hover:bg-blue-100 dark:hover:bg-blue-500/25 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-500/30 transition-colors cursor-pointer"
+                >
+                  <Maximize2 className="w-3.5 h-3.5" />
+                  <span>عرض الكل ({visiblePins.length})</span>
+                </button>
+              )}
+            </div>
           </div>
 
-          <div className="relative w-full h-[440px] sm:h-[540px] rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-950">
-            {!apiKey ? (
-              <div className="h-full w-full flex flex-col items-center justify-center p-6 text-center space-y-2">
-                <AlertTriangle className="w-10 h-10 text-amber-500" />
-                <div className="text-sm font-bold text-slate-800 dark:text-slate-200">
-                  مفتاح خرائط Google غير مهيأ بعد
-                </div>
-                <p className="text-xs text-slate-600 dark:text-slate-400 max-w-md">
-                  يرجى التأكد من توفر متغير البيئة VITE_GOOGLE_MAPS_API_KEY لعرض الخريطة التفاعلية.
-                </p>
-              </div>
-            ) : (
-              <APIProvider apiKey={apiKey} libraries={['marker']} language="ar" region="IQ">
-                <MapApiStatusNotice />
-                <GoogleMap
-                  mapId="DEMO_MAP_ID"
-                  defaultCenter={initialMapCenter}
-                  defaultZoom={visiblePins.length > 0 ? 12 : 6}
-                  gestureHandling="greedy"
-                  internalUsageAttributionIds={['gmp_mcp_codeassist_v1_aistudio']}
-                  style={{ width: '100%', height: '100%' }}
-                >
-                  <MapCameraController
-                    targetLat={cameraTarget.lat}
-                    targetLng={cameraTarget.lng}
-                    targetZoom={cameraTarget.zoom}
-                    nonce={cameraTarget.nonce}
-                  />
-                  {visiblePins.map((item) => (
-                    <TechnicianPinMarker
-                      key={item.technician.id}
-                      item={item}
-                      nowMs={nowMs}
-                      isSelected={selectedTechId === item.technician.id}
-                      onSelect={(techId) => setSelectedTechId(techId)}
-                      onClose={() => setSelectedTechId(null)}
-                    />
-                  ))}
-                </GoogleMap>
-              </APIProvider>
-            )}
-          </div>
+          <div
+            ref={mapContainerRef}
+            className="relative z-0 w-full h-[440px] sm:h-[540px] rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-950"
+          />
         </div>
 
         {/* Technicians Locations Sidebar */}
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-sm flex flex-col max-h-[600px]">
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-sm flex flex-col max-h-[620px]">
           <div className="pb-3 border-b border-slate-100 dark:border-slate-800 space-y-3">
             <h2 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
               <Wrench className="w-4 h-4 text-blue-600 dark:text-blue-400" />
@@ -500,14 +550,23 @@ export const TechnicianLocationsPage: React.FC<Props> = ({ technicians }) => {
                       </div>
 
                       {pin ? (
-                        <button
-                          type="button"
-                          onClick={() => focusOnTechnician(pin)}
-                          className="px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-bold flex items-center gap-1 shrink-0 cursor-pointer transition-colors"
-                        >
-                          <Navigation className="w-3 h-3" />
-                          <span>عرض</span>
-                        </button>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => focusOnTechnician(pin)}
+                            className="px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer transition-colors"
+                          >
+                            <Navigation className="w-3 h-3" />
+                            <span>عرض</span>
+                          </button>
+                          <a
+                            href={`geo:${pin.lat},${pin.lng}?q=${pin.lat},${pin.lng}(${encodeURIComponent(tech.fullName)})`}
+                            title="فتح في Maps.me أو تطبيق الخرائط بالهاتف"
+                            className="p-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-500/15 hover:bg-emerald-100 dark:hover:bg-emerald-500/25 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-500/30 transition-colors"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" />
+                          </a>
+                        </div>
                       ) : (
                         <span className="px-2 py-1 rounded-lg bg-slate-200/70 dark:bg-slate-800 text-slate-500 dark:text-slate-400 text-[10px] font-semibold shrink-0">
                           بدون موقع

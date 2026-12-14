@@ -117,7 +117,6 @@ export default function App() {
   const [technicianStocks, setTechnicianStocks] = useState<TechnicianMaterialStock[]>([]);
   const [materialUsages, setMaterialUsages] = useState<MaterialUsageRecord[]>([]);
   const [materialTransfers, setMaterialTransfers] = useState<MaterialTransferRecord[]>([]);
-  const [mapsQuotaExceeded, setMapsQuotaExceeded] = useState(false);
   const [dismissedOverdueTaskIds, setDismissedOverdueTaskIds] = useState<Set<string>>(new Set());
 
   const knownTaskIdsRef = useRef<Set<string>>(new Set());
@@ -130,13 +129,6 @@ export default function App() {
   const loggedSessionUserIdRef = useRef<string | null>(null);
   const lastTechPresenceAtRef = useRef<number>(0);
   const presenceSyncInFlightRef = useRef<boolean>(false);
-
-  // Listen for Google Maps Demo Key quota exceeded events
-  useEffect(() => {
-    const handleQuota = () => setMapsQuotaExceeded(true);
-    window.addEventListener('gmp-quota-exceeded', handleQuota);
-    return () => window.removeEventListener('gmp-quota-exceeded', handleQuota);
-  }, []);
 
   // Keep ref synced for async callback
   useEffect(() => {
@@ -1122,19 +1114,6 @@ export default function App() {
   return (
     <LocationRequiredGate onLocationVerified={handleLocationVerified}>
       <div className="min-h-screen w-full max-w-full overflow-x-clip bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col font-sans selection:bg-blue-600 selection:text-white transition-colors duration-200" dir="rtl">
-        {mapsQuotaExceeded && (
-          <div className="sticky top-0 z-50 w-full bg-amber-500 text-slate-950 px-4 py-2 text-xs font-bold flex flex-wrap items-center justify-center gap-2 shadow-md">
-            <span>تجاوزت خرائط Google الحد المجاني المؤقت للمفتاح التجريبي.</span>
-            <a
-              href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="underline font-black text-slate-900 hover:text-slate-800"
-            >
-              تفاصيل تفعيل مفتاح الحصة الكاملة
-            </a>
-          </div>
-        )}
         <OfflineAlertCard />
       {/* Navbar with Page Switcher & Role-Gated Management */}
       <Navbar
