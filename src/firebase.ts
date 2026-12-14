@@ -29,6 +29,8 @@ import {
   MaterialUsageRecord,
   MaterialBillingType,
   MaterialTransferRecord,
+  GeoPointRecord,
+  TechnicianLocationLog,
 } from './types';
 import { SEVEN_DAYS_MS, isTaskOlderThanOneWeek, calculateDurationSeconds, formatDurationArabic } from './utils/time';
 import { DEFAULT_DEDUCTION_SETTINGS } from './utils/deductions';
@@ -198,6 +200,7 @@ export async function addTaskToFirebase(taskData: {
   deductionExempt?: boolean;
   deductionExemptReason?: string;
   collectionAmount?: number;
+  dispatchLocation?: GeoPointRecord | null;
 }): Promise<MaintenanceTask> {
   const now = new Date();
   const randomNum = Math.floor(1000 + Math.random() * 9000);
@@ -234,6 +237,7 @@ export async function addTaskToFirebase(taskData: {
     collectionSettled: false,
     collectionSettledAt: null,
     collectionSettledBy: '',
+    ...(taskData.dispatchLocation ? { dispatchLocation: taskData.dispatchLocation } : {}),
   };
 
   try {
@@ -254,6 +258,7 @@ export async function dispatchReadyTaskFromBoardInFirebase(params: {
   assignedToName: string;
   deductionExempt?: boolean;
   deductionExemptReason?: string;
+  dispatchLocation?: GeoPointRecord | null;
 }): Promise<void> {
   const now = new Date();
   const nowIso = now.toISOString();
@@ -273,6 +278,7 @@ export async function dispatchReadyTaskFromBoardInFirebase(params: {
       originallyBroadcast: isBroadcast,
       deductionExempt: isBroadcast ? false : !!params.deductionExempt,
       deductionExemptReason: isBroadcast ? '' : (params.deductionExemptReason || ''),
+      ...(params.dispatchLocation ? { dispatchLocation: params.dispatchLocation } : {}),
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `${TASKS_COLLECTION}/${params.taskId}`);
@@ -450,7 +456,11 @@ export async function deleteUserFromFirebase(userId: string): Promise<void> {
 export async function acceptTaskInFirebase(
   taskId: string,
   technician?: { id: string; fullName: string },
-  options?: { deductionExempt?: boolean; deductionExemptReason?: string }
+  options?: {
+    deductionExempt?: boolean;
+    deductionExemptReason?: string;
+    acceptLocation?: GeoPointRecord | null;
+  }
 ): Promise<void> {
   const nowIso = new Date().toISOString();
   try {
@@ -467,6 +477,9 @@ export async function acceptTaskInFirebase(
       updatePayload.deductionExempt = true;
       updatePayload.deductionExemptReason =
         options.deductionExemptReason || 'مهمة إضافية — يُطبق الخصم على المهمة الأولى فقط';
+    }
+    if (options?.acceptLocation) {
+      updatePayload.acceptLocation = options.acceptLocation;
     }
     await updateDoc(taskDocRef, updatePayload);
   } catch (error) {
@@ -606,7 +619,8 @@ export async function rejectTaskInFirebase(
  */
 export async function completeTaskInFirebase(
   task: MaintenanceTask,
-  completionNotes?: string
+  completionNotes?: string,
+  completeLocation?: GeoPointRecord | null
 ): Promise<void> {
   const now = new Date();
   const completedAtIso = now.toISOString();
@@ -620,13 +634,17 @@ export async function completeTaskInFirebase(
 
   try {
     const taskDocRef = doc(db, TASKS_COLLECTION, task.id);
-    await updateDoc(taskDocRef, {
+    const updatePayload: Record<string, unknown> = {
       completedAt: completedAtIso,
       durationSeconds: durationSecs,
       durationFormatted: formattedDuration,
       completionNotes: completionNotes?.trim() || '',
       status: 'completed',
-    });
+    };
+    if (completeLocation) {
+      updatePayload.completeLocation = completeLocation;
+    }
+    await updateDoc(taskDocRef, updatePayload);
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `${TASKS_COLLECTION}/${task.id}`);
   }
@@ -663,6 +681,7 @@ export async function resendExistingTaskInFirebase(
     deductionExempt?: boolean;
     deductionExemptReason?: string;
     collectionAmount?: number;
+    dispatchLocation?: GeoPointRecord | null;
   }
 ): Promise<void> {
   const now = new Date();
@@ -712,6 +731,7 @@ export async function resendExistingTaskInFirebase(
       collectionSettled: false,
       collectionSettledAt: null,
       collectionSettledBy: '',
+      ...(overrides.dispatchLocation ? { dispatchLocation: overrides.dispatchLocation } : {}),
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `${TASKS_COLLECTION}/${task.id}`);
@@ -1762,6 +1782,113 @@ export async function settleTechnicianCollectionsTransaction(params: {
     throw error;
   }
 }
+
+// ============================================================================
+// Technician GPS Location Tracking (Dispatch, Accept, Complete, & Live Check)
+// ============================================================================
+
+const TECH_LOCATIONS_COLLECTION = 'technician_locations';
+
+/**
+ * Subscribe to the most recent 200 technician location captures ordered by capturedAt descending
+ */
+export function subscribeToTechnicianLocations(
+  onUpdate: (logs: TechnicianLocationLog[]) => void
+): Unsubscribe {
+  const ref = collection(db, TECH_LOCATIONS_COLLECTION);
+  const q = query(ref, orderBy('capturedAt', 'desc'), limit(200));
+
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const logs: TechnicianLocationLog[] = [];
+      snapshot.forEach((docSnap) => {
+        const data = docSnap.data() as TechnicianLocationLog;
+        logs.push({ ...data, id: docSnap.id });
+      });
+      onUpdate(logs);
+    },
+    (error) => {
+      console.error('Firestore technician_locations onSnapshot error:', error);
+      handleFirestoreError(error, OperationType.LIST, TECH_LOCATIONS_COLLECTION);
+    }
+  );
+}
+
+/**
+ * Update a user's most recent known GPS location on their user profile document
+ */
+export async function updateUserLastLocationInFirebase(
+  userId: string,
+  location: GeoPointRecord
+): Promise<void> {
+  if (!userId || userId === 'all' || userId === 'board') return;
+  try {
+    await updateDoc(doc(db, USERS_COLLECTION, userId), {
+      lastLocation: location,
+    });
+  } catch (error) {
+    console.warn('Could not update user lastLocation:', userId, error);
+  }
+}
+
+/**
+ * Record a GPS capture event in /technician_locations and update the relevant technician's lastLocation when applicable
+ */
+export async function recordTechnicianLocationEventInFirebase(params: {
+  eventType: import('./types').LocationEventType;
+  point: GeoPointRecord;
+  technicianId: string;
+  technicianName: string;
+  actorId?: string;
+  actorName?: string;
+  taskId?: string;
+  taskNumber?: string;
+  subscriberName?: string;
+  updateUserDocId?: string;
+}): Promise<void> {
+  const logId = `loc_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+  const entry: TechnicianLocationLog = {
+    id: logId,
+    eventType: params.eventType,
+    lat: params.point.lat,
+    lng: params.point.lng,
+    capturedAt: params.point.capturedAt || new Date().toISOString(),
+    technicianId: params.technicianId,
+    technicianName: params.technicianName,
+  };
+
+  if (typeof params.point.accuracy === 'number') {
+    entry.accuracy = params.point.accuracy;
+  }
+  if (params.actorId) entry.actorId = params.actorId;
+  if (params.actorName) entry.actorName = params.actorName;
+  if (params.taskId) entry.taskId = params.taskId;
+  if (params.taskNumber) entry.taskNumber = params.taskNumber;
+  if (params.subscriberName) entry.subscriberName = params.subscriberName;
+
+  try {
+    await setDoc(doc(db, TECH_LOCATIONS_COLLECTION, logId), entry);
+    if (params.updateUserDocId) {
+      const lastPoint: GeoPointRecord = {
+        lat: entry.lat,
+        lng: entry.lng,
+        capturedAt: entry.capturedAt,
+        eventType: entry.eventType,
+      };
+      if (typeof entry.accuracy === 'number') lastPoint.accuracy = entry.accuracy;
+      if (entry.taskId) lastPoint.taskId = entry.taskId;
+      if (entry.taskNumber) lastPoint.taskNumber = entry.taskNumber;
+      if (entry.subscriberName) lastPoint.subscriberName = entry.subscriberName;
+      if (entry.actorId) lastPoint.actorId = entry.actorId;
+      if (entry.actorName) lastPoint.actorName = entry.actorName;
+      await updateUserLastLocationInFirebase(params.updateUserDocId, lastPoint);
+    }
+  } catch (error) {
+    console.warn('Could not persist location log:', error);
+  }
+}
+
 
 
 

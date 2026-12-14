@@ -11,6 +11,7 @@ import {
   MaterialUsageRecord,
   MaterialBillingType,
   MaterialTransferRecord,
+  GeoPointRecord,
 } from './types';
 import { getUsers, getCurrentUser, setCurrentUser, saveUsersCache } from './utils/storage';
 import { 
@@ -53,8 +54,10 @@ import {
   settleTechnicianMaterialDebtTransaction,
   settleSingleMaterialUsageTransaction,
   settleTaskCollectionInFirebase,
-  settleTechnicianCollectionsTransaction
+  settleTechnicianCollectionsTransaction,
+  updateUserLastLocationInFirebase,
 } from './firebase';
+import { captureCurrentGeolocation } from './utils/geolocation';
 import { playNewTaskAlertSound, playSuccessSound } from './utils/audio';
 import { sendDevicePushNotification, sendManagerOverdueNotification } from './utils/notifications';
 import { DEFAULT_WHATSAPP_TEMPLATE } from './utils/whatsapp';
@@ -88,6 +91,8 @@ import { WhatsAppTemplateModal } from './components/WhatsAppTemplateModal';
 import { DeductionsModal } from './components/DeductionsModal';
 import { TaskEditPayload } from './components/TaskEditModal';
 import { OfflineAlertCard } from './components/OfflineAlertCard';
+import { LocationRequiredGate } from './components/LocationRequiredGate';
+import { TechnicianLocationsPage } from './components/TechnicianLocationsPage';
 import { AppTheme, getStoredTheme, applyThemeToDocument } from './utils/theme';
 import { ShieldAlert } from 'lucide-react';
 
@@ -112,6 +117,7 @@ export default function App() {
   const [technicianStocks, setTechnicianStocks] = useState<TechnicianMaterialStock[]>([]);
   const [materialUsages, setMaterialUsages] = useState<MaterialUsageRecord[]>([]);
   const [materialTransfers, setMaterialTransfers] = useState<MaterialTransferRecord[]>([]);
+  const [mapsQuotaExceeded, setMapsQuotaExceeded] = useState(false);
   const [dismissedOverdueTaskIds, setDismissedOverdueTaskIds] = useState<Set<string>>(new Set());
 
   const knownTaskIdsRef = useRef<Set<string>>(new Set());
@@ -120,6 +126,17 @@ export default function App() {
   const inFlightDeductionsRef = useRef<Set<string>>(new Set());
   const isInitialSnapshotRef = useRef<boolean>(true);
   const currentUserRef = useRef<User | null>(null);
+  const lastPassiveLocSyncRef = useRef<number>(0);
+  const loggedSessionUserIdRef = useRef<string | null>(null);
+  const lastTechPresenceAtRef = useRef<number>(0);
+  const presenceSyncInFlightRef = useRef<boolean>(false);
+
+  // Listen for Google Maps Demo Key quota exceeded events
+  useEffect(() => {
+    const handleQuota = () => setMapsQuotaExceeded(true);
+    window.addEventListener('gmp-quota-exceeded', handleQuota);
+    return () => window.removeEventListener('gmp-quota-exceeded', handleQuota);
+  }, []);
 
   // Keep ref synced for async callback
   useEffect(() => {
@@ -133,6 +150,65 @@ export default function App() {
 
   const handleToggleTheme = () => {
     setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
+  };
+
+  const recordTechnicianPresenceLocation = async (
+    user: User,
+    eventType: 'login' | 'periodic' | 'live' = 'live'
+  ) => {
+    if (user.role !== 'technician') return;
+    if (presenceSyncInFlightRef.current) return;
+    presenceSyncInFlightRef.current = true;
+
+    try {
+      const point = await captureCurrentGeolocation(
+        {
+          eventType,
+          actorId: user.id,
+          actorName: user.fullName,
+        },
+        true
+      );
+      await updateUserLastLocationInFirebase(user.id, point);
+      lastTechPresenceAtRef.current = Date.now();
+      lastPassiveLocSyncRef.current = Date.now();
+    } catch (err) {
+      console.warn(`Could not capture ${eventType} technician location:`, err);
+    } finally {
+      presenceSyncInFlightRef.current = false;
+    }
+  };
+
+  const handleLocationVerified = (point: GeoPointRecord) => {
+    const active = currentUserRef.current;
+    if (!active || active.role !== 'technician') return;
+    const now = Date.now();
+    if (now - lastPassiveLocSyncRef.current < 60000) return;
+    lastPassiveLocSyncRef.current = now;
+    lastTechPresenceAtRef.current = now;
+    void updateUserLastLocationInFirebase(active.id, {
+      ...point,
+      eventType: 'live',
+      actorId: active.id,
+      actorName: active.fullName,
+    });
+  };
+
+  const handleRefreshTechnicianLocation = async () => {
+    const active = currentUserRef.current;
+    if (!active || active.role !== 'technician') return;
+    const point = await captureCurrentGeolocation(
+      {
+        eventType: 'live',
+        actorId: active.id,
+        actorName: active.fullName,
+      },
+      true
+    );
+    await updateUserLastLocationInFirebase(active.id, point);
+    lastTechPresenceAtRef.current = Date.now();
+    lastPassiveLocSyncRef.current = Date.now();
+    playSuccessSound();
   };
 
   // Initialize users & session & live Firestore listeners
@@ -420,16 +496,66 @@ export default function App() {
     }
   }, [currentUser, currentPage]);
 
+  // Capture technician location automatically on every app entry/login, foreground return, and every 10 minutes
+  useEffect(() => {
+    const userId = currentUser?.id;
+    const role = currentUser?.role;
+    if (!userId || role !== 'technician') {
+      return;
+    }
+
+    const activeTech = currentUserRef.current;
+    if (activeTech && loggedSessionUserIdRef.current !== userId) {
+      loggedSessionUserIdRef.current = userId;
+      void recordTechnicianPresenceLocation(activeTech, 'login');
+    }
+
+    const TEN_MINUTES_MS = 10 * 60 * 1000;
+    const REOPEN_DEBOUNCE_MS = 60 * 1000;
+
+    const periodicTimer = window.setInterval(() => {
+      const latestTech = currentUserRef.current;
+      if (!latestTech || latestTech.role !== 'technician') return;
+      void recordTechnicianPresenceLocation(latestTech, 'periodic');
+    }, TEN_MINUTES_MS);
+
+    const handleReturnToApp = () => {
+      if (document.visibilityState !== 'visible') return;
+      const latestTech = currentUserRef.current;
+      if (!latestTech || latestTech.role !== 'technician') return;
+      if (Date.now() - lastTechPresenceAtRef.current >= REOPEN_DEBOUNCE_MS) {
+        void recordTechnicianPresenceLocation(latestTech, 'login');
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleReturnToApp);
+    window.addEventListener('focus', handleReturnToApp);
+
+    return () => {
+      window.clearInterval(periodicTimer);
+      document.removeEventListener('visibilitychange', handleReturnToApp);
+      window.removeEventListener('focus', handleReturnToApp);
+    };
+  }, [currentUser?.id, currentUser?.role]);
+
   const handleLogin = (user: User) => {
+    loggedSessionUserIdRef.current = null;
     setLoggedUser(user);
     setCurrentUser(user);
+    currentUserRef.current = user;
     const firstPage = getFirstAllowedPage(user);
     if (firstPage) {
       setCurrentPage(firstPage);
     }
+    if (user.role === 'technician') {
+      loggedSessionUserIdRef.current = user.id;
+      void recordTechnicianPresenceLocation(user, 'login');
+    }
   };
 
   const handleLogout = () => {
+    loggedSessionUserIdRef.current = null;
+    lastTechPresenceAtRef.current = 0;
     setLoggedUser(null);
     setCurrentUser(null);
   };
@@ -447,6 +573,18 @@ export default function App() {
   }) => {
     if (!currentUser) return;
     const isBoard = !!taskData.saveToBoard;
+    const dispatchPoint = isBoard
+      ? null
+      : await captureCurrentGeolocation(
+          {
+            eventType: 'dispatch',
+            subscriberName: taskData.subscriberName.trim(),
+            actorId: currentUser.id,
+            actorName: currentUser.fullName,
+          },
+          true
+        );
+
     const isSpecificTech = !isBoard && taskData.assignedToId && taskData.assignedToId !== 'all';
     const hasEarlierActiveTask = isSpecificTech
       ? tasks.some(
@@ -474,7 +612,9 @@ export default function App() {
       deductionExemptReason: hasEarlierActiveTask
         ? 'مهمة إضافية — يُطبق الخصم على المهمة الأولى فقط'
         : '',
+      dispatchLocation: dispatchPoint,
     });
+
     playSuccessSound();
   };
 
@@ -484,6 +624,18 @@ export default function App() {
     assignedToId: string,
     assignedToName: string
   ) => {
+    const dispatchPoint = await captureCurrentGeolocation(
+      {
+        eventType: 'dispatch',
+        taskId: task.id,
+        taskNumber: task.taskNumber,
+        subscriberName: task.subscriberName,
+        actorId: currentUser?.id,
+        actorName: currentUser?.fullName,
+      },
+      true
+    );
+
     const isSpecificTech = assignedToId && assignedToId !== 'all';
     const hasEarlierActiveTask = isSpecificTech
       ? tasks.some(
@@ -506,14 +658,28 @@ export default function App() {
       deductionExemptReason: hasEarlierActiveTask
         ? 'مهمة إضافية — يُطبق الخصم على المهمة الأولى فقط'
         : '',
+      dispatchLocation: dispatchPoint,
     });
+
     playSuccessSound();
   };
 
   // Technician accepts task (claims it for themselves if it was assigned to all)
   const handleAcceptTask = async (taskId: string) => {
+    const targetTask = tasks.find((t) => t.id === taskId);
+    const acceptPoint = await captureCurrentGeolocation(
+      {
+        eventType: 'accept',
+        taskId,
+        taskNumber: targetTask?.taskNumber,
+        subscriberName: targetTask?.subscriberName,
+        actorId: currentUser?.id,
+        actorName: currentUser?.fullName,
+      },
+      true
+    );
+
     if (currentUser) {
-      const targetTask = tasks.find((t) => t.id === taskId);
       const wasBroadcast = !targetTask?.assignedToId || targetTask.assignedToId === 'all';
       const techAlreadyHasActiveTask = wasBroadcast
         ? tasks.some(
@@ -534,15 +700,24 @@ export default function App() {
           id: currentUser.id,
           fullName: currentUser.fullName,
         },
-        techAlreadyHasActiveTask
-          ? {
-              deductionExempt: true,
-              deductionExemptReason: 'مهمة إضافية — يُطبق الخصم على المهمة الأولى فقط',
-            }
-          : undefined
+        {
+          ...(techAlreadyHasActiveTask
+            ? {
+                deductionExempt: true,
+                deductionExemptReason: 'مهمة إضافية — يُطبق الخصم على المهمة الأولى فقط',
+              }
+            : {}),
+          acceptLocation: acceptPoint,
+        }
       );
+
+      if (currentUser.role === 'technician') {
+        await updateUserLastLocationInFirebase(currentUser.id, acceptPoint);
+        lastTechPresenceAtRef.current = Date.now();
+        lastPassiveLocSyncRef.current = Date.now();
+      }
     } else {
-      await acceptTaskInFirebase(taskId);
+      await acceptTaskInFirebase(taskId, undefined, { acceptLocation: acceptPoint });
     }
     playSuccessSound();
   };
@@ -565,7 +740,7 @@ export default function App() {
     playSuccessSound();
   };
 
-  // Technician rejects and closes task with mandatory reason -> moves to "المهام المغلقه"
+  // Technician rejects and closes task with mandatory reason -> moves to "المهام المغلقة"
   const handleRejectTask = async (task: MaintenanceTask, rejectReason: string) => {
     if (!currentUser) return;
     await rejectTaskInFirebase(
@@ -578,7 +753,25 @@ export default function App() {
 
   // Technician completes task
   const handleCompleteTask = async (task: MaintenanceTask, notes?: string) => {
-    await completeTaskInFirebase(task, notes);
+    const completePoint = await captureCurrentGeolocation(
+      {
+        eventType: 'complete',
+        taskId: task.id,
+        taskNumber: task.taskNumber,
+        subscriberName: task.subscriberName,
+        actorId: currentUser?.id,
+        actorName: currentUser?.fullName,
+      },
+      true
+    );
+
+    await completeTaskInFirebase(task, notes, completePoint);
+
+    if (currentUser?.role === 'technician') {
+      await updateUserLastLocationInFirebase(currentUser.id, completePoint);
+      lastTechPresenceAtRef.current = Date.now();
+      lastPassiveLocSyncRef.current = Date.now();
+    }
     playSuccessSound();
   };
 
@@ -656,6 +849,18 @@ export default function App() {
     task: MaintenanceTask,
     overrides: TaskEditPayload
   ) => {
+    const dispatchPoint = await captureCurrentGeolocation(
+      {
+        eventType: 'dispatch',
+        taskId: task.id,
+        taskNumber: task.taskNumber,
+        subscriberName: overrides.subscriberName,
+        actorId: currentUser?.id,
+        actorName: currentUser?.fullName,
+      },
+      true
+    );
+
     const isSpecificTech = overrides.assignedToId && overrides.assignedToId !== 'all';
     const hasEarlierActiveTask = isSpecificTech
       ? tasks.some(
@@ -676,13 +881,25 @@ export default function App() {
       deductionExemptReason: hasEarlierActiveTask
         ? 'مهمة إضافية — يُطبق الخصم على المهمة الأولى فقط'
         : '',
+      dispatchLocation: dispatchPoint,
     });
+
     alertedOverdueTaskIdsRef.current.delete(task.id);
     playSuccessSound();
   };
 
   // Manager resends a completed task as a brand new pending task
   const handleResendCompletedTask = async (data: TaskEditPayload) => {
+    const dispatchPoint = await captureCurrentGeolocation(
+      {
+        eventType: 'dispatch',
+        subscriberName: data.subscriberName,
+        actorId: currentUser?.id,
+        actorName: currentUser?.fullName,
+      },
+      true
+    );
+
     const isSpecificTech = data.assignedToId && data.assignedToId !== 'all';
     const hasEarlierActiveTask = isSpecificTech
       ? tasks.some(
@@ -703,7 +920,9 @@ export default function App() {
       deductionExemptReason: hasEarlierActiveTask
         ? 'مهمة إضافية — يُطبق الخصم على المهمة الأولى فقط'
         : '',
+      dispatchLocation: dispatchPoint,
     });
+
     playSuccessSound();
   };
 
@@ -846,23 +1065,23 @@ export default function App() {
 
   if (!isLoaded) {
     return (
-      <>
+      <LocationRequiredGate onLocationVerified={handleLocationVerified}>
         <OfflineAlertCard />
         <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex flex-col items-center justify-center text-slate-700 dark:text-slate-300 font-sans transition-colors duration-200" dir="rtl">
           <div className="w-12 h-12 border-4 border-blue-500/20 border-t-blue-500 rounded-full animate-spin mb-4" />
           <div className="text-sm font-semibold">جاري الاتصال بقاعدة بيانات فايبر بيس (Firebase Firestore)...</div>
           <div className="text-xs text-slate-500 mt-1">تجهيز منظومة الصيانة وتحديث السجلات</div>
         </div>
-      </>
+      </LocationRequiredGate>
     );
   }
 
   if (!currentUser) {
     return (
-      <>
+      <LocationRequiredGate onLocationVerified={handleLocationVerified}>
         <OfflineAlertCard />
         <LoginScreen users={users} onLogin={handleLogin} theme={theme} onToggleTheme={handleToggleTheme} />
-      </>
+      </LocationRequiredGate>
     );
   }
 
@@ -901,8 +1120,22 @@ export default function App() {
   const firstAllowedPage = getFirstAllowedPage(currentUser);
 
   return (
-    <div className="min-h-screen w-full max-w-full overflow-x-clip bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col font-sans selection:bg-blue-600 selection:text-white transition-colors duration-200" dir="rtl">
-      <OfflineAlertCard />
+    <LocationRequiredGate onLocationVerified={handleLocationVerified}>
+      <div className="min-h-screen w-full max-w-full overflow-x-clip bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col font-sans selection:bg-blue-600 selection:text-white transition-colors duration-200" dir="rtl">
+        {mapsQuotaExceeded && (
+          <div className="sticky top-0 z-50 w-full bg-amber-500 text-slate-950 px-4 py-2 text-xs font-bold flex flex-wrap items-center justify-center gap-2 shadow-md">
+            <span>تجاوزت خرائط Google الحد المجاني المؤقت للمفتاح التجريبي.</span>
+            <a
+              href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline font-black text-slate-900 hover:text-slate-800"
+            >
+              تفاصيل تفعيل مفتاح الحصة الكاملة
+            </a>
+          </div>
+        )}
+        <OfflineAlertCard />
       {/* Navbar with Page Switcher & Role-Gated Management */}
       <Navbar
         currentUser={currentUser}
@@ -964,6 +1197,7 @@ export default function App() {
             onRejectTask={handleRejectTask}
             onCompleteTask={handleCompleteTask}
             onConsumeMaterialOnTask={handleConsumeMaterialOnTask}
+            onRefreshLocation={handleRefreshTechnicianLocation}
           />
         ) : !firstAllowedPage ? (
           <div className="max-w-lg mx-auto mt-10 bg-white dark:bg-slate-900 border border-rose-200 dark:border-rose-500/30 rounded-2xl p-8 text-center space-y-3 shadow-sm">
@@ -1061,6 +1295,10 @@ export default function App() {
               />
             )}
 
+            {currentPage === 'technician_locations' && effectivePerms.canViewLocations && (
+              <TechnicianLocationsPage technicians={technicians} />
+            )}
+
             {currentPage === 'archive' && effectivePerms.canViewArchive && (
               <ArchivePage
                 tasks={tasks}
@@ -1095,7 +1333,7 @@ export default function App() {
         <PushNotificationToast
           task={activePushToastTask}
           onAccept={(taskId) => {
-            handleAcceptTask(taskId);
+            void handleAcceptTask(taskId).catch(() => {});
             setActivePushToastTask(null);
           }}
           onDismiss={() => setActivePushToastTask(null)}
@@ -1205,6 +1443,7 @@ export default function App() {
           </span>
         </div>
       </footer>
-    </div>
+      </div>
+    </LocationRequiredGate>
   );
 }

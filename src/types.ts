@@ -11,6 +11,7 @@ export interface SupervisorPermissions {
   canManageDeductions: boolean;
   canEditWhatsAppTemplate: boolean;
   canSettleDebts: boolean;
+  canViewLocations: boolean;
 }
 
 export interface User {
@@ -26,6 +27,7 @@ export interface User {
   deductionBalance?: number; // Strictly employee deduction balance only
   materialDebtBalance?: number; // Total unsettled IQD amount owed by technician for consumed materials
   permissions?: SupervisorPermissions; // Granular manager-controlled permissions for supervisor accounts
+  lastLocation?: GeoPointRecord | null; // Most recent captured GPS coordinate
 }
 
 // Exactly the 4 required types
@@ -81,9 +83,43 @@ export interface MaintenanceTask {
   collectionSettled?: boolean; // True once settled/cleared by manager
   collectionSettledAt?: string | null;
   collectionSettledBy?: string;
+  dispatchLocation?: GeoPointRecord | null;
+  acceptLocation?: GeoPointRecord | null;
+  completeLocation?: GeoPointRecord | null;
 }
 
-export type PageView = 'dispatch' | 'task_board' | 'monitoring' | 'evaluation' | 'warehouse' | 'technician_queue' | 'archive';
+export type LocationEventType = 'dispatch' | 'accept' | 'complete' | 'login' | 'periodic' | 'live';
+
+export interface GeoPointRecord {
+  lat: number;
+  lng: number;
+  accuracy?: number;
+  capturedAt: string; // ISO string
+  eventType?: LocationEventType;
+  taskId?: string;
+  taskNumber?: string;
+  subscriberName?: string;
+  actorId?: string;
+  actorName?: string;
+}
+
+export interface TechnicianLocationLog {
+  id: string;
+  eventType: LocationEventType;
+  lat: number;
+  lng: number;
+  accuracy?: number;
+  capturedAt: string; // ISO string
+  technicianId: string;
+  technicianName: string;
+  actorId?: string;
+  actorName?: string;
+  taskId?: string;
+  taskNumber?: string;
+  subscriberName?: string;
+}
+
+export type PageView = 'dispatch' | 'task_board' | 'monitoring' | 'evaluation' | 'warehouse' | 'technician_locations' | 'technician_queue' | 'archive';
 
 export interface CleanupLog {
   timestamp: string;

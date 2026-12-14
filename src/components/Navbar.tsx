@@ -17,7 +17,8 @@ import {
   ChevronDown,
   ChevronLeft,
   Package,
-  Trophy
+  Trophy,
+  MapPin
 } from 'lucide-react';
 import { PWAInstallButton } from './PWAInstallButton';
 import { ThemeToggleButton } from './ThemeToggleButton';
@@ -47,7 +48,8 @@ const MOBILE_GRID_COLS: Record<number, string> = {
   4: 'grid-cols-4',
   5: 'grid-cols-5',
   6: 'grid-cols-6',
-  7: 'grid-cols-7',
+  7: 'grid-cols-4',
+  8: 'grid-cols-4',
 };
 
 export const Navbar: React.FC<Props> = ({
@@ -88,10 +90,11 @@ export const Navbar: React.FC<Props> = ({
     (perms.canMonitorTasks ? 1 : 0) +
     (perms.canViewEvaluation ? 1 : 0) +
     (perms.canAccessWarehouse ? 1 : 0) +
+    (perms.canViewLocations ? 1 : 0) +
     (perms.canViewArchive ? 1 : 0) +
     (hasSettingsItems ? 1 : 0);
 
-  const mobileGridClass = MOBILE_GRID_COLS[Math.max(1, Math.min(7, visibleTabsCount))] || 'grid-cols-6';
+  const mobileGridClass = MOBILE_GRID_COLS[Math.max(1, Math.min(8, visibleTabsCount))] || 'grid-cols-4';
 
   useEffect(() => {
     if (!settingsOpen) return;
@@ -354,6 +357,24 @@ export const Navbar: React.FC<Props> = ({
                 </button>
               )}
 
+              {perms.canViewLocations && (
+                <button
+                  onClick={() => {
+                    setSettingsOpen(false);
+                    onPageChange('technician_locations');
+                  }}
+                  className={`flex items-center gap-1 px-2 xl:px-2.5 py-1.5 rounded-lg font-bold transition-all whitespace-nowrap ${
+                    currentPage === 'technician_locations'
+                      ? 'bg-blue-600 text-white shadow-sm'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-white dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <MapPin className={`w-3.5 h-3.5 shrink-0 ${currentPage === 'technician_locations' ? 'text-white' : 'text-emerald-600 dark:text-emerald-400'}`} />
+                  <span className="xl:hidden">الموقع</span>
+                  <span className="hidden xl:inline">موقع الفنيين</span>
+                </button>
+              )}
+
               {perms.canViewArchive && (
                 <button
                   onClick={() => {
@@ -533,6 +554,21 @@ export const Navbar: React.FC<Props> = ({
               >
                 <Package className="w-3.5 h-3.5 mb-0.5" />
                 <span className="truncate w-full text-center">المخزن</span>
+              </button>
+            )}
+
+            {perms.canViewLocations && (
+              <button
+                onClick={() => {
+                  setSettingsOpen(false);
+                  onPageChange('technician_locations');
+                }}
+                className={`flex flex-col items-center justify-center py-1 px-0.5 rounded-lg transition-all ${
+                  currentPage === 'technician_locations' ? 'bg-blue-600 text-white font-bold' : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                <MapPin className="w-3.5 h-3.5 mb-0.5" />
+                <span className="truncate w-full text-center">موقع الفنيين</span>
               </button>
             )}
 

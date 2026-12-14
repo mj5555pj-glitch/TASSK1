@@ -11,7 +11,8 @@ import {
 import { 
   formatArabicDateTime, 
   formatDigitalTimer, 
-  getRetentionCountdown 
+  getRetentionCountdown,
+  formatRelativeLocationAge,
 } from '../utils/time';
 import { getTelUrl } from '../utils/whatsapp';
 import { 
@@ -50,7 +51,9 @@ import {
   Package,
   Coins,
   Ban,
-  AlertCircle
+  AlertCircle,
+  MapPin,
+  RefreshCw,
 } from 'lucide-react';
 
 interface Props {
@@ -76,6 +79,7 @@ interface Props {
     totalAmountIqd: number;
     note?: string;
   }) => Promise<void>;
+  onRefreshLocation?: () => Promise<void>;
 }
 
 export const TechnicianView: React.FC<Props> = ({
@@ -94,6 +98,7 @@ export const TechnicianView: React.FC<Props> = ({
   onRejectTask,
   onCompleteTask,
   onConsumeMaterialOnTask,
+  onRefreshLocation,
 }) => {
   const [activeTab, setActiveTab] = useState<'broadcast' | 'pending' | 'in_progress' | 'paused' | 'suspended' | 'rejected' | 'completed' | 'all'>('broadcast');
   const [deductionListCollapsed, setDeductionListCollapsed] = useState(false);
@@ -117,6 +122,7 @@ export const TechnicianView: React.FC<Props> = ({
   const [consumeError, setConsumeError] = useState<string | null>(null);
   const [currentTime, setCurrentTime] = useState(Date.now());
   const [actionLoading, setActionLoading] = useState(false);
+  const [refreshingLocation, setRefreshingLocation] = useState(false);
 
   // Live stopwatch update
   useEffect(() => {
@@ -228,6 +234,8 @@ export const TechnicianView: React.FC<Props> = ({
       await onCompleteTask(task, completionNotes);
       setCompletingTaskId(null);
       setCompletionNotes('');
+    } catch (err) {
+      console.warn('Task completion blocked or failed:', err);
     } finally {
       setActionLoading(false);
     }
@@ -320,6 +328,8 @@ export const TechnicianView: React.FC<Props> = ({
       setActionLoading(true);
       await onAcceptTask(taskId);
       setActiveTab('in_progress');
+    } catch (err) {
+      console.warn('Task acceptance blocked or failed:', err);
     } finally {
       setActionLoading(false);
     }
@@ -471,6 +481,36 @@ export const TechnicianView: React.FC<Props> = ({
                   <Radio className="w-3 h-3 animate-pulse" />
                   <span>فايبر بيس متصل</span>
                 </span>
+                <span>·</span>
+                <span className="inline-flex items-center gap-1 text-blue-700 dark:text-blue-400 font-semibold">
+                  <MapPin className="w-3 h-3" />
+                  <span>
+                    الموقع:{' '}
+                    {technician.lastLocation?.capturedAt
+                      ? formatRelativeLocationAge(technician.lastLocation.capturedAt, currentTime)
+                      : 'بانتظار التحديث'}
+                  </span>
+                </span>
+                {onRefreshLocation && (
+                  <button
+                    type="button"
+                    disabled={refreshingLocation}
+                    onClick={async () => {
+                      try {
+                        setRefreshingLocation(true);
+                        await onRefreshLocation();
+                      } catch {
+                        // LocationRequiredGate locks automatically if GPS fails
+                      } finally {
+                        setRefreshingLocation(false);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-blue-50 dark:bg-blue-500/10 hover:bg-blue-100 dark:hover:bg-blue-500/20 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-500/30 font-semibold text-[11px] transition-colors disabled:opacity-60"
+                  >
+                    <RefreshCw className={`w-3 h-3 ${refreshingLocation ? 'animate-spin' : ''}`} />
+                    <span>{refreshingLocation ? 'جاري التحديث...' : 'تحديث الموقع'}</span>
+                  </button>
+                )}
               </div>
             </div>
           </div>

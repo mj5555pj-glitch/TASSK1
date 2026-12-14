@@ -112,6 +112,7 @@ export const SupervisorsManagementModal: React.FC<Props> = ({
       canManageDeductions: false,
       canEditWhatsAppTemplate: false,
       canSettleDebts: false,
+      canViewLocations: false,
     });
   };
 

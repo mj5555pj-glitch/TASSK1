@@ -11,6 +11,7 @@ export const FULL_MANAGER_PERMISSIONS: SupervisorPermissions = {
   canManageDeductions: true,
   canEditWhatsAppTemplate: true,
   canSettleDebts: true,
+  canViewLocations: true,
 };
 
 export const DEFAULT_SUPERVISOR_PERMISSIONS: SupervisorPermissions = {
@@ -24,6 +25,7 @@ export const DEFAULT_SUPERVISOR_PERMISSIONS: SupervisorPermissions = {
   canManageDeductions: false,
   canEditWhatsAppTemplate: false,
   canSettleDebts: false,
+  canViewLocations: true,
 };
 
 export const OPERATIONS_ONLY_PERMISSIONS: SupervisorPermissions = {
@@ -37,6 +39,7 @@ export const OPERATIONS_ONLY_PERMISSIONS: SupervisorPermissions = {
   canManageDeductions: false,
   canEditWhatsAppTemplate: false,
   canSettleDebts: false,
+  canViewLocations: true,
 };
 
 export interface PermissionItemMeta {
@@ -75,6 +78,12 @@ export const SUPERVISOR_PERMISSION_ITEMS: PermissionItemMeta[] = [
     key: 'canAccessWarehouse',
     label: 'إدارة المخزن والمواد',
     description: 'إضافة مواد المخزن وتسليمها لعهدة الفنيين واسترجاعها',
+    category: 'pages',
+  },
+  {
+    key: 'canViewLocations',
+    label: 'موقع الفنيين (الخريطة)',
+    description: 'عرض مواقع الفنيين على خرائط Google ومعرفة وقت آخر تحديث لموقع كل فني',
     category: 'pages',
   },
   {
@@ -122,6 +131,7 @@ export function getEffectivePermissions(user: User | null | undefined): Supervis
       canManageDeductions: false,
       canEditWhatsAppTemplate: false,
       canSettleDebts: false,
+      canViewLocations: false,
     };
   }
 
@@ -147,6 +157,7 @@ export function getEffectivePermissions(user: User | null | undefined): Supervis
     canManageDeductions: false,
     canEditWhatsAppTemplate: false,
     canSettleDebts: false,
+    canViewLocations: false,
   };
 }
 
@@ -167,6 +178,8 @@ export function canAccessPage(user: User | null | undefined, page: PageView): bo
       return perms.canViewEvaluation;
     case 'warehouse':
       return perms.canAccessWarehouse;
+    case 'technician_locations':
+      return perms.canViewLocations;
     case 'archive':
       return perms.canViewArchive;
     default:
@@ -185,6 +198,7 @@ export function getFirstAllowedPage(user: User | null | undefined): PageView | n
     'monitoring',
     'evaluation',
     'warehouse',
+    'technician_locations',
     'archive',
   ];
   for (const page of order) {

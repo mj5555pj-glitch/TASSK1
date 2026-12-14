@@ -167,3 +167,81 @@ export function getElapsedMinutes(createdAtIso: string, currentTime: number = Da
     return 0;
   }
 }
+
+/**
+ * Returns elapsed minutes since a location coordinate was captured (null if invalid)
+ */
+export function getLocationAgeMinutes(
+  capturedAtIso: string | null | undefined,
+  currentTime: number = Date.now()
+): number | null {
+  if (!capturedAtIso) return null;
+  try {
+    const capturedMs = new Date(capturedAtIso).getTime();
+    if (isNaN(capturedMs)) return null;
+    return Math.max(0, Math.floor((currentTime - capturedMs) / (60 * 1000)));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Formats how long ago a technician's location was captured in clear Arabic (e.g. "الآن", "منذ 5 دقائق", "منذ ساعة و 10 دقائق")
+ */
+export function formatRelativeLocationAge(
+  capturedAtIso: string | null | undefined,
+  currentTime: number = Date.now()
+): string {
+  if (!capturedAtIso) return 'غير محدد';
+  try {
+    const capturedMs = new Date(capturedAtIso).getTime();
+    if (isNaN(capturedMs)) return 'غير محدد';
+
+    const diffSecs = Math.max(0, Math.floor((currentTime - capturedMs) / 1000));
+    if (diffSecs < 60) {
+      return 'الآن';
+    }
+
+    const totalMinutes = Math.floor(diffSecs / 60);
+    if (totalMinutes < 60) {
+      if (totalMinutes === 1) return 'منذ دقيقة واحدة';
+      if (totalMinutes === 2) return 'منذ دقيقتين';
+      if (totalMinutes <= 10) return `منذ ${totalMinutes} دقائق`;
+      return `منذ ${totalMinutes} دقيقة`;
+    }
+
+    const hours = Math.floor(totalMinutes / 60);
+    const remMinutes = totalMinutes % 60;
+    if (hours < 24) {
+      const hourPart =
+        hours === 1
+          ? 'ساعة'
+          : hours === 2
+          ? 'ساعتين'
+          : hours <= 10
+          ? `${hours} ساعات`
+          : `${hours} ساعة`;
+
+      if (remMinutes === 0) {
+        return `منذ ${hourPart}`;
+      }
+      const minPart =
+        remMinutes === 1
+          ? 'دقيقة'
+          : remMinutes === 2
+          ? 'دقيقتين'
+          : remMinutes <= 10
+          ? `${remMinutes} دقائق`
+          : `${remMinutes} دقيقة`;
+      return `منذ ${hourPart} و ${minPart}`;
+    }
+
+    const days = Math.floor(hours / 24);
+    if (days === 1) return 'منذ يوم واحد';
+    if (days === 2) return 'منذ يومين';
+    if (days <= 10) return `منذ ${days} أيام`;
+    return `منذ ${days} يوماً`;
+  } catch {
+    return 'غير محدد';
+  }
+}

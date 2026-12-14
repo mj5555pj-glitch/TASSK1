@@ -47,6 +47,9 @@
         "collectionSettled": { "type": "boolean" },
         "collectionSettledAt": { "type": "string" },
         "collectionSettledBy": { "type": "string" },
+        "dispatchLocation": { "type": "object" },
+        "acceptLocation": { "type": "object" },
+        "completeLocation": { "type": "object" },
         "status": {
           "type": "string",
           "enum": ["ready", "pending", "in_progress", "paused", "suspended", "rejected", "completed"]
@@ -69,7 +72,8 @@
         "status": { "type": "string" },
         "deductionBalance": { "type": "number" },
         "materialDebtBalance": { "type": "number" },
-        "permissions": { "type": "object" }
+        "permissions": { "type": "object" },
+        "lastLocation": { "type": "object" }
       },
       "required": ["id", "username", "password", "fullName", "role"]
     },
@@ -190,6 +194,27 @@
         "createdAt": { "type": "string" }
       },
       "required": ["id", "type", "technicianId", "technicianName", "performedBy", "createdAt"]
+    },
+    "TechnicianLocationLog": {
+      "title": "TechnicianLocationLog",
+      "description": "Recorded GPS coordinate snapshot on task dispatch, acceptance, or completion",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "eventType": { "type": "string", "enum": ["dispatch", "accept", "complete", "login", "periodic", "live"] },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "accuracy": { "type": "number" },
+        "capturedAt": { "type": "string" },
+        "technicianId": { "type": "string" },
+        "technicianName": { "type": "string" },
+        "actorId": { "type": "string" },
+        "actorName": { "type": "string" },
+        "taskId": { "type": "string" },
+        "taskNumber": { "type": "string" },
+        "subscriberName": { "type": "string" }
+      },
+      "required": ["id", "eventType", "lat", "lng", "capturedAt", "technicianId", "technicianName"]
     }
   },
   "firestore": {
@@ -224,6 +249,10 @@
     "/material_transfers/{transferId}": {
       "schema": "MaterialTransferRecord",
       "description": "Audit log of warehouse transfers and debt settlements"
+    },
+    "/technician_locations/{locationId}": {
+      "schema": "TechnicianLocationLog",
+      "description": "GPS coordinates logged when dispatching, accepting, or completing tasks"
     }
   }
 }

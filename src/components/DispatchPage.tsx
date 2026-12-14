@@ -101,7 +101,11 @@ export const DispatchPage: React.FC<Props> = ({
       );
       setTimeout(() => setSuccessToast(null), 5000);
     } catch (err) {
-      setError('حدث خطأ أثناء حفظ المهمة في فايبر بيس، يرجى المحاولة مرة أخرى.');
+      const msg =
+        err instanceof Error && err.message
+          ? err.message
+          : 'حدث خطأ أثناء حفظ المهمة في فايبر بيس، يرجى المحاولة مرة أخرى.';
+      setError(msg);
       console.error(err);
     } finally {
       setIsSubmitting(false);

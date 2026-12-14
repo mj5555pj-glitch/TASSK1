@@ -129,7 +129,11 @@ export const TaskBoardPage: React.FC<Props> = ({
       );
     } catch (err) {
       console.error(err);
-      setError('تعذر إرسال المهمة، يرجى المحاولة مرة أخرى.');
+      const msg =
+        err instanceof Error && err.message
+          ? err.message
+          : 'تعذر إرسال المهمة، يرجى المحاولة مرة أخرى.';
+      setError(msg);
     } finally {
       setDispatchingId(null);
     }
