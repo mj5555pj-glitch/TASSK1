@@ -83,7 +83,7 @@ export const SUPERVISOR_PERMISSION_ITEMS: PermissionItemMeta[] = [
   {
     key: 'canViewLocations',
     label: 'موقع الفنيين (الخريطة)',
-    description: 'عرض مواقع الفنيين على الخريطة ومعرفة وقت آخر تحديث لموقع كل فني',
+    description: 'عرض مواقع الفنيين ومسؤولي الصيانات على الخريطة ومعرفة وقت آخر تحديث لموقع كل منهم',
     category: 'pages',
   },
   {

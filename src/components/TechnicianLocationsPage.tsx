@@ -12,18 +12,20 @@ import {
   Navigation,
   Search,
   Clock,
-  Wrench,
+  Users,
   Layers,
   Maximize2,
   ExternalLink,
+  ShieldCheck,
 } from 'lucide-react';
 
 interface Props {
   technicians: User[];
+  supervisors?: User[];
 }
 
-interface TechnicianPinData {
-  technician: User;
+interface StaffPinData {
+  user: User;
   lat: number;
   lng: number;
   accuracy?: number;
@@ -31,10 +33,28 @@ interface TechnicianPinData {
 }
 
 type MapLayerMode = 'street' | 'satellite';
+type RoleFilterMode = 'all' | 'technician' | 'supervisor';
 
 const DEFAULT_IRAQ_CENTER = { lat: 33.3152, lng: 44.3661 };
 
-function getFreshnessStyle(ageMinutes: number | null) {
+function getFreshnessStyle(ageMinutes: number | null, role: User['role']) {
+  if (role === 'supervisor') {
+    const badgeClass =
+      ageMinutes === null
+        ? 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+        : ageMinutes <= 15
+        ? 'bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-500/30'
+        : ageMinutes <= 60
+        ? 'bg-blue-50 dark:bg-blue-500/15 text-blue-700 dark:text-blue-300 border-blue-200 dark:border-blue-500/30'
+        : 'bg-amber-50 dark:bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-500/30';
+
+    return {
+      pillClasses: 'bg-violet-700 border-white',
+      dotClasses: 'bg-violet-500 border-violet-950',
+      badgeClass,
+    };
+  }
+
   if (ageMinutes === null) {
     return {
       pillClasses: 'bg-slate-600 border-white',
@@ -67,10 +87,11 @@ function getFreshnessStyle(ageMinutes: number | null) {
   };
 }
 
-function buildMarkerIcon(item: TechnicianPinData, nowMs: number): L.DivIcon {
+function buildMarkerIcon(item: StaffPinData, nowMs: number): L.DivIcon {
   const ageMinutes = getLocationAgeMinutes(item.capturedAt, nowMs);
   const ageLabel = formatRelativeLocationAge(item.capturedAt, nowMs);
-  const style = getFreshnessStyle(ageMinutes);
+  const style = getFreshnessStyle(ageMinutes, item.user.role);
+  const isSupervisor = item.user.role === 'supervisor';
 
   const wrapper = document.createElement('div');
   wrapper.className = 'flex flex-col items-center -translate-x-1/2 -translate-y-full select-none cursor-pointer';
@@ -79,8 +100,15 @@ function buildMarkerIcon(item: TechnicianPinData, nowMs: number): L.DivIcon {
   const pill = document.createElement('div');
   pill.className = `px-2.5 py-0.5 mb-1 rounded-full text-white text-[11px] font-bold shadow-md border whitespace-nowrap flex items-center gap-1 ${style.pillClasses}`;
 
+  if (isSupervisor) {
+    const roleTag = document.createElement('span');
+    roleTag.className = 'bg-white/20 px-1.5 rounded text-[10px]';
+    roleTag.textContent = 'مسؤول صيانات';
+    pill.append(roleTag);
+  }
+
   const nameSpan = document.createElement('span');
-  nameSpan.textContent = item.technician.fullName;
+  nameSpan.textContent = item.user.fullName;
 
   const sepSpan = document.createElement('span');
   sepSpan.className = 'opacity-80';
@@ -108,34 +136,46 @@ function buildMarkerIcon(item: TechnicianPinData, nowMs: number): L.DivIcon {
   });
 }
 
-function buildPopupElement(item: TechnicianPinData, nowMs: number): HTMLElement {
+function buildPopupElement(item: StaffPinData, nowMs: number): HTMLElement {
   const ageMinutes = getLocationAgeMinutes(item.capturedAt, nowMs);
   const ageLabel = formatRelativeLocationAge(item.capturedAt, nowMs);
-  const style = getFreshnessStyle(ageMinutes);
+  const style = getFreshnessStyle(ageMinutes, item.user.role);
+  const isSupervisor = item.user.role === 'supervisor';
 
   const container = document.createElement('div');
   container.dir = 'rtl';
-  container.className = 'text-right text-slate-900 space-y-2 min-w-[220px] font-sans';
+  container.className = 'text-right text-slate-900 space-y-2 min-w-[225px] font-sans';
 
   const header = document.createElement('div');
   header.className = 'flex items-center justify-between gap-2 border-b border-slate-200 pb-1.5';
 
+  const titleWrap = document.createElement('div');
+  titleWrap.className = 'flex flex-col gap-0.5';
+
   const title = document.createElement('span');
   title.className = 'font-black text-xs text-slate-900';
-  title.textContent = item.technician.fullName;
+  title.textContent = item.user.fullName;
+
+  const roleLabel = document.createElement('span');
+  roleLabel.className = isSupervisor
+    ? 'text-[10px] font-bold text-violet-700'
+    : 'text-[10px] font-bold text-blue-700';
+  roleLabel.textContent = isSupervisor ? 'مسؤول الصيانات' : 'فني صيانة';
+
+  titleWrap.append(title, roleLabel);
 
   const badge = document.createElement('span');
   badge.className = `px-2 py-0.5 rounded-full text-[10px] font-bold text-white shrink-0 ${style.pillClasses}`;
   badge.textContent = ageLabel;
 
-  header.append(title, badge);
+  header.append(titleWrap, badge);
   container.append(header);
 
-  if (item.technician.phone) {
+  if (item.user.phone) {
     const phoneRow = document.createElement('div');
     phoneRow.className = 'text-[11px] text-slate-700 font-mono';
     phoneRow.dir = 'ltr';
-    phoneRow.textContent = item.technician.phone;
+    phoneRow.textContent = item.user.phone;
     container.append(phoneRow);
   }
 
@@ -164,7 +204,7 @@ function buildPopupElement(item: TechnicianPinData, nowMs: number): HTMLElement 
   actionsRow.className = 'grid grid-cols-2 gap-1.5 pt-0.5';
 
   const mapsMeLink = document.createElement('a');
-  mapsMeLink.href = `geo:${item.lat},${item.lng}?q=${item.lat},${item.lng}(${encodeURIComponent(item.technician.fullName)})`;
+  mapsMeLink.href = `geo:${item.lat},${item.lng}?q=${item.lat},${item.lng}(${encodeURIComponent(item.user.fullName)})`;
   mapsMeLink.className =
     'py-1.5 px-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 !text-white text-[10px] font-bold text-center no-underline transition-colors';
   mapsMeLink.textContent = 'فتح في Maps.me';
@@ -183,9 +223,13 @@ function buildPopupElement(item: TechnicianPinData, nowMs: number): HTMLElement 
   return container;
 }
 
-export const TechnicianLocationsPage: React.FC<Props> = ({ technicians }) => {
+export const TechnicianLocationsPage: React.FC<Props> = ({
+  technicians,
+  supervisors = [],
+}) => {
   const [searchQuery, setSearchQuery] = useState('');
-  const [selectedTechId, setSelectedTechId] = useState<string | null>(null);
+  const [roleFilter, setRoleFilter] = useState<RoleFilterMode>('all');
+  const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
   const [mapLayer, setMapLayer] = useState<MapLayerMode>('street');
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
@@ -203,32 +247,38 @@ export const TechnicianLocationsPage: React.FC<Props> = ({ technicians }) => {
     return () => window.clearInterval(timer);
   }, []);
 
-  const technicianPins: TechnicianPinData[] = useMemo(() => {
-    return technicians
-      .filter(
-        (t) =>
-          t.lastLocation &&
-          typeof t.lastLocation.lat === 'number' &&
-          typeof t.lastLocation.lng === 'number' &&
-          !isNaN(t.lastLocation.lat) &&
-          !isNaN(t.lastLocation.lng)
-      )
-      .map((t) => ({
-        technician: t,
-        lat: t.lastLocation!.lat,
-        lng: t.lastLocation!.lng,
-        accuracy: t.lastLocation!.accuracy,
-        capturedAt: t.lastLocation!.capturedAt,
-      }));
-  }, [technicians]);
+  const trackedStaff = useMemo(
+    () => [...supervisors, ...technicians],
+    [supervisors, technicians]
+  );
 
-  const filteredTechnicians = useMemo(() => {
+  const allPins: StaffPinData[] = useMemo(() => {
+    return trackedStaff
+      .filter(
+        (u) =>
+          u.lastLocation &&
+          typeof u.lastLocation.lat === 'number' &&
+          typeof u.lastLocation.lng === 'number' &&
+          !isNaN(u.lastLocation.lat) &&
+          !isNaN(u.lastLocation.lng)
+      )
+      .map((u) => ({
+        user: u,
+        lat: u.lastLocation!.lat,
+        lng: u.lastLocation!.lng,
+        accuracy: u.lastLocation!.accuracy,
+        capturedAt: u.lastLocation!.capturedAt,
+      }));
+  }, [trackedStaff]);
+
+  const filteredStaff = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    const list = technicians.filter((tech) => {
+    const list = trackedStaff.filter((member) => {
+      if (roleFilter !== 'all' && member.role !== roleFilter) return false;
       if (!q) return true;
       return (
-        tech.fullName.toLowerCase().includes(q) ||
-        (tech.phone || '').includes(searchQuery.trim())
+        member.fullName.toLowerCase().includes(q) ||
+        (member.phone || '').includes(searchQuery.trim())
       );
     });
 
@@ -239,30 +289,37 @@ export const TechnicianLocationsPage: React.FC<Props> = ({ technicians }) => {
       const bTime = b.lastLocation?.capturedAt
         ? new Date(b.lastLocation.capturedAt).getTime()
         : 0;
-      return bTime - aTime;
+      if (bTime !== aTime) return bTime - aTime;
+      if (a.role !== b.role) return a.role === 'supervisor' ? -1 : 1;
+      return a.fullName.localeCompare(b.fullName, 'ar');
     });
-  }, [technicians, searchQuery]);
+  }, [trackedStaff, searchQuery, roleFilter]);
 
   const visiblePins = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return technicianPins;
-    return technicianPins.filter(
-      (p) =>
-        p.technician.fullName.toLowerCase().includes(q) ||
-        (p.technician.phone || '').includes(searchQuery.trim())
-    );
-  }, [technicianPins, searchQuery]);
+    return allPins.filter((p) => {
+      if (roleFilter !== 'all' && p.user.role !== roleFilter) return false;
+      if (!q) return true;
+      return (
+        p.user.fullName.toLowerCase().includes(q) ||
+        (p.user.phone || '').includes(searchQuery.trim())
+      );
+    });
+  }, [allPins, searchQuery, roleFilter]);
 
   const recent15MinCount = useMemo(
     () =>
-      technicianPins.filter((p) => {
+      allPins.filter((p) => {
         const mins = getLocationAgeMinutes(p.capturedAt, nowMs);
         return mins !== null && mins <= 15;
       }).length,
-    [technicianPins, nowMs]
+    [allPins, nowMs]
   );
 
-  const withoutLocationCount = technicians.length - technicianPins.length;
+  const supervisorsWithLocationCount = useMemo(
+    () => allPins.filter((p) => p.user.role === 'supervisor').length,
+    [allPins]
+  );
 
   // Initialize Leaflet OpenStreetMap instance
   useEffect(() => {
@@ -319,13 +376,13 @@ export const TechnicianLocationsPage: React.FC<Props> = ({ technicians }) => {
     tileLayerRef.current = layer;
   }, [mapLayer]);
 
-  // Sync technician pins onto the map
+  // Sync markers onto the map
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
 
     const existing = markersMapRef.current;
-    const activeIds = new Set(visiblePins.map((p) => p.technician.id));
+    const activeIds = new Set(visiblePins.map((p) => p.user.id));
 
     for (const [id, marker] of existing.entries()) {
       if (!activeIds.has(id)) {
@@ -337,7 +394,7 @@ export const TechnicianLocationsPage: React.FC<Props> = ({ technicians }) => {
     visiblePins.forEach((pin) => {
       const icon = buildMarkerIcon(pin, nowMs);
       const popupEl = buildPopupElement(pin, nowMs);
-      const currentMarker = existing.get(pin.technician.id);
+      const currentMarker = existing.get(pin.user.id);
 
       if (currentMarker) {
         currentMarker.setLatLng([pin.lat, pin.lng]);
@@ -353,10 +410,10 @@ export const TechnicianLocationsPage: React.FC<Props> = ({ technicians }) => {
           .bindPopup(popupEl, { maxWidth: 280 });
 
         marker.on('click', () => {
-          setSelectedTechId(pin.technician.id);
+          setSelectedUserId(pin.user.id);
         });
 
-        existing.set(pin.technician.id, marker);
+        existing.set(pin.user.id, marker);
       }
     });
 
@@ -371,19 +428,19 @@ export const TechnicianLocationsPage: React.FC<Props> = ({ technicians }) => {
     }
   }, [visiblePins, nowMs]);
 
-  const focusOnTechnician = (pin: TechnicianPinData) => {
-    setSelectedTechId(pin.technician.id);
+  const focusOnMember = (pin: StaffPinData) => {
+    setSelectedUserId(pin.user.id);
     const map = mapRef.current;
     if (!map) return;
 
     map.flyTo([pin.lat, pin.lng], 15, { duration: 0.65 });
-    const marker = markersMapRef.current.get(pin.technician.id);
+    const marker = markersMapRef.current.get(pin.user.id);
     if (marker) {
       marker.openPopup();
     }
   };
 
-  const fitAllTechnicians = () => {
+  const fitAllMembers = () => {
     const map = mapRef.current;
     if (!map) return;
 
@@ -410,10 +467,10 @@ export const TechnicianLocationsPage: React.FC<Props> = ({ technicians }) => {
             </div>
             <div>
               <h1 className="text-base sm:text-xl font-black text-slate-900 dark:text-white">
-                موقع الفنيين
+                موقع الفنيين ومسؤولي الصيانات
               </h1>
               <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
-                خرائط OpenStreetMap / Maps.me الحرة — عرض موقع كل فني ووقت آخر تحديث مباشرة بدون مفتاح API
+                عرض موقع الفنيين ومسؤول الصيانات على خريطة OpenStreetMap ووقت آخر تحديث للموقع
               </p>
             </div>
           </div>
@@ -421,10 +478,10 @@ export const TechnicianLocationsPage: React.FC<Props> = ({ technicians }) => {
           <div className="grid grid-cols-3 gap-2 text-xs">
             <div className="px-3 py-2 rounded-xl bg-blue-50 dark:bg-blue-500/10 border border-blue-200 dark:border-blue-500/20">
               <div className="text-[10px] text-blue-700 dark:text-blue-300 font-semibold">
-                فنيون بموقع
+                متاح بموقع
               </div>
               <div className="text-base font-black text-blue-900 dark:text-white tabular-nums">
-                {technicianPins.length} / {technicians.length}
+                {allPins.length} / {trackedStaff.length}
               </div>
             </div>
             <div className="px-3 py-2 rounded-xl bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/20">
@@ -435,24 +492,28 @@ export const TechnicianLocationsPage: React.FC<Props> = ({ technicians }) => {
                 {recent15MinCount}
               </div>
             </div>
-            <div className="px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
-              <div className="text-[10px] text-slate-600 dark:text-slate-400 font-semibold">
-                بدون موقع
+            <div className="px-3 py-2 rounded-xl bg-violet-50 dark:bg-violet-500/10 border border-violet-200 dark:border-violet-500/20">
+              <div className="text-[10px] text-violet-700 dark:text-violet-300 font-semibold">
+                مسؤول صيانات
               </div>
-              <div className="text-base font-black text-slate-900 dark:text-white tabular-nums">
-                {Math.max(0, withoutLocationCount)}
+              <div className="text-base font-black text-violet-900 dark:text-white tabular-nums">
+                {supervisorsWithLocationCount} / {supervisors.length}
               </div>
             </div>
           </div>
         </div>
       </div>
 
-      {/* Map + Technicians List */}
+      {/* Map + Staff List */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
         {/* OpenStreetMap / Maps.me Style Map */}
         <div className="lg:col-span-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-3 sm:p-4 shadow-sm space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-semibold px-1">
             <div className="flex flex-wrap items-center gap-3">
+              <span className="inline-flex items-center gap-1.5 text-violet-700 dark:text-violet-300">
+                <span className="w-2.5 h-2.5 rounded-full bg-violet-600 inline-block" />
+                مسؤول صيانات
+              </span>
               <span className="inline-flex items-center gap-1.5 text-emerald-700 dark:text-emerald-300">
                 <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 inline-block" />
                 آخر 15 دقيقة
@@ -480,7 +541,7 @@ export const TechnicianLocationsPage: React.FC<Props> = ({ technicians }) => {
               {visiblePins.length > 0 && (
                 <button
                   type="button"
-                  onClick={fitAllTechnicians}
+                  onClick={fitAllMembers}
                   className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-blue-50 dark:bg-blue-500/15 hover:bg-blue-100 dark:hover:bg-blue-500/25 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-500/30 transition-colors cursor-pointer"
                 >
                   <Maximize2 className="w-3.5 h-3.5" />
@@ -496,13 +557,49 @@ export const TechnicianLocationsPage: React.FC<Props> = ({ technicians }) => {
           />
         </div>
 
-        {/* Technicians Locations Sidebar */}
+        {/* Staff Locations Sidebar */}
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-sm flex flex-col max-h-[620px]">
           <div className="pb-3 border-b border-slate-100 dark:border-slate-800 space-y-3">
             <h2 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
-              <Wrench className="w-4 h-4 text-blue-600 dark:text-blue-400" />
-              <span>مواقع الفنيين ({technicians.length})</span>
+              <Users className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+              <span>الفنيون ومسؤولو الصيانات ({trackedStaff.length})</span>
             </h2>
+
+            <div className="grid grid-cols-3 gap-1.5 text-[11px] font-bold">
+              <button
+                type="button"
+                onClick={() => setRoleFilter('all')}
+                className={`py-1.5 px-2 rounded-lg border transition-colors cursor-pointer ${
+                  roleFilter === 'all'
+                    ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 border-slate-900 dark:border-white'
+                    : 'bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-800'
+                }`}
+              >
+                الكل ({trackedStaff.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setRoleFilter('technician')}
+                className={`py-1.5 px-2 rounded-lg border transition-colors cursor-pointer ${
+                  roleFilter === 'technician'
+                    ? 'bg-blue-600 text-white border-blue-600'
+                    : 'bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-800'
+                }`}
+              >
+                الفنيون ({technicians.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setRoleFilter('supervisor')}
+                className={`py-1.5 px-2 rounded-lg border transition-colors cursor-pointer ${
+                  roleFilter === 'supervisor'
+                    ? 'bg-violet-600 text-white border-violet-600'
+                    : 'bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-800'
+                }`}
+              >
+                المسؤولون ({supervisors.length})
+              </button>
+            </div>
 
             <div className="relative">
               <Search className="w-3.5 h-3.5 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -510,41 +607,50 @@ export const TechnicianLocationsPage: React.FC<Props> = ({ technicians }) => {
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="بحث باسم الفني أو رقمه..."
+                placeholder="بحث بالاسم أو الرقم..."
                 className="w-full pr-8 pl-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-blue-500"
               />
             </div>
           </div>
 
           <div className="mt-3 space-y-2.5 overflow-y-auto flex-1 pr-0.5">
-            {filteredTechnicians.length === 0 ? (
+            {filteredStaff.length === 0 ? (
               <div className="text-center py-8 text-xs text-slate-500 dark:text-slate-400">
-                لا يوجد فنيون مطابقون للبحث.
+                لا يوجد حسابات مطابقة للبحث.
               </div>
             ) : (
-              filteredTechnicians.map((tech) => {
-                const pin = technicianPins.find((p) => p.technician.id === tech.id);
+              filteredStaff.map((member) => {
+                const pin = allPins.find((p) => p.user.id === member.id);
                 const ageMinutes = pin ? getLocationAgeMinutes(pin.capturedAt, nowMs) : null;
                 const ageLabel = pin ? formatRelativeLocationAge(pin.capturedAt, nowMs) : 'لم يُحدد بعد';
-                const style = getFreshnessStyle(ageMinutes);
+                const style = getFreshnessStyle(ageMinutes, member.role);
+                const isSupervisor = member.role === 'supervisor';
 
                 return (
                   <div
-                    key={tech.id}
+                    key={member.id}
                     className={`p-3 rounded-xl border transition-all ${
-                      selectedTechId === tech.id
+                      selectedUserId === member.id
                         ? 'bg-blue-50 dark:bg-blue-500/15 border-blue-400 dark:border-blue-500/40'
                         : 'bg-slate-50 dark:bg-slate-950/60 border-slate-200 dark:border-slate-800'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="font-bold text-xs sm:text-sm text-slate-900 dark:text-white truncate">
-                          {tech.fullName}
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="font-bold text-xs sm:text-sm text-slate-900 dark:text-white truncate">
+                            {member.fullName}
+                          </span>
+                          {isSupervisor && (
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-violet-100 dark:bg-violet-500/20 text-violet-700 dark:text-violet-300 border border-violet-200 dark:border-violet-500/30 text-[10px] font-bold shrink-0">
+                              <ShieldCheck className="w-3 h-3" />
+                              <span>مسؤول صيانات</span>
+                            </span>
+                          )}
                         </div>
-                        {tech.phone && (
+                        {member.phone && (
                           <div className="text-[11px] text-slate-500 dark:text-slate-400 font-mono" dir="ltr">
-                            {tech.phone}
+                            {member.phone}
                           </div>
                         )}
                       </div>
@@ -553,14 +659,14 @@ export const TechnicianLocationsPage: React.FC<Props> = ({ technicians }) => {
                         <div className="flex items-center gap-1.5 shrink-0">
                           <button
                             type="button"
-                            onClick={() => focusOnTechnician(pin)}
+                            onClick={() => focusOnMember(pin)}
                             className="px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer transition-colors"
                           >
                             <Navigation className="w-3 h-3" />
                             <span>عرض</span>
                           </button>
                           <a
-                            href={`geo:${pin.lat},${pin.lng}?q=${pin.lat},${pin.lng}(${encodeURIComponent(tech.fullName)})`}
+                            href={`geo:${pin.lat},${pin.lng}?q=${pin.lat},${pin.lng}(${encodeURIComponent(member.fullName)})`}
                             title="فتح في Maps.me أو تطبيق الخرائط بالهاتف"
                             className="p-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-500/15 hover:bg-emerald-100 dark:hover:bg-emerald-500/25 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-500/30 transition-colors"
                           >

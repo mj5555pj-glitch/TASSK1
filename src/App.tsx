@@ -144,11 +144,14 @@ export default function App() {
     setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
   };
 
+  const isTrackedFieldRole = (role?: User['role']) =>
+    role === 'technician' || role === 'supervisor';
+
   const recordTechnicianPresenceLocation = async (
     user: User,
     eventType: 'login' | 'periodic' | 'live' = 'live'
   ) => {
-    if (user.role !== 'technician') return;
+    if (!isTrackedFieldRole(user.role)) return;
     if (presenceSyncInFlightRef.current) return;
     presenceSyncInFlightRef.current = true;
 
@@ -165,7 +168,7 @@ export default function App() {
       lastTechPresenceAtRef.current = Date.now();
       lastPassiveLocSyncRef.current = Date.now();
     } catch (err) {
-      console.warn(`Could not capture ${eventType} technician location:`, err);
+      console.warn(`Could not capture ${eventType} location:`, err);
     } finally {
       presenceSyncInFlightRef.current = false;
     }
@@ -173,7 +176,7 @@ export default function App() {
 
   const handleLocationVerified = (point: GeoPointRecord) => {
     const active = currentUserRef.current;
-    if (!active || active.role !== 'technician') return;
+    if (!active || !isTrackedFieldRole(active.role)) return;
     const now = Date.now();
     if (now - lastPassiveLocSyncRef.current < 60000) return;
     lastPassiveLocSyncRef.current = now;
@@ -499,35 +502,35 @@ export default function App() {
     }
   }, [currentUser, currentPage]);
 
-  // Capture technician location automatically on every app entry/login, foreground return, and every 10 minutes
+  // Capture technician & maintenance supervisor location automatically on every app entry/login, foreground return, and every 10 minutes
   useEffect(() => {
     const userId = currentUser?.id;
     const role = currentUser?.role;
-    if (!userId || role !== 'technician') {
+    if (!userId || !isTrackedFieldRole(role)) {
       return;
     }
 
-    const activeTech = currentUserRef.current;
-    if (activeTech && loggedSessionUserIdRef.current !== userId) {
+    const activeUser = currentUserRef.current;
+    if (activeUser && loggedSessionUserIdRef.current !== userId) {
       loggedSessionUserIdRef.current = userId;
-      void recordTechnicianPresenceLocation(activeTech, 'login');
+      void recordTechnicianPresenceLocation(activeUser, 'login');
     }
 
     const TEN_MINUTES_MS = 10 * 60 * 1000;
     const REOPEN_DEBOUNCE_MS = 60 * 1000;
 
     const periodicTimer = window.setInterval(() => {
-      const latestTech = currentUserRef.current;
-      if (!latestTech || latestTech.role !== 'technician') return;
-      void recordTechnicianPresenceLocation(latestTech, 'periodic');
+      const latestUser = currentUserRef.current;
+      if (!latestUser || !isTrackedFieldRole(latestUser.role)) return;
+      void recordTechnicianPresenceLocation(latestUser, 'periodic');
     }, TEN_MINUTES_MS);
 
     const handleReturnToApp = () => {
       if (document.visibilityState !== 'visible') return;
-      const latestTech = currentUserRef.current;
-      if (!latestTech || latestTech.role !== 'technician') return;
+      const latestUser = currentUserRef.current;
+      if (!latestUser || !isTrackedFieldRole(latestUser.role)) return;
       if (Date.now() - lastTechPresenceAtRef.current >= REOPEN_DEBOUNCE_MS) {
-        void recordTechnicianPresenceLocation(latestTech, 'login');
+        void recordTechnicianPresenceLocation(latestUser, 'login');
       }
     };
 
@@ -550,7 +553,7 @@ export default function App() {
     if (firstPage) {
       setCurrentPage(firstPage);
     }
-    if (user.role === 'technician') {
+    if (isTrackedFieldRole(user.role)) {
       loggedSessionUserIdRef.current = user.id;
       void recordTechnicianPresenceLocation(user, 'login');
     }
@@ -618,6 +621,12 @@ export default function App() {
       dispatchLocation: dispatchPoint,
     });
 
+    if (currentUser.role === 'supervisor' && dispatchPoint) {
+      await updateUserLastLocationInFirebase(currentUser.id, dispatchPoint);
+      lastTechPresenceAtRef.current = Date.now();
+      lastPassiveLocSyncRef.current = Date.now();
+    }
+
     playSuccessSound();
   };
 
@@ -663,6 +672,12 @@ export default function App() {
         : '',
       dispatchLocation: dispatchPoint,
     });
+
+    if (currentUser?.role === 'supervisor' && dispatchPoint) {
+      await updateUserLastLocationInFirebase(currentUser.id, dispatchPoint);
+      lastTechPresenceAtRef.current = Date.now();
+      lastPassiveLocSyncRef.current = Date.now();
+    }
 
     playSuccessSound();
   };
@@ -714,7 +729,7 @@ export default function App() {
         }
       );
 
-      if (currentUser.role === 'technician' && acceptPoint) {
+      if (isTrackedFieldRole(currentUser.role) && acceptPoint) {
         await updateUserLastLocationInFirebase(currentUser.id, acceptPoint);
         lastTechPresenceAtRef.current = Date.now();
         lastPassiveLocSyncRef.current = Date.now();
@@ -770,7 +785,7 @@ export default function App() {
 
     await completeTaskInFirebase(task, notes, completePoint);
 
-    if (currentUser?.role === 'technician' && completePoint) {
+    if (isTrackedFieldRole(currentUser?.role) && completePoint && currentUser) {
       await updateUserLastLocationInFirebase(currentUser.id, completePoint);
       lastTechPresenceAtRef.current = Date.now();
       lastPassiveLocSyncRef.current = Date.now();
@@ -887,6 +902,12 @@ export default function App() {
       dispatchLocation: dispatchPoint,
     });
 
+    if (currentUser?.role === 'supervisor' && dispatchPoint) {
+      await updateUserLastLocationInFirebase(currentUser.id, dispatchPoint);
+      lastTechPresenceAtRef.current = Date.now();
+      lastPassiveLocSyncRef.current = Date.now();
+    }
+
     alertedOverdueTaskIdsRef.current.delete(task.id);
     playSuccessSound();
   };
@@ -925,6 +946,12 @@ export default function App() {
         : '',
       dispatchLocation: dispatchPoint,
     });
+
+    if (currentUser?.role === 'supervisor' && dispatchPoint) {
+      await updateUserLastLocationInFirebase(currentUser.id, dispatchPoint);
+      lastTechPresenceAtRef.current = Date.now();
+      lastPassiveLocSyncRef.current = Date.now();
+    }
 
     playSuccessSound();
   };
@@ -1292,7 +1319,10 @@ export default function App() {
             )}
 
             {currentPage === 'technician_locations' && effectivePerms.canViewLocations && (
-              <TechnicianLocationsPage technicians={technicians} />
+              <TechnicianLocationsPage
+                technicians={technicians}
+                supervisors={supervisors}
+              />
             )}
 
             {currentPage === 'archive' && effectivePerms.canViewArchive && (
