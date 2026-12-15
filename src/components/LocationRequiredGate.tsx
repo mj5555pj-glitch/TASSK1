@@ -17,6 +17,7 @@ import {
 
 interface Props {
   children: React.ReactNode;
+  enabled?: boolean;
   onLocationVerified?: (point: GeoPointRecord) => void;
 }
 
@@ -24,6 +25,7 @@ type GateStatus = 'checking' | 'granted' | 'blocked';
 
 export const LocationRequiredGate: React.FC<Props> = ({
   children,
+  enabled = true,
   onLocationVerified,
 }) => {
   const [status, setStatus] = useState<GateStatus>('checking');
@@ -66,6 +68,10 @@ export const LocationRequiredGate: React.FC<Props> = ({
   );
 
   useEffect(() => {
+    if (!enabled) {
+      return;
+    }
+
     void verifyLocation(false);
 
     // Watch Permissions API changes in real time if supported
@@ -141,9 +147,9 @@ export const LocationRequiredGate: React.FC<Props> = ({
       document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
       window.clearInterval(interval);
     };
-  }, [verifyLocation]);
+  }, [enabled, verifyLocation]);
 
-  if (status === 'granted') {
+  if (!enabled || status === 'granted') {
     return <>{children}</>;
   }
 

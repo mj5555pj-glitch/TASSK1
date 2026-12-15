@@ -203,6 +203,17 @@ export default function App() {
     playSuccessSound();
   };
 
+  const captureLocationIfRequired = async (
+    meta: Parameters<typeof captureCurrentGeolocation>[0],
+    forceFresh = true
+  ): Promise<GeoPointRecord | null> => {
+    const active = currentUserRef.current || currentUser;
+    if (active?.role === 'manager') {
+      return null;
+    }
+    return await captureCurrentGeolocation(meta, forceFresh);
+  };
+
   // Initialize users & session & live Firestore listeners
   useEffect(() => {
     // Purge any remaining demo tasks and demo technicians immediately
@@ -567,7 +578,7 @@ export default function App() {
     const isBoard = !!taskData.saveToBoard;
     const dispatchPoint = isBoard
       ? null
-      : await captureCurrentGeolocation(
+      : await captureLocationIfRequired(
           {
             eventType: 'dispatch',
             subscriberName: taskData.subscriberName.trim(),
@@ -616,7 +627,7 @@ export default function App() {
     assignedToId: string,
     assignedToName: string
   ) => {
-    const dispatchPoint = await captureCurrentGeolocation(
+    const dispatchPoint = await captureLocationIfRequired(
       {
         eventType: 'dispatch',
         taskId: task.id,
@@ -659,7 +670,7 @@ export default function App() {
   // Technician accepts task (claims it for themselves if it was assigned to all)
   const handleAcceptTask = async (taskId: string) => {
     const targetTask = tasks.find((t) => t.id === taskId);
-    const acceptPoint = await captureCurrentGeolocation(
+    const acceptPoint = await captureLocationIfRequired(
       {
         eventType: 'accept',
         taskId,
@@ -703,7 +714,7 @@ export default function App() {
         }
       );
 
-      if (currentUser.role === 'technician') {
+      if (currentUser.role === 'technician' && acceptPoint) {
         await updateUserLastLocationInFirebase(currentUser.id, acceptPoint);
         lastTechPresenceAtRef.current = Date.now();
         lastPassiveLocSyncRef.current = Date.now();
@@ -745,7 +756,7 @@ export default function App() {
 
   // Technician completes task
   const handleCompleteTask = async (task: MaintenanceTask, notes?: string) => {
-    const completePoint = await captureCurrentGeolocation(
+    const completePoint = await captureLocationIfRequired(
       {
         eventType: 'complete',
         taskId: task.id,
@@ -759,7 +770,7 @@ export default function App() {
 
     await completeTaskInFirebase(task, notes, completePoint);
 
-    if (currentUser?.role === 'technician') {
+    if (currentUser?.role === 'technician' && completePoint) {
       await updateUserLastLocationInFirebase(currentUser.id, completePoint);
       lastTechPresenceAtRef.current = Date.now();
       lastPassiveLocSyncRef.current = Date.now();
@@ -841,7 +852,7 @@ export default function App() {
     task: MaintenanceTask,
     overrides: TaskEditPayload
   ) => {
-    const dispatchPoint = await captureCurrentGeolocation(
+    const dispatchPoint = await captureLocationIfRequired(
       {
         eventType: 'dispatch',
         taskId: task.id,
@@ -882,7 +893,7 @@ export default function App() {
 
   // Manager resends a completed task as a brand new pending task
   const handleResendCompletedTask = async (data: TaskEditPayload) => {
-    const dispatchPoint = await captureCurrentGeolocation(
+    const dispatchPoint = await captureLocationIfRequired(
       {
         eventType: 'dispatch',
         subscriberName: data.subscriberName,
@@ -1057,7 +1068,10 @@ export default function App() {
 
   if (!isLoaded) {
     return (
-      <LocationRequiredGate onLocationVerified={handleLocationVerified}>
+      <LocationRequiredGate
+        enabled={!!currentUser && currentUser.role !== 'manager'}
+        onLocationVerified={handleLocationVerified}
+      >
         <OfflineAlertCard />
         <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex flex-col items-center justify-center text-slate-700 dark:text-slate-300 font-sans transition-colors duration-200" dir="rtl">
           <div className="w-12 h-12 border-4 border-blue-500/20 border-t-blue-500 rounded-full animate-spin mb-4" />
@@ -1070,10 +1084,10 @@ export default function App() {
 
   if (!currentUser) {
     return (
-      <LocationRequiredGate onLocationVerified={handleLocationVerified}>
+      <>
         <OfflineAlertCard />
         <LoginScreen users={users} onLogin={handleLogin} theme={theme} onToggleTheme={handleToggleTheme} />
-      </LocationRequiredGate>
+      </>
     );
   }
 
@@ -1112,7 +1126,10 @@ export default function App() {
   const firstAllowedPage = getFirstAllowedPage(currentUser);
 
   return (
-    <LocationRequiredGate onLocationVerified={handleLocationVerified}>
+    <LocationRequiredGate
+      enabled={currentUser.role !== 'manager'}
+      onLocationVerified={handleLocationVerified}
+    >
       <div className="min-h-screen w-full max-w-full overflow-x-clip bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col font-sans selection:bg-blue-600 selection:text-white transition-colors duration-200" dir="rtl">
         <OfflineAlertCard />
       {/* Navbar with Page Switcher & Role-Gated Management */}
