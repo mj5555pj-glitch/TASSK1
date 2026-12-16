@@ -6,6 +6,7 @@ import {
   TASK_TYPES,
 } from '../types';
 import { formatIQD } from '../utils/warehouse';
+import { getTaskDispatchSourceInfo } from '../utils/taskSource';
 import {
   X,
   Save,
@@ -19,6 +20,7 @@ import {
   CheckCircle2,
   AlertCircle,
   Coins,
+  ShieldCheck,
 } from 'lucide-react';
 
 export type TaskModalMode = 'edit' | 'resend_existing' | 'resend_completed';
@@ -37,6 +39,7 @@ interface Props {
   task: MaintenanceTask;
   mode: TaskModalMode;
   technicians: User[];
+  allUsers?: User[];
   onSaveEdit?: (
     taskId: string,
     updates: Partial<MaintenanceTask>
@@ -53,6 +56,7 @@ export const TaskEditModal: React.FC<Props> = ({
   task,
   mode,
   technicians,
+  allUsers = [],
   onSaveEdit,
   onResendExisting,
   onResendAsNew,
@@ -79,6 +83,26 @@ export const TaskEditModal: React.FC<Props> = ({
   // When editing an active/paused task and switching technician, reset to pending by default
   const [resetToPendingOnTechChange, setResetToPendingOnTechChange] =
     useState<boolean>(true);
+
+  const dispatchActors = allUsers.filter(
+    (u) => u.role === 'manager' || u.role === 'supervisor'
+  );
+  const initialSource = getTaskDispatchSourceInfo(task, allUsers);
+  const matchedInitialActor =
+    dispatchActors.find((u) => u.id === task.dispatchedById) ||
+    dispatchActors.find(
+      (u) =>
+        u.role === initialSource.senderRole &&
+        u.fullName.trim() === initialSource.senderName.trim()
+    ) ||
+    dispatchActors.find((u) => u.role === initialSource.senderRole);
+
+  const [selectedDispatcherId, setSelectedDispatcherId] = useState<string>(
+    matchedInitialActor?.id || ''
+  );
+  const [dispatchedFromBoardFlag, setDispatchedFromBoardFlag] = useState<boolean>(
+    initialSource.fromBoard
+  );
 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -171,6 +195,23 @@ export const TaskEditModal: React.FC<Props> = ({
           task.status === 'pending'
         ) {
           updates.lastBroadcastAt = new Date().toISOString();
+        }
+
+        const chosenDispatcher = dispatchActors.find((u) => u.id === selectedDispatcherId);
+        const sourceChanged =
+          (chosenDispatcher &&
+            (chosenDispatcher.id !== matchedInitialActor?.id ||
+              chosenDispatcher.role !== task.dispatchedByRole ||
+              chosenDispatcher.fullName !== task.dispatchedBy)) ||
+          dispatchedFromBoardFlag !== initialSource.fromBoard;
+
+        if (sourceChanged) {
+          updates.dispatchedFromBoard = dispatchedFromBoardFlag;
+          if (chosenDispatcher) {
+            updates.dispatchedById = chosenDispatcher.id;
+            updates.dispatchedBy = chosenDispatcher.fullName;
+            updates.dispatchedByRole = chosenDispatcher.role;
+          }
         }
 
         await onSaveEdit(task.id, updates);
@@ -423,6 +464,37 @@ export const TaskEditModal: React.FC<Props> = ({
               يظهر للفني عند استلام المهمة ويبقى بذمته عند الإتمام حتى تصفيره من المدير.
             </p>
           </div>
+
+          {mode === 'edit' && dispatchActors.length > 0 && (
+            <div className="p-3 rounded-xl bg-indigo-50/70 dark:bg-indigo-950/20 border border-indigo-200 dark:border-indigo-500/30 space-y-2">
+              <label className="text-xs font-bold text-indigo-950 dark:text-indigo-200 flex items-center gap-1.5">
+                <ShieldCheck className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                <span>مصدر الإرسال (المرسِل):</span>
+              </label>
+
+              <select
+                value={selectedDispatcherId}
+                onChange={(e) => setSelectedDispatcherId(e.target.value)}
+                className="w-full p-2 bg-white dark:bg-slate-900 border border-indigo-200 dark:border-indigo-500/40 rounded-xl text-xs sm:text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-500"
+              >
+                {dispatchActors.map((actor) => (
+                  <option key={actor.id} value={actor.id}>
+                    {actor.role === 'supervisor' ? 'مسؤول الصيانات' : 'المدير'}: {actor.fullName}
+                  </option>
+                ))}
+              </select>
+
+              <label className="flex items-center gap-2 text-xs text-indigo-900 dark:text-indigo-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={dispatchedFromBoardFlag}
+                  onChange={(e) => setDispatchedFromBoardFlag(e.target.checked)}
+                  className="rounded border-indigo-300 dark:border-indigo-600 bg-white dark:bg-slate-900 text-indigo-600 focus:ring-indigo-500"
+                />
+                <span>تم تحويلها من لوحة المهام</span>
+              </label>
+            </div>
+          )}
 
           {/* Notes */}
           <div>

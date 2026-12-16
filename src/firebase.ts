@@ -14,6 +14,7 @@ import {
   orderBy,
   limit,
   runTransaction,
+  writeBatch,
   Unsubscribe
 } from 'firebase/firestore';
 import { getAuth } from 'firebase/auth';
@@ -197,6 +198,7 @@ export async function addTaskToFirebase(taskData: {
   assignedToId: string;
   assignedToName: string;
   createdBy: string;
+  createdById?: string;
   createdByRole?: UserRole;
   initialStatus?: 'ready' | 'pending';
   deductionExempt?: boolean;
@@ -226,6 +228,7 @@ export async function addTaskToFirebase(taskData: {
     dispatchedFromBoard: false,
     ...(!isReadyBoard
       ? {
+          ...(taskData.createdById ? { dispatchedById: taskData.createdById } : {}),
           dispatchedBy: taskData.createdBy,
           ...(taskData.createdByRole ? { dispatchedByRole: taskData.createdByRole } : {}),
           dispatchedAt: nowIso,
@@ -268,6 +271,7 @@ export async function dispatchReadyTaskFromBoardInFirebase(params: {
   taskId: string;
   assignedToId: string;
   assignedToName: string;
+  dispatchedById?: string;
   dispatchedBy?: string;
   dispatchedByRole?: UserRole;
   deductionExempt?: boolean;
@@ -287,6 +291,7 @@ export async function dispatchReadyTaskFromBoardInFirebase(params: {
         ? 'متاحة للكل (يمكن لأي فني نسبها لنفسه)'
         : params.assignedToName,
       dispatchedFromBoard: true,
+      ...(params.dispatchedById ? { dispatchedById: params.dispatchedById } : {}),
       ...(params.dispatchedBy ? { dispatchedBy: params.dispatchedBy } : {}),
       ...(params.dispatchedByRole ? { dispatchedByRole: params.dispatchedByRole } : {}),
       dispatchedAt: nowIso,
@@ -685,6 +690,36 @@ export async function updateTaskInFirebase(
 }
 
 /**
+ * Batch-updates dispatch source fields (dispatchedFromBoard, dispatchedById, dispatchedBy, dispatchedByRole)
+ * on historical tasks in Firestore.
+ */
+export async function backfillTaskDispatchSourcesInFirebase(
+  entries: Array<{ taskId: string; data: Partial<MaintenanceTask> }>
+): Promise<number> {
+  if (entries.length === 0) return 0;
+
+  let updatedCount = 0;
+  const CHUNK_SIZE = 400;
+
+  try {
+    for (let i = 0; i < entries.length; i += CHUNK_SIZE) {
+      const chunk = entries.slice(i, i + CHUNK_SIZE);
+      const batch = writeBatch(db);
+      for (const item of chunk) {
+        const ref = doc(db, TASKS_COLLECTION, item.taskId);
+        batch.update(ref, item.data as Record<string, unknown>);
+      }
+      await batch.commit();
+      updatedCount += chunk.length;
+    }
+    return updatedCount;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, TASKS_COLLECTION);
+    throw error;
+  }
+}
+
+/**
  * Resend an existing pending, paused, or suspended task to the selected technician(s) as a fresh pending dispatch
  */
 export async function resendExistingTaskInFirebase(
@@ -696,6 +731,7 @@ export async function resendExistingTaskInFirebase(
     notes: string;
     assignedToId: string;
     assignedToName: string;
+    dispatchedById?: string;
     dispatchedBy?: string;
     dispatchedByRole?: UserRole;
     deductionExempt?: boolean;
@@ -721,6 +757,7 @@ export async function resendExistingTaskInFirebase(
       notes: overrides.notes.trim(),
       assignedToId: overrides.assignedToId,
       assignedToName: overrides.assignedToName,
+      ...(overrides.dispatchedById ? { dispatchedById: overrides.dispatchedById } : {}),
       ...(overrides.dispatchedBy ? { dispatchedBy: overrides.dispatchedBy } : {}),
       ...(overrides.dispatchedByRole ? { dispatchedByRole: overrides.dispatchedByRole } : {}),
       dispatchedAt: nowIso,

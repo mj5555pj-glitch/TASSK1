@@ -54,6 +54,7 @@ export interface MaintenanceTask {
   createdBy: string;
   createdByRole?: UserRole;
   dispatchedFromBoard?: boolean;
+  dispatchedById?: string;
   dispatchedBy?: string;
   dispatchedByRole?: UserRole;
   dispatchedAt?: string | null;

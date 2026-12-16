@@ -3,8 +3,10 @@ import { MaintenanceTask, User, MaterialUsageRecord } from '../types';
 import { formatArabicDateTime, getRetentionCountdown } from '../utils/time';
 import { getTelUrl } from '../utils/whatsapp';
 import { formatIQD, formatQuantity } from '../utils/warehouse';
+import { getTaskDispatchSourceInfo } from '../utils/taskSource';
 import { WhatsAppPreviewModal } from './WhatsAppPreviewModal';
 import { TaskEditModal, TaskModalMode, TaskEditPayload } from './TaskEditModal';
+import { LegacyBoardAttributionBanner } from './LegacyBoardAttributionBanner';
 import {
   CheckCircle2,
   Calendar,
@@ -24,6 +26,8 @@ import {
   Package,
   Coins,
   RotateCcw,
+  Shield,
+  ShieldCheck,
 } from 'lucide-react';
 
 type ArchiveStatusFilter =
@@ -38,6 +42,7 @@ type ArchiveStatusFilter =
 interface Props {
   tasks: MaintenanceTask[];
   technicians: User[];
+  allUsers?: User[];
   materialUsages?: MaterialUsageRecord[];
   whatsappTemplate?: string;
   onOpenWhatsAppTemplate?: () => void;
@@ -47,6 +52,7 @@ interface Props {
   onResendExistingTask?: (task: MaintenanceTask, overrides: TaskEditPayload) => Promise<void>;
   onSettleTaskCollection?: (taskId: string) => Promise<void>;
   onPurgeExpired: () => Promise<number>;
+  onAttributeLegacyBoardTasks?: (supervisor: User) => Promise<number>;
 }
 
 const resolveArchiveTaskStatus = (
@@ -63,6 +69,7 @@ const resolveArchiveTaskStatus = (
 export const ArchivePage: React.FC<Props> = ({
   tasks,
   technicians,
+  allUsers = [],
   materialUsages = [],
   whatsappTemplate,
   onOpenWhatsAppTemplate,
@@ -72,9 +79,12 @@ export const ArchivePage: React.FC<Props> = ({
   onResendExistingTask,
   onSettleTaskCollection,
   onPurgeExpired,
+  onAttributeLegacyBoardTasks,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<ArchiveStatusFilter>('all');
+  const [selectedTechId, setSelectedTechId] = useState<string>('all');
+  const [senderFilter, setSenderFilter] = useState<'all' | 'supervisor' | 'manager'>('all');
   const [selectedWhatsAppTask, setSelectedWhatsAppTask] = useState<MaintenanceTask | null>(null);
   const [editingTaskState, setEditingTaskState] = useState<{ task: MaintenanceTask; mode: TaskModalMode } | null>(null);
   const [settlingTaskId, setSettlingTaskId] = useState<string | null>(null);
@@ -89,10 +99,26 @@ export const ArchivePage: React.FC<Props> = ({
   const inProgressTasks = archiveTasks.filter((t) => resolveArchiveTaskStatus(t) === 'in_progress');
   const pendingTasks = archiveTasks.filter((t) => resolveArchiveTaskStatus(t) === 'pending');
 
-  const filteredTasks = archiveTasks.filter((t) => {
-    const taskStatus = resolveArchiveTaskStatus(t);
-    const matchStatus = statusFilter === 'all' || taskStatus === statusFilter;
+  const selectedTechObj =
+    selectedTechId !== 'all' && selectedTechId !== 'all_broadcast'
+      ? technicians.find((tech) => tech.id === selectedTechId)
+      : undefined;
+
+  const matchesTechnicianSelection = (t: MaintenanceTask) => {
+    if (selectedTechId === 'all') return true;
+    if (selectedTechId === 'all_broadcast') {
+      return t.assignedToId === 'all' || !t.assignedToId;
+    }
+    return (
+      t.assignedToId === selectedTechId ||
+      t.rejectedById === selectedTechId ||
+      (!!selectedTechObj && t.assignedToName?.trim() === selectedTechObj.fullName?.trim())
+    );
+  };
+
+  const archiveMatchingSearchAndTech = archiveTasks.filter((t) => {
     const q = searchQuery.toLowerCase();
+    const dispatchInfo = getTaskDispatchSourceInfo(t, allUsers);
     const matchSearch =
       !q ||
       t.subscriberName.toLowerCase().includes(q) ||
@@ -100,12 +126,37 @@ export const ArchivePage: React.FC<Props> = ({
       t.taskNumber.toLowerCase().includes(q) ||
       t.taskType.toLowerCase().includes(q) ||
       t.assignedToName.toLowerCase().includes(q) ||
+      (t.dispatchedBy || '').toLowerCase().includes(q) ||
+      (t.createdBy || '').toLowerCase().includes(q) ||
+      dispatchInfo.label.toLowerCase().includes(q) ||
       (t.rejectedByName || '').toLowerCase().includes(q) ||
       (t.rejectReason || '').toLowerCase().includes(q) ||
       (t.suspendReason || '').toLowerCase().includes(q) ||
       (t.pauseReason || '').toLowerCase().includes(q);
-    return matchStatus && matchSearch;
+    return matchSearch && matchesTechnicianSelection(t);
   });
+
+  const supervisorSentCount = archiveMatchingSearchAndTech.filter(
+    (t) => getTaskDispatchSourceInfo(t, allUsers).senderRole === 'supervisor'
+  ).length;
+  const managerSentCount = archiveMatchingSearchAndTech.filter(
+    (t) => getTaskDispatchSourceInfo(t, allUsers).senderRole === 'manager'
+  ).length;
+
+  const filteredTasks = archiveMatchingSearchAndTech.filter((t) => {
+    const taskStatus = resolveArchiveTaskStatus(t);
+    const matchStatus = statusFilter === 'all' || taskStatus === statusFilter;
+    const dispatchInfo = getTaskDispatchSourceInfo(t, allUsers);
+    const matchSender =
+      senderFilter === 'all' || dispatchInfo.senderRole === senderFilter;
+    return matchStatus && matchSender;
+  });
+
+  const hasAnyActiveFilter =
+    statusFilter !== 'all' ||
+    selectedTechId !== 'all' ||
+    senderFilter !== 'all' ||
+    searchQuery.trim() !== '';
 
   const getStatusLabel = (status: Exclude<ArchiveStatusFilter, 'all'>) => {
     switch (status) {
@@ -189,6 +240,7 @@ export const ArchivePage: React.FC<Props> = ({
       'المشترك',
       'الهاتف',
       'الفني',
+      'مصدر الإرسال',
       'وقت الإرسال',
       'وقت القبول',
       'وقت الانتهاء / الإغلاق',
@@ -200,6 +252,7 @@ export const ArchivePage: React.FC<Props> = ({
     ];
     const rows = filteredTasks.map((t) => {
       const status = resolveArchiveTaskStatus(t);
+      const dispatchInfo = getTaskDispatchSourceInfo(t, allUsers);
       const reason = t.rejectReason || t.suspendReason || t.pauseReason || '';
       const endTime = t.completedAt || t.rejectedAt || t.suspendedAt || t.pausedAt || '';
       const collectAmt = Math.max(0, Number(t.collectionAmount) || 0);
@@ -220,6 +273,7 @@ export const ArchivePage: React.FC<Props> = ({
         `"${t.subscriberName}"`,
         `"${t.phone}"`,
         `"${t.rejectedByName || t.assignedToName}"`,
+        `"${dispatchInfo.label}"`,
         `"${t.createdAt}"`,
         `"${t.acceptedAt || ''}"`,
         `"${endTime}"`,
@@ -290,17 +344,46 @@ export const ArchivePage: React.FC<Props> = ({
         </div>
       </div>
 
+      <LegacyBoardAttributionBanner
+        tasks={tasks}
+        allUsers={allUsers}
+        onAttributeToSupervisor={onAttributeLegacyBoardTasks}
+      />
+
       {/* Search & Status Filter Bar */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 space-y-3 shadow-xs dark:shadow-none">
-        <div className="relative">
-          <Search className="w-4 h-4 absolute right-3 top-3 text-slate-400" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="بحث في السجل والأرشيف باسم المشترك، الهاتف، رقم المهمة، الفني، أو سبب الرفض/التعليق..."
-            className="w-full pr-9 pl-4 py-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl text-xs sm:text-sm text-slate-900 dark:text-slate-200 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-blue-500"
-          />
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+          <div className="relative flex-1">
+            <Search className="w-4 h-4 absolute right-3 top-3 text-slate-400" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="بحث في السجل والأرشيف باسم المشترك، الهاتف، رقم المهمة، الفني، أو سبب الرفض/التعليق..."
+              className="w-full pr-9 pl-4 py-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl text-xs sm:text-sm text-slate-900 dark:text-slate-200 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-blue-500"
+            />
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            <span className="text-xs text-slate-600 dark:text-slate-400 shrink-0">الفني:</span>
+            <select
+              value={selectedTechId}
+              onChange={(e) => setSelectedTechId(e.target.value)}
+              className={`p-2.5 rounded-xl text-xs focus:outline-none sm:min-w-[170px] border transition-colors ${
+                selectedTechId !== 'all'
+                  ? 'bg-blue-50 dark:bg-blue-950/30 border-blue-400 dark:border-blue-500/60 text-blue-900 dark:text-blue-200 font-bold'
+                  : 'bg-slate-50 dark:bg-slate-950 border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-200'
+              }`}
+            >
+              <option value="all">جميع الفنيين</option>
+              {technicians.map((tech) => (
+                <option key={tech.id} value={tech.id}>
+                  {tech.fullName}
+                </option>
+              ))}
+              <option value="all_broadcast">متاحة للكل (غير محددة لفني)</option>
+            </select>
+          </div>
         </div>
 
         <div className="pt-2 border-t border-slate-200 dark:border-slate-800/80 flex flex-wrap items-center gap-2">
@@ -433,7 +516,82 @@ export const ArchivePage: React.FC<Props> = ({
               className="mr-auto text-xs text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-800/70"
             >
               <X className="w-3.5 h-3.5" />
-              <span>عرض الكل</span>
+              <span>إلغاء فرز الحالة</span>
+            </button>
+          )}
+        </div>
+
+        {/* شريط فرز المهام حسب مصدر الإرسال */}
+        <div className="pt-2 border-t border-slate-200 dark:border-slate-800/80 flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-400 font-bold ml-1">
+            <ShieldCheck className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
+            <span>فرز حسب مصدر الإرسال:</span>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setSenderFilter('all')}
+            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all border flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
+              senderFilter === 'all'
+                ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-950 border-slate-900 dark:border-white shadow-sm'
+                : 'bg-slate-50 dark:bg-slate-950 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:border-slate-400 dark:hover:border-slate-600'
+            }`}
+          >
+            <span>الكل</span>
+            <span className="px-1.5 py-0.5 rounded-md text-[10px] bg-black/10 dark:bg-white/15 tabular-nums">
+              {archiveMatchingSearchAndTech.length}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              setSenderFilter((prev) => (prev === 'supervisor' ? 'all' : 'supervisor'))
+            }
+            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all border flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
+              senderFilter === 'supervisor'
+                ? 'bg-violet-600 text-white border-violet-500 shadow-sm'
+                : 'bg-slate-50 dark:bg-slate-950 text-violet-700 dark:text-violet-300 border-violet-200 dark:border-violet-500/25 hover:border-violet-400/70'
+            }`}
+          >
+            <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+            <span>مسؤول الصيانات</span>
+            <span className="px-1.5 py-0.5 rounded-md text-[10px] bg-violet-500/15 tabular-nums">
+              {supervisorSentCount}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              setSenderFilter((prev) => (prev === 'manager' ? 'all' : 'manager'))
+            }
+            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all border flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
+              senderFilter === 'manager'
+                ? 'bg-amber-600 text-white border-amber-500 shadow-sm'
+                : 'bg-slate-50 dark:bg-slate-950 text-amber-800 dark:text-amber-300 border-amber-200 dark:border-amber-500/25 hover:border-amber-400/70'
+            }`}
+          >
+            <Shield className="w-3.5 h-3.5 shrink-0" />
+            <span>المدير</span>
+            <span className="px-1.5 py-0.5 rounded-md text-[10px] bg-amber-500/15 tabular-nums">
+              {managerSentCount}
+            </span>
+          </button>
+
+          {hasAnyActiveFilter && (
+            <button
+              type="button"
+              onClick={() => {
+                setSearchQuery('');
+                setSelectedTechId('all');
+                setSenderFilter('all');
+                setStatusFilter('all');
+              }}
+              className="mr-auto text-xs text-rose-700 dark:text-rose-300 hover:text-rose-900 dark:hover:text-white flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/30 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <X className="w-3.5 h-3.5" />
+              <span>إعادة ضبط الفلاتر</span>
             </button>
           )}
         </div>
@@ -523,6 +681,26 @@ export const ArchivePage: React.FC<Props> = ({
                     </div>
                   </div>
                 </div>
+
+                {/* Dispatch Source */}
+                {(() => {
+                  const dispatchInfo = getTaskDispatchSourceInfo(task, allUsers);
+                  return (
+                    <div className="mt-2 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <span className="text-slate-500 dark:text-slate-400">مصدر الإرسال:</span>
+                      <span
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-bold border ${dispatchInfo.badgeClass}`}
+                      >
+                        {dispatchInfo.senderRole === 'supervisor' ? (
+                          <ShieldCheck className="w-3 h-3 shrink-0" />
+                        ) : (
+                          <Shield className="w-3 h-3 shrink-0" />
+                        )}
+                        <span>{dispatchInfo.label}</span>
+                      </span>
+                    </div>
+                  );
+                })()}
 
                 {/* Status Reasons & Notes */}
                 {status === 'rejected' && task.rejectReason && (
@@ -755,6 +933,7 @@ export const ArchivePage: React.FC<Props> = ({
           task={editingTaskState.task}
           mode={editingTaskState.mode}
           technicians={technicians}
+          allUsers={allUsers}
           onSaveEdit={onUpdateTask}
           onResendExisting={onResendExistingTask}
           onResendAsNew={onResendCompletedTask}

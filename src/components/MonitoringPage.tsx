@@ -9,8 +9,10 @@ import {
 } from '../utils/time';
 import { getTelUrl } from '../utils/whatsapp';
 import { formatIQD, formatQuantity } from '../utils/warehouse';
+import { getTaskDispatchSourceInfo } from '../utils/taskSource';
 import { WhatsAppPreviewModal } from './WhatsAppPreviewModal';
 import { TaskEditModal, TaskModalMode, TaskEditPayload } from './TaskEditModal';
+import { LegacyBoardAttributionBanner } from './LegacyBoardAttributionBanner';
 import { 
   Clock, 
   Play, 
@@ -31,7 +33,6 @@ import {
   XCircle,
   Package,
   Coins,
-  ClipboardList,
   Shield,
   ShieldCheck,
 } from 'lucide-react';
@@ -57,6 +58,7 @@ interface Props {
   onResendExistingTask: (task: MaintenanceTask, overrides: TaskEditPayload) => Promise<void>;
   onCompleteTask?: (task: MaintenanceTask, notes?: string) => Promise<void>;
   onReassignToAll?: (taskId: string) => Promise<void>;
+  onAttributeLegacyBoardTasks?: (supervisor: User) => Promise<number>;
 }
 
 export const MonitoringPage: React.FC<Props> = ({
@@ -71,10 +73,13 @@ export const MonitoringPage: React.FC<Props> = ({
   onResendExistingTask,
   onCompleteTask,
   onReassignToAll,
+  onAttributeLegacyBoardTasks,
 }) => {
   const [currentTime, setCurrentTime] = useState(Date.now());
   const [searchQuery, setSearchQuery] = useState('');
   const [filterType, setFilterType] = useState<string>('all');
+  const [selectedTechId, setSelectedTechId] = useState<string>('all');
+  const [senderFilter, setSenderFilter] = useState<'all' | 'supervisor' | 'manager'>('all');
   const [statusFilter, setStatusFilter] = useState<MonitoringStatusFilter>('all');
   const [selectedWhatsAppTask, setSelectedWhatsAppTask] = useState<MaintenanceTask | null>(null);
   const [editingTaskState, setEditingTaskState] = useState<{ task: MaintenanceTask; mode: TaskModalMode } | null>(null);
@@ -110,9 +115,27 @@ export const MonitoringPage: React.FC<Props> = ({
   const suspendedTasks = activeBoardTasks.filter((t) => t.status === 'suspended' && !t.completedAt);
   const rejectedTasks = activeBoardTasks.filter((t) => (t.status === 'rejected' || !!t.rejectedAt) && !t.completedAt);
 
-  const filterTasks = (taskList: MaintenanceTask[]) => {
+  const selectedTechObj =
+    selectedTechId !== 'all' && selectedTechId !== 'all_broadcast'
+      ? technicians.find((tech) => tech.id === selectedTechId)
+      : undefined;
+
+  const matchesTechnicianSelection = (t: MaintenanceTask) => {
+    if (selectedTechId === 'all') return true;
+    if (selectedTechId === 'all_broadcast') {
+      return t.assignedToId === 'all' || !t.assignedToId;
+    }
+    return (
+      t.assignedToId === selectedTechId ||
+      t.rejectedById === selectedTechId ||
+      (!!selectedTechObj && t.assignedToName?.trim() === selectedTechObj.fullName?.trim())
+    );
+  };
+
+  const filterTasks = (taskList: MaintenanceTask[], ignoreSenderFilter = false) => {
     const q = searchQuery.toLowerCase();
     return taskList.filter((t) => {
+      const dispatchInfo = getTaskDispatchSourceInfo(t, allUsers);
       const matchSearch =
         t.subscriberName.toLowerCase().includes(q) ||
         t.phone.includes(searchQuery) ||
@@ -120,10 +143,14 @@ export const MonitoringPage: React.FC<Props> = ({
         t.assignedToName.toLowerCase().includes(q) ||
         (t.dispatchedBy || '').toLowerCase().includes(q) ||
         (t.createdBy || '').toLowerCase().includes(q) ||
+        dispatchInfo.label.toLowerCase().includes(q) ||
         (t.rejectedByName || '').toLowerCase().includes(q) ||
         (t.rejectReason || '').toLowerCase().includes(q);
       const matchType = filterType === 'all' || t.taskType === filterType;
-      return matchSearch && matchType;
+      const matchTech = matchesTechnicianSelection(t);
+      const matchSender =
+        ignoreSenderFilter || senderFilter === 'all' || dispatchInfo.senderRole === senderFilter;
+      return matchSearch && matchType && matchTech && matchSender;
     });
   };
 
@@ -151,83 +178,41 @@ export const MonitoringPage: React.FC<Props> = ({
   const filteredRejected = filterTasks(rejectedTasks);
   const filteredTodayCompleted = filterTasks(todayCompletedTasks);
 
-  const getDispatchSourceInfo = (task: MaintenanceTask) => {
-    const fromBoard = !!task.dispatchedFromBoard;
-    const senderName =
-      (fromBoard ? task.dispatchedBy : task.dispatchedBy || task.createdBy) ||
-      task.createdBy ||
-      'المدير';
-    let senderRole = fromBoard
-      ? task.dispatchedByRole
-      : task.dispatchedByRole || task.createdByRole;
-
-    if (!senderRole && senderName) {
-      const matched = allUsers.find(
-        (u) => u.fullName?.trim() === senderName.trim()
-      );
-      if (matched && (matched.role === 'manager' || matched.role === 'supervisor')) {
-        senderRole = matched.role;
-      }
-    }
-
-    if (fromBoard) {
-      if (senderRole === 'supervisor') {
-        return {
-          fromBoard: true,
-          senderRole,
-          label: `تم تحويلها من لوحة المهام بواسطة مسؤول الصيانات (${senderName})`,
-          badgeClass:
-            'bg-indigo-50 dark:bg-indigo-500/15 text-indigo-800 dark:text-indigo-200 border-indigo-200 dark:border-indigo-500/30',
-        };
-      }
-      if (senderRole === 'manager') {
-        return {
-          fromBoard: true,
-          senderRole,
-          label: `تم تحويلها من لوحة المهام بواسطة المدير (${senderName})`,
-          badgeClass:
-            'bg-indigo-50 dark:bg-indigo-500/15 text-indigo-800 dark:text-indigo-200 border-indigo-200 dark:border-indigo-500/30',
-        };
-      }
-      return {
-        fromBoard: true,
-        senderRole,
-        label: `تم تحويلها من لوحة المهام بواسطة (${senderName})`,
-        badgeClass:
-          'bg-indigo-50 dark:bg-indigo-500/15 text-indigo-800 dark:text-indigo-200 border-indigo-200 dark:border-indigo-500/30',
-      };
-    }
-
-    if (senderRole === 'supervisor') {
-      return {
-        fromBoard: false,
-        senderRole,
-        label: `مرسلة بواسطة مسؤول الصيانات (${senderName})`,
-        badgeClass:
-          'bg-violet-50 dark:bg-violet-500/15 text-violet-800 dark:text-violet-200 border-violet-200 dark:border-violet-500/30',
-      };
-    }
-
-    return {
-      fromBoard: false,
-      senderRole: senderRole || 'manager',
-      label: `مرسلة بواسطة المدير (${senderName})`,
-      badgeClass:
-        'bg-amber-50 dark:bg-amber-500/15 text-amber-900 dark:text-amber-200 border-amber-200 dark:border-amber-500/30',
-    };
-  };
+  const senderCountPool = filterTasks(
+    statusFilter === 'completed_today'
+      ? todayCompletedTasks
+      : [
+          ...inProgressTasks,
+          ...suspendedTasks,
+          ...pausedTasks,
+          ...rejectedTasks,
+          ...pendingTasks,
+          ...todayCompletedTasks,
+        ],
+    true
+  );
+  const supervisorSentCount = senderCountPool.filter(
+    (t) => getTaskDispatchSourceInfo(t, allUsers).senderRole === 'supervisor'
+  ).length;
+  const managerSentCount = senderCountPool.filter(
+    (t) => getTaskDispatchSourceInfo(t, allUsers).senderRole === 'manager'
+  ).length;
+  const hasAnyActiveFilter =
+    statusFilter !== 'all' ||
+    filterType !== 'all' ||
+    selectedTechId !== 'all' ||
+    senderFilter !== 'all' ||
+    searchQuery.trim() !== '';
 
   const renderDispatchSourceRow = (task: MaintenanceTask) => {
-    const info = getDispatchSourceInfo(task);
+    const info = getTaskDispatchSourceInfo(task, allUsers);
     return (
       <div className="flex flex-wrap items-center justify-between gap-1.5 text-xs pt-1.5 border-t border-slate-200 dark:border-slate-800/80">
         <span className="text-slate-500 dark:text-slate-400">مصدر الإرسال:</span>
         <span
           className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-bold border ${info.badgeClass}`}
         >
-          {info.fromBoard ? (
-            <ClipboardList className="w-3 h-3 shrink-0" />
-          ) : info.senderRole === 'supervisor' ? (
+          {info.senderRole === 'supervisor' ? (
             <ShieldCheck className="w-3 h-3 shrink-0" />
           ) : (
             <Shield className="w-3 h-3 shrink-0" />
@@ -429,9 +414,15 @@ export const MonitoringPage: React.FC<Props> = ({
         </button>
       </div>
 
+      <LegacyBoardAttributionBanner
+        tasks={tasks}
+        allUsers={allUsers}
+        onAttributeToSupervisor={onAttributeLegacyBoardTasks}
+      />
+
       {/* Filter and Search Bar */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 space-y-3 shadow-xs dark:shadow-none transition-colors">
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
+        <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3">
           <div className="relative flex-1">
             <Search className="w-4 h-4 absolute right-3 top-2.5 text-slate-400" />
             <input
@@ -443,19 +434,42 @@ export const MonitoringPage: React.FC<Props> = ({
             />
           </div>
 
-          <div className="flex items-center gap-2">
-            <span className="text-xs text-slate-600 dark:text-slate-400 shrink-0">نوع المهمة:</span>
-            <select
-              value={filterType}
-              onChange={(e) => setFilterType(e.target.value)}
-              className="p-2 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-slate-200 focus:outline-none flex-1 sm:flex-initial"
-            >
-              <option value="all">كافة الأنواع</option>
-              <option value="صيانة">صيانة</option>
-              <option value="تنصيب">تنصيب</option>
-              <option value="ضعف">ضعف</option>
-              <option value="مشاكل اخرى">مشاكل اخرى</option>
-            </select>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-1.5 flex-1 sm:flex-initial">
+              <span className="text-xs text-slate-600 dark:text-slate-400 shrink-0">الفني:</span>
+              <select
+                value={selectedTechId}
+                onChange={(e) => setSelectedTechId(e.target.value)}
+                className={`p-2 rounded-xl text-xs focus:outline-none flex-1 sm:min-w-[160px] border transition-colors ${
+                  selectedTechId !== 'all'
+                    ? 'bg-blue-50 dark:bg-blue-950/30 border-blue-400 dark:border-blue-500/60 text-blue-900 dark:text-blue-200 font-bold'
+                    : 'bg-slate-50 dark:bg-slate-950 border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-200'
+                }`}
+              >
+                <option value="all">جميع الفنيين</option>
+                {technicians.map((tech) => (
+                  <option key={tech.id} value={tech.id}>
+                    {tech.fullName}
+                  </option>
+                ))}
+                <option value="all_broadcast">متاحة للكل (غير محددة لفني)</option>
+              </select>
+            </div>
+
+            <div className="flex items-center gap-1.5 flex-1 sm:flex-initial">
+              <span className="text-xs text-slate-600 dark:text-slate-400 shrink-0">نوع المهمة:</span>
+              <select
+                value={filterType}
+                onChange={(e) => setFilterType(e.target.value)}
+                className="p-2 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-slate-200 focus:outline-none flex-1 sm:flex-initial"
+              >
+                <option value="all">كافة الأنواع</option>
+                <option value="صيانة">صيانة</option>
+                <option value="تنصيب">تنصيب</option>
+                <option value="ضعف">ضعف</option>
+                <option value="مشاكل اخرى">مشاكل اخرى</option>
+              </select>
+            </div>
           </div>
         </div>
 
@@ -598,7 +612,101 @@ export const MonitoringPage: React.FC<Props> = ({
               className="mr-auto text-xs text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-800/70 hover:bg-slate-200 dark:hover:bg-slate-800 transition-colors"
             >
               <X className="w-3.5 h-3.5" />
-              <span>إلغاء الفرز</span>
+              <span>إلغاء فرز الحالة</span>
+            </button>
+          )}
+        </div>
+
+        {/* شريط فرز المهام حسب مصدر الإرسال */}
+        <div className="pt-3 border-t border-slate-200 dark:border-slate-800/80 flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-400 font-semibold ml-1">
+            <ShieldCheck className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
+            <span>فرز حسب مصدر الإرسال:</span>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setSenderFilter('all')}
+            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all border flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
+              senderFilter === 'all'
+                ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-950 border-slate-900 dark:border-white shadow-sm'
+                : 'bg-slate-50 dark:bg-slate-950 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:border-slate-400 dark:hover:border-slate-600'
+            }`}
+          >
+            <span>الكل</span>
+            <span
+              className={`px-1.5 py-0.5 rounded-md text-[10px] tabular-nums ${
+                senderFilter === 'all'
+                  ? 'bg-white/20 dark:bg-slate-900/15 text-white dark:text-slate-900'
+                  : 'bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-400'
+              }`}
+            >
+              {senderCountPool.length}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              setSenderFilter((prev) => (prev === 'supervisor' ? 'all' : 'supervisor'))
+            }
+            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all border flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
+              senderFilter === 'supervisor'
+                ? 'bg-violet-600 text-white border-violet-500 shadow-sm'
+                : 'bg-slate-50 dark:bg-slate-950 text-violet-700 dark:text-violet-300 border-violet-200 dark:border-violet-500/30 hover:border-violet-400/70'
+            }`}
+          >
+            <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+            <span>مسؤول الصيانات</span>
+            <span
+              className={`px-1.5 py-0.5 rounded-md text-[10px] tabular-nums ${
+                senderFilter === 'supervisor'
+                  ? 'bg-violet-700 text-white'
+                  : 'bg-violet-100 dark:bg-violet-500/15 text-violet-800 dark:text-violet-300'
+              }`}
+            >
+              {supervisorSentCount}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              setSenderFilter((prev) => (prev === 'manager' ? 'all' : 'manager'))
+            }
+            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all border flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
+              senderFilter === 'manager'
+                ? 'bg-amber-600 text-white border-amber-500 shadow-sm'
+                : 'bg-slate-50 dark:bg-slate-950 text-amber-800 dark:text-amber-300 border-amber-200 dark:border-amber-500/30 hover:border-amber-400/70'
+            }`}
+          >
+            <Shield className="w-3.5 h-3.5 shrink-0" />
+            <span>المدير</span>
+            <span
+              className={`px-1.5 py-0.5 rounded-md text-[10px] tabular-nums ${
+                senderFilter === 'manager'
+                  ? 'bg-amber-700 text-white'
+                  : 'bg-amber-100 dark:bg-amber-500/15 text-amber-900 dark:text-amber-300'
+              }`}
+            >
+              {managerSentCount}
+            </span>
+          </button>
+
+          {hasAnyActiveFilter && (
+            <button
+              type="button"
+              onClick={() => {
+                setSearchQuery('');
+                setFilterType('all');
+                setSelectedTechId('all');
+                setSenderFilter('all');
+                setStatusFilter('all');
+              }}
+              className="mr-auto text-xs text-rose-700 dark:text-rose-300 hover:text-rose-900 dark:hover:text-white flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/30 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <X className="w-3.5 h-3.5" />
+              <span>إعادة ضبط الفلاتر</span>
             </button>
           )}
         </div>
@@ -1622,6 +1730,7 @@ export const MonitoringPage: React.FC<Props> = ({
           task={editingTaskState.task}
           mode={editingTaskState.mode}
           technicians={technicians}
+          allUsers={allUsers}
           onSaveEdit={onUpdateTask}
           onResendExisting={onResendExistingTask}
           onClose={() => setEditingTaskState(null)}

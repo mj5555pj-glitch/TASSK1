@@ -19,6 +19,7 @@
         "createdBy": { "type": "string" },
         "createdByRole": { "type": "string", "enum": ["manager", "supervisor", "technician"] },
         "dispatchedFromBoard": { "type": "boolean" },
+        "dispatchedById": { "type": "string" },
         "dispatchedBy": { "type": "string" },
         "dispatchedByRole": { "type": "string", "enum": ["manager", "supervisor", "technician"] },
         "dispatchedAt": { "type": "string" },

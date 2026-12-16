@@ -56,7 +56,13 @@ import {
   settleTaskCollectionInFirebase,
   settleTechnicianCollectionsTransaction,
   updateUserLastLocationInFirebase,
+  backfillTaskDispatchSourcesInFirebase,
 } from './firebase';
+import {
+  inferTaskDispatchedFromBoard,
+  resolveLocationActorUser,
+  getLegacyUnattributedBoardTasks,
+} from './utils/taskSource';
 import { captureCurrentGeolocation } from './utils/geolocation';
 import { playNewTaskAlertSound, playSuccessSound } from './utils/audio';
 import { sendDevicePushNotification, sendManagerOverdueNotification } from './utils/notifications';
@@ -129,6 +135,7 @@ export default function App() {
   const loggedSessionUserIdRef = useRef<string | null>(null);
   const lastTechPresenceAtRef = useRef<number>(0);
   const presenceSyncInFlightRef = useRef<boolean>(false);
+  const backfilledTaskIdsRef = useRef<Set<string>>(new Set());
 
   // Keep ref synced for async callback
   useEffect(() => {
@@ -356,6 +363,52 @@ export default function App() {
       unsubMaterialTransfers();
     };
   }, []);
+
+  // One-time idempotent backfill for existing tasks that have supervisor dispatchLocation or inferred board origin
+  useEffect(() => {
+    const active = currentUserRef.current || currentUser;
+    if (
+      !isLoaded ||
+      !active ||
+      (active.role !== 'manager' && active.role !== 'supervisor') ||
+      users.length === 0 ||
+      tasks.length === 0
+    ) {
+      return;
+    }
+
+    const pendingUpdates: Array<{ taskId: string; data: Partial<MaintenanceTask> }> = [];
+
+    tasks.forEach((task) => {
+      if (task.status === 'ready') return;
+      if (backfilledTaskIdsRef.current.has(task.id)) return;
+
+      const inferredFromBoard = inferTaskDispatchedFromBoard(task);
+      const locActor = resolveLocationActorUser(task, users);
+      const patch: Partial<MaintenanceTask> = {};
+
+      if (inferredFromBoard && !task.dispatchedFromBoard) {
+        patch.dispatchedFromBoard = true;
+      }
+
+      if (locActor && locActor.role === 'supervisor') {
+        if (!task.dispatchedByRole) patch.dispatchedByRole = 'supervisor';
+        if (!task.dispatchedById) patch.dispatchedById = locActor.id;
+        if (!task.dispatchedBy?.trim()) patch.dispatchedBy = locActor.fullName;
+      }
+
+      backfilledTaskIdsRef.current.add(task.id);
+      if (Object.keys(patch).length > 0) {
+        pendingUpdates.push({ taskId: task.id, data: patch });
+      }
+    });
+
+    if (pendingUpdates.length > 0) {
+      void backfillTaskDispatchSourcesInFirebase(pendingUpdates).catch((err) => {
+        console.warn('Historical task dispatch source backfill skipped:', err);
+      });
+    }
+  }, [isLoaded, currentUser, users, tasks]);
 
   // Automatic 15-minute alert engine for Manager when a task remains unaccepted
   useEffect(() => {
@@ -612,8 +665,9 @@ export default function App() {
       assignedToId: taskData.assignedToId,
       assignedToName: taskData.assignedToName,
       collectionAmount: taskData.collectionAmount,
-      createdBy: currentUser.fullName,
-      createdByRole: currentUser.role,
+      createdBy: (currentUserRef.current || currentUser).fullName,
+      createdById: (currentUserRef.current || currentUser).id,
+      createdByRole: (currentUserRef.current || currentUser).role,
       initialStatus: isBoard ? 'ready' : 'pending',
       deductionExempt: hasEarlierActiveTask,
       deductionExemptReason: hasEarlierActiveTask
@@ -663,12 +717,14 @@ export default function App() {
         )
       : false;
 
+    const activeActor = currentUserRef.current || currentUser;
     await dispatchReadyTaskFromBoardInFirebase({
       taskId: task.id,
       assignedToId,
       assignedToName,
-      dispatchedBy: currentUser?.fullName || 'المدير',
-      dispatchedByRole: currentUser?.role,
+      dispatchedById: activeActor?.id,
+      dispatchedBy: activeActor?.fullName || 'المدير',
+      dispatchedByRole: activeActor?.role,
       deductionExempt: hasEarlierActiveTask,
       deductionExemptReason: hasEarlierActiveTask
         ? 'مهمة إضافية — يُطبق الخصم على المهمة الأولى فقط'
@@ -856,13 +912,56 @@ export default function App() {
     playSuccessSound();
   };
 
-  // Manager edits task info or switches assigned technician
+  // Manager or supervisor edits task info or switches assigned technician
   const handleUpdateTask = async (
     taskId: string,
     updates: Partial<MaintenanceTask>
   ) => {
-    await updateTaskInFirebase(taskId, updates);
+    const activeActor = currentUserRef.current || currentUser;
+    const existingTask = tasks.find((t) => t.id === taskId);
+    const techReassigned =
+      !!updates.assignedToId &&
+      existingTask &&
+      updates.assignedToId !== existingTask.assignedToId;
+    const hasExplicitSource =
+      updates.dispatchedByRole !== undefined ||
+      updates.dispatchedById !== undefined ||
+      updates.dispatchedBy !== undefined;
+
+    const payload: Partial<MaintenanceTask> = {
+      ...updates,
+      ...(techReassigned && activeActor && !hasExplicitSource
+        ? {
+            dispatchedById: activeActor.id,
+            dispatchedBy: activeActor.fullName,
+            dispatchedByRole: activeActor.role,
+            dispatchedAt: new Date().toISOString(),
+          }
+        : {}),
+    };
+
+    await updateTaskInFirebase(taskId, payload);
     playSuccessSound();
+  };
+
+  // Batch-attribute older unattributed board-converted tasks to a selected maintenance supervisor
+  const handleAttributeLegacyBoardTasks = async (supervisorUser: User): Promise<number> => {
+    const legacyTasks = getLegacyUnattributedBoardTasks(tasks, users);
+    if (legacyTasks.length === 0) return 0;
+
+    const updated = await backfillTaskDispatchSourcesInFirebase(
+      legacyTasks.map((t) => ({
+        taskId: t.id,
+        data: {
+          dispatchedFromBoard: true,
+          dispatchedById: supervisorUser.id,
+          dispatchedBy: supervisorUser.fullName,
+          dispatchedByRole: 'supervisor',
+        },
+      }))
+    );
+    playSuccessSound();
+    return updated;
   };
 
   // Manager resends an existing pending or paused task
@@ -896,10 +995,12 @@ export default function App() {
         )
       : false;
 
+    const activeActor = currentUserRef.current || currentUser;
     await resendExistingTaskInFirebase(task, {
       ...overrides,
-      dispatchedBy: currentUser?.fullName || 'المدير',
-      dispatchedByRole: currentUser?.role,
+      dispatchedById: activeActor?.id,
+      dispatchedBy: activeActor?.fullName || 'المدير',
+      dispatchedByRole: activeActor?.role,
       deductionExempt: hasEarlierActiveTask,
       deductionExemptReason: hasEarlierActiveTask
         ? 'مهمة إضافية — يُطبق الخصم على المهمة الأولى فقط'
@@ -942,10 +1043,12 @@ export default function App() {
         )
       : false;
 
+    const activeActor = currentUserRef.current || currentUser;
     await addTaskToFirebase({
       ...data,
-      createdBy: currentUser?.fullName || 'المدير',
-      createdByRole: currentUser?.role,
+      createdBy: activeActor?.fullName || 'المدير',
+      createdById: activeActor?.id,
+      createdByRole: activeActor?.role,
       deductionExempt: hasEarlierActiveTask,
       deductionExemptReason: hasEarlierActiveTask
         ? 'مهمة إضافية — يُطبق الخصم على المهمة الأولى فقط'
@@ -1293,6 +1396,9 @@ export default function App() {
                 onResendExistingTask={handleResendExistingTask}
                 onCompleteTask={handleCompleteTask}
                 onReassignToAll={handleReassignToAll}
+                onAttributeLegacyBoardTasks={
+                  supervisors.length > 0 ? handleAttributeLegacyBoardTasks : undefined
+                }
               />
             )}
 
@@ -1336,6 +1442,7 @@ export default function App() {
               <ArchivePage
                 tasks={tasks}
                 technicians={technicians}
+                allUsers={users}
                 materialUsages={materialUsages}
                 whatsappTemplate={whatsappTemplate}
                 onOpenWhatsAppTemplate={
@@ -1355,6 +1462,9 @@ export default function App() {
                     : undefined
                 }
                 onPurgeExpired={handlePurgeExpired}
+                onAttributeLegacyBoardTasks={
+                  supervisors.length > 0 ? handleAttributeLegacyBoardTasks : undefined
+                }
               />
             )}
           </>
