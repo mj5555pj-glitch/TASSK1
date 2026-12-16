@@ -30,14 +30,25 @@ import {
   X,
   XCircle,
   Package,
-  Coins
+  Coins,
+  ClipboardList,
+  Shield,
+  ShieldCheck,
 } from 'lucide-react';
 
-type MonitoringStatusFilter = 'all' | 'in_progress' | 'suspended' | 'paused' | 'rejected' | 'pending';
+type MonitoringStatusFilter =
+  | 'all'
+  | 'in_progress'
+  | 'suspended'
+  | 'paused'
+  | 'rejected'
+  | 'pending'
+  | 'completed_today';
 
 interface Props {
   tasks: MaintenanceTask[];
   technicians: User[];
+  allUsers?: User[];
   materialUsages?: MaterialUsageRecord[];
   whatsappTemplate?: string;
   onOpenWhatsAppTemplate?: () => void;
@@ -51,6 +62,7 @@ interface Props {
 export const MonitoringPage: React.FC<Props> = ({
   tasks,
   technicians,
+  allUsers = [],
   materialUsages = [],
   whatsappTemplate,
   onOpenWhatsAppTemplate,
@@ -99,24 +111,132 @@ export const MonitoringPage: React.FC<Props> = ({
   const rejectedTasks = activeBoardTasks.filter((t) => (t.status === 'rejected' || !!t.rejectedAt) && !t.completedAt);
 
   const filterTasks = (taskList: MaintenanceTask[]) => {
+    const q = searchQuery.toLowerCase();
     return taskList.filter((t) => {
       const matchSearch =
-        t.subscriberName.toLowerCase().includes(searchQuery.toLowerCase()) ||
+        t.subscriberName.toLowerCase().includes(q) ||
         t.phone.includes(searchQuery) ||
-        t.taskNumber.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        t.assignedToName.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        (t.rejectedByName || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
-        (t.rejectReason || '').toLowerCase().includes(searchQuery.toLowerCase());
+        t.taskNumber.toLowerCase().includes(q) ||
+        t.assignedToName.toLowerCase().includes(q) ||
+        (t.dispatchedBy || '').toLowerCase().includes(q) ||
+        (t.createdBy || '').toLowerCase().includes(q) ||
+        (t.rejectedByName || '').toLowerCase().includes(q) ||
+        (t.rejectReason || '').toLowerCase().includes(q);
       const matchType = filterType === 'all' || t.taskType === filterType;
       return matchSearch && matchType;
     });
   };
+
+  const todayStr = new Date().toDateString();
+  const todayCompletedTasks = tasks
+    .filter((t) => {
+      if (!t.completedAt && t.status !== 'completed') return false;
+      const dateStr = t.completedAt || t.createdAt;
+      try {
+        return new Date(dateStr).toDateString() === todayStr;
+      } catch {
+        return false;
+      }
+    })
+    .sort(
+      (a, b) =>
+        new Date(b.completedAt || b.createdAt).getTime() -
+        new Date(a.completedAt || a.createdAt).getTime()
+    );
 
   const filteredPending = filterTasks(pendingTasks);
   const filteredInProgress = filterTasks(inProgressTasks);
   const filteredPaused = filterTasks(pausedTasks);
   const filteredSuspended = filterTasks(suspendedTasks);
   const filteredRejected = filterTasks(rejectedTasks);
+  const filteredTodayCompleted = filterTasks(todayCompletedTasks);
+
+  const getDispatchSourceInfo = (task: MaintenanceTask) => {
+    const fromBoard = !!task.dispatchedFromBoard;
+    const senderName =
+      (fromBoard ? task.dispatchedBy : task.dispatchedBy || task.createdBy) ||
+      task.createdBy ||
+      'المدير';
+    let senderRole = fromBoard
+      ? task.dispatchedByRole
+      : task.dispatchedByRole || task.createdByRole;
+
+    if (!senderRole && senderName) {
+      const matched = allUsers.find(
+        (u) => u.fullName?.trim() === senderName.trim()
+      );
+      if (matched && (matched.role === 'manager' || matched.role === 'supervisor')) {
+        senderRole = matched.role;
+      }
+    }
+
+    if (fromBoard) {
+      if (senderRole === 'supervisor') {
+        return {
+          fromBoard: true,
+          senderRole,
+          label: `تم تحويلها من لوحة المهام بواسطة مسؤول الصيانات (${senderName})`,
+          badgeClass:
+            'bg-indigo-50 dark:bg-indigo-500/15 text-indigo-800 dark:text-indigo-200 border-indigo-200 dark:border-indigo-500/30',
+        };
+      }
+      if (senderRole === 'manager') {
+        return {
+          fromBoard: true,
+          senderRole,
+          label: `تم تحويلها من لوحة المهام بواسطة المدير (${senderName})`,
+          badgeClass:
+            'bg-indigo-50 dark:bg-indigo-500/15 text-indigo-800 dark:text-indigo-200 border-indigo-200 dark:border-indigo-500/30',
+        };
+      }
+      return {
+        fromBoard: true,
+        senderRole,
+        label: `تم تحويلها من لوحة المهام بواسطة (${senderName})`,
+        badgeClass:
+          'bg-indigo-50 dark:bg-indigo-500/15 text-indigo-800 dark:text-indigo-200 border-indigo-200 dark:border-indigo-500/30',
+      };
+    }
+
+    if (senderRole === 'supervisor') {
+      return {
+        fromBoard: false,
+        senderRole,
+        label: `مرسلة بواسطة مسؤول الصيانات (${senderName})`,
+        badgeClass:
+          'bg-violet-50 dark:bg-violet-500/15 text-violet-800 dark:text-violet-200 border-violet-200 dark:border-violet-500/30',
+      };
+    }
+
+    return {
+      fromBoard: false,
+      senderRole: senderRole || 'manager',
+      label: `مرسلة بواسطة المدير (${senderName})`,
+      badgeClass:
+        'bg-amber-50 dark:bg-amber-500/15 text-amber-900 dark:text-amber-200 border-amber-200 dark:border-amber-500/30',
+    };
+  };
+
+  const renderDispatchSourceRow = (task: MaintenanceTask) => {
+    const info = getDispatchSourceInfo(task);
+    return (
+      <div className="flex flex-wrap items-center justify-between gap-1.5 text-xs pt-1.5 border-t border-slate-200 dark:border-slate-800/80">
+        <span className="text-slate-500 dark:text-slate-400">مصدر الإرسال:</span>
+        <span
+          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-bold border ${info.badgeClass}`}
+        >
+          {info.fromBoard ? (
+            <ClipboardList className="w-3 h-3 shrink-0" />
+          ) : info.senderRole === 'supervisor' ? (
+            <ShieldCheck className="w-3 h-3 shrink-0" />
+          ) : (
+            <Shield className="w-3 h-3 shrink-0" />
+          )}
+          <span>{info.label}</span>
+        </span>
+      </div>
+    );
+  };
 
   const getTaskTypeBadge = (type: string) => {
     switch (type) {
@@ -132,15 +252,7 @@ export const MonitoringPage: React.FC<Props> = ({
     }
   };
 
-  const todayStr = new Date().toDateString();
-  const todayCompletedCount = tasks.filter((t) => {
-    if (!t.completedAt) return false;
-    try {
-      return new Date(t.completedAt).toDateString() === todayStr;
-    } catch {
-      return false;
-    }
-  }).length;
+  const todayCompletedCount = todayCompletedTasks.length;
 
   const overdueTasks = pendingTasks.filter((t) => isTaskUnacceptedOverdue(t.createdAt, 15, currentTime));
 
@@ -293,18 +405,28 @@ export const MonitoringPage: React.FC<Props> = ({
         </button>
 
         {/* بطاقة إنجاز اليوم */}
-        <div className="bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-500/30 rounded-2xl p-3.5 sm:p-4 shadow-sm dark:shadow-lg flex items-center justify-between gap-2">
+        <button
+          type="button"
+          onClick={() => toggleStatusFilter('completed_today')}
+          className={`text-right rounded-2xl p-3.5 sm:p-4 shadow-sm dark:shadow-lg flex items-center justify-between gap-2 transition-all cursor-pointer ${
+            statusFilter === 'completed_today'
+              ? 'border-2 border-emerald-500 dark:border-emerald-400 ring-2 ring-emerald-500/30 bg-emerald-50 dark:bg-emerald-950/20'
+              : 'bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-500/30 hover:border-emerald-400 dark:hover:border-emerald-400/60'
+          }`}
+        >
           <div className="min-w-0">
             <span className="text-[11px] sm:text-xs font-bold text-emerald-800 dark:text-emerald-300 block mb-0.5 truncate">إنجاز اليوم</span>
             <div className="text-xl sm:text-2xl font-black text-emerald-600 dark:text-emerald-400 tabular-nums">
               {todayCompletedCount} <span className="text-[11px] sm:text-xs font-normal text-slate-500 dark:text-slate-400">منجزة</span>
             </div>
-            <span className="text-[10px] sm:text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 block truncate">تم إتمامها اليوم</span>
+            <span className="text-[10px] sm:text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 block truncate">
+              {statusFilter === 'completed_today' ? 'مفعّل — اضغط لإظهار الكل' : 'اضغط لعرض مهام اليوم'}
+            </span>
           </div>
           <div className="w-9 h-9 sm:w-11 sm:h-11 rounded-xl bg-emerald-50 dark:bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-500/20 flex items-center justify-center shrink-0">
             <CheckCircle2 className="w-4 h-4 sm:w-5 sm:h-5" />
           </div>
-        </div>
+        </button>
       </div>
 
       {/* Filter and Search Bar */}
@@ -451,6 +573,24 @@ export const MonitoringPage: React.FC<Props> = ({
             </span>
           </button>
 
+          <button
+            type="button"
+            onClick={() => setStatusFilter('completed_today')}
+            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all border flex items-center gap-1.5 ${
+              statusFilter === 'completed_today'
+                ? 'bg-emerald-600 text-white border-emerald-500 shadow-sm'
+                : 'bg-slate-50 dark:bg-slate-950 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-500/25 hover:border-emerald-400/70'
+            }`}
+          >
+            <CheckCircle2 className="w-3 h-3" />
+            <span>إنجاز اليوم</span>
+            <span className={`px-1.5 py-0.5 rounded-md text-[10px] tabular-nums ${
+              statusFilter === 'completed_today' ? 'bg-emerald-700 text-white' : 'bg-emerald-100 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+            }`}>
+              {filteredTodayCompleted.length}
+            </span>
+          </button>
+
           {statusFilter !== 'all' && (
             <button
               type="button"
@@ -541,6 +681,8 @@ export const MonitoringPage: React.FC<Props> = ({
                         <span className="text-slate-500 dark:text-slate-400">الفني المكلف:</span>
                         <span className="text-emerald-700 dark:text-emerald-400 font-semibold">{task.assignedToName}</span>
                       </div>
+
+                      {renderDispatchSourceRow(task)}
 
                       {(Number(task.collectionAmount) || 0) > 0 && (
                         <div className="flex items-center justify-between text-xs pt-1.5 border-t border-slate-200 dark:border-slate-800/80">
@@ -712,6 +854,8 @@ export const MonitoringPage: React.FC<Props> = ({
                       <span className="text-emerald-700 dark:text-emerald-400 font-semibold">{task.assignedToName}</span>
                     </div>
 
+                    {renderDispatchSourceRow(task)}
+
                     {(Number(task.collectionAmount) || 0) > 0 && (
                       <div className="flex items-center justify-between text-xs pt-1.5 border-t border-slate-200 dark:border-slate-800/80">
                         <span className="text-emerald-700 dark:text-emerald-300 font-bold flex items-center gap-1">
@@ -869,6 +1013,8 @@ export const MonitoringPage: React.FC<Props> = ({
                       <span className="text-slate-500 dark:text-slate-400">الفني المكلف:</span>
                       <span className="text-emerald-700 dark:text-emerald-400 font-semibold">{task.assignedToName}</span>
                     </div>
+
+                    {renderDispatchSourceRow(task)}
 
                     {(Number(task.collectionAmount) || 0) > 0 && (
                       <div className="flex items-center justify-between text-xs pt-1.5 border-t border-slate-200 dark:border-slate-800/80">
@@ -1029,6 +1175,8 @@ export const MonitoringPage: React.FC<Props> = ({
                           {task.rejectedByName || task.assignedToName}
                         </span>
                       </div>
+
+                      {renderDispatchSourceRow(task)}
 
                       {(Number(task.collectionAmount) || 0) > 0 && (
                         <div className="flex items-center justify-between text-xs pt-1.5 border-t border-slate-200 dark:border-slate-800/80">
@@ -1196,6 +1344,8 @@ export const MonitoringPage: React.FC<Props> = ({
                         <span className="text-amber-700 dark:text-amber-300 font-semibold">{task.assignedToName}</span>
                       </div>
 
+                      {renderDispatchSourceRow(task)}
+
                       {(Number(task.collectionAmount) || 0) > 0 && (
                         <div className="flex items-center justify-between text-xs pt-1.5 border-t border-slate-200 dark:border-slate-800/80">
                           <span className="text-emerald-700 dark:text-emerald-300 font-bold flex items-center gap-1">
@@ -1289,6 +1439,170 @@ export const MonitoringPage: React.FC<Props> = ({
           </div>
         )}
       </div>
+      )}
+
+      {/* Section 3: مهام إنجاز اليوم (المنجزة اليوم) */}
+      {(statusFilter === 'completed_today' || (statusFilter === 'all' && filteredTodayCompleted.length > 0)) && (
+        <div className={`space-y-3 ${statusFilter === 'all' ? 'pt-4' : ''}`}>
+          <div className="flex items-center gap-2 text-emerald-700 dark:text-emerald-400 font-bold text-sm">
+            <CheckCircle2 className="w-4 h-4" />
+            <span>مهام إنجاز اليوم — المنجزة اليوم ({filteredTodayCompleted.length})</span>
+          </div>
+
+          {filteredTodayCompleted.length === 0 ? (
+            <div className="bg-white dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 text-center text-xs text-slate-500 dark:text-slate-400">
+              لا توجد مهام منجزة اليوم حتى الآن.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {filteredTodayCompleted.map((task) => {
+                const taskUsages = materialUsages.filter((u) => u.taskId === task.id);
+                return (
+                  <div
+                    key={task.id}
+                    className="bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-500/40 rounded-2xl p-4 sm:p-5 shadow-sm dark:shadow-lg flex flex-col justify-between"
+                  >
+                    <div>
+                      <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-200 dark:border-slate-800">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-mono text-xs font-bold text-emerald-700 dark:text-emerald-400" dir="ltr">
+                            {task.taskNumber}
+                          </span>
+                          <span className={`px-2 py-0.5 rounded-md text-[11px] font-bold border ${getTaskTypeBadge(task.taskType)}`}>
+                            نوع المهمة: {task.taskType}
+                          </span>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-500/30 px-2.5 py-1 rounded-lg text-xs font-bold shrink-0">
+                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                          <span>تم الإنجاز اليوم</span>
+                        </div>
+                      </div>
+
+                      <div className="mt-3 p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2">
+                        <div className="flex items-center justify-between text-xs">
+                          <span className="text-slate-500 dark:text-slate-400">المشترك:</span>
+                          <span className="text-slate-900 dark:text-white font-bold">{task.subscriberName}</span>
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-between gap-1.5 text-xs pt-1.5 border-t border-slate-200 dark:border-slate-800/80">
+                          <span className="text-slate-500 dark:text-slate-400">رقم الهاتف:</span>
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono text-slate-800 dark:text-slate-200" dir="ltr">{task.phone}</span>
+                            <a
+                              href={getTelUrl(task.phone)}
+                              className="p-1.5 bg-blue-50 dark:bg-blue-600/20 hover:bg-blue-600 text-blue-600 dark:text-blue-400 hover:text-white rounded-lg transition-colors"
+                              title="اتصال هاتفي بالمشترك"
+                            >
+                              <Phone className="w-3.5 h-3.5" />
+                            </a>
+                            <button
+                              type="button"
+                              onClick={() => setSelectedWhatsAppTask(task)}
+                              className="p-1.5 bg-emerald-50 dark:bg-emerald-600/20 hover:bg-emerald-600 text-emerald-600 dark:text-emerald-400 hover:text-white rounded-lg transition-colors"
+                              title="خيارات الواتساب"
+                            >
+                              <MessageSquare className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center justify-between text-xs pt-1.5 border-t border-slate-200 dark:border-slate-800/80">
+                          <span className="text-slate-500 dark:text-slate-400">الفني المنفذ:</span>
+                          <span className="text-emerald-700 dark:text-emerald-400 font-bold">{task.assignedToName}</span>
+                        </div>
+
+                        {renderDispatchSourceRow(task)}
+
+                        {(Number(task.collectionAmount) || 0) > 0 && (
+                          <div className="flex items-center justify-between text-xs pt-1.5 border-t border-slate-200 dark:border-slate-800/80">
+                            <span className="text-emerald-700 dark:text-emerald-300 font-bold flex items-center gap-1">
+                              <Coins className="w-3.5 h-3.5" />
+                              <span>مبلغ التحصيل:</span>
+                            </span>
+                            <span className="font-mono font-black text-emerald-700 dark:text-emerald-300" dir="ltr">
+                              {formatIQD(task.collectionAmount || 0)}
+                            </span>
+                          </div>
+                        )}
+                      </div>
+
+                      {task.notes && (
+                        <div className="mt-2.5 p-2.5 bg-slate-100/80 dark:bg-slate-800/50 rounded-xl text-xs text-slate-700 dark:text-slate-300 border border-slate-200/70 dark:border-transparent">
+                          <span className="text-slate-500 dark:text-slate-400 font-semibold block mb-0.5">ملاحظات المهمة:</span>
+                          {task.notes}
+                        </div>
+                      )}
+
+                      {task.completionNotes && (
+                        <div className="mt-2.5 p-2.5 bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-500/30 rounded-xl text-xs text-emerald-900 dark:text-emerald-200">
+                          <span className="text-emerald-700 dark:text-emerald-400 font-semibold block mb-0.5">ملاحظات الإنجاز:</span>
+                          {task.completionNotes}
+                        </div>
+                      )}
+
+                      {taskUsages.length > 0 && (
+                        <div className="mt-2.5 p-2.5 bg-indigo-50 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-500/30 rounded-xl text-xs space-y-1">
+                          <span className="text-indigo-700 dark:text-indigo-300 font-bold flex items-center gap-1">
+                            <Package className="w-3.5 h-3.5" />
+                            <span>المواد المصروفة ({taskUsages.length}):</span>
+                          </span>
+                          {taskUsages.map((u) => (
+                            <div key={u.id} className="flex items-center justify-between gap-2 text-[11px]">
+                              <span className="font-semibold text-slate-800 dark:text-slate-200">
+                                {u.materialName} × {formatQuantity(u.quantity)} {u.unit}
+                              </span>
+                              <span className="font-mono font-bold text-rose-700 dark:text-rose-400" dir="ltr">
+                                {u.billingType === 'free' ? 'مجاني' : `${formatIQD(u.totalAmount)} ${u.isSettled ? '(مصفّر)' : '(بالذمة)'}`}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      <div className="mt-3 pt-3 border-t border-slate-200 dark:border-slate-800/80 grid grid-cols-1 xs:grid-cols-2 sm:grid-cols-3 gap-2 text-[11px]">
+                        <div>
+                          <span className="text-slate-500 block">وقت الإرسال:</span>
+                          <span className="text-slate-700 dark:text-slate-300 font-medium">{formatArabicDateTime(task.createdAt)}</span>
+                        </div>
+                        <div>
+                          <span className="text-slate-500 block">وقت الإنجاز:</span>
+                          <span className="text-emerald-700 dark:text-emerald-300 font-medium">{formatArabicDateTime(task.completedAt)}</span>
+                        </div>
+                        <div className="xs:col-span-2 sm:col-span-1">
+                          <span className="text-slate-500 block">مدة التنفيذ:</span>
+                          <span className="text-emerald-600 dark:text-emerald-400 font-mono font-bold">
+                            {task.durationFormatted || '—'}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="mt-4 pt-3 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                        {getRetentionCountdown(task.createdAt)}
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (confirm(`هل أنت متأكد من حذف المهمة (${task.taskNumber})؟`)) {
+                              onDeleteTask(task.id);
+                            }
+                          }}
+                          className="text-xs text-rose-600 dark:text-rose-400 hover:text-rose-700 dark:hover:text-rose-300 flex items-center gap-1 p-1"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>حذف</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
       )}
 
       {/* WhatsApp Modal */}

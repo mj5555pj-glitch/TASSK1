@@ -131,7 +131,7 @@ export const Navbar: React.FC<Props> = ({
   const renderSettingsMenuItems = () => (
     <div className="space-y-1.5">
       <div className="px-2.5 pt-1 pb-1 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
-        <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
+        <span className="text-[12px] font-bold text-slate-500 dark:text-slate-400">
           الإعدادات والإدارة
         </span>
       </div>
@@ -146,7 +146,7 @@ export const Navbar: React.FC<Props> = ({
           className="w-full flex items-center justify-between gap-2.5 p-2.5 rounded-xl bg-slate-50 hover:bg-indigo-50 dark:bg-slate-950/60 dark:hover:bg-indigo-500/10 border border-slate-200/80 dark:border-slate-800 hover:border-indigo-300 dark:hover:border-indigo-500/30 transition-all text-right cursor-pointer group"
         >
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-9 h-9 rounded-xl bg-indigo-100 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-500/30 flex items-center justify-center shrink-0">
+            <div className="w-8 h-8 rounded-lg bg-indigo-100 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-500/30 flex items-center justify-center shrink-0">
               <ShieldCheck className="w-4 h-4" />
             </div>
             <div className="min-w-0">
@@ -172,7 +172,7 @@ export const Navbar: React.FC<Props> = ({
           className="w-full flex items-center justify-between gap-2.5 p-2.5 rounded-xl bg-slate-50 hover:bg-emerald-50 dark:bg-slate-950/60 dark:hover:bg-emerald-500/10 border border-slate-200/80 dark:border-slate-800 hover:border-emerald-300 dark:hover:border-emerald-500/30 transition-all text-right cursor-pointer group"
         >
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-9 h-9 rounded-xl bg-emerald-100 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-500/30 flex items-center justify-center shrink-0">
+            <div className="w-8 h-8 rounded-lg bg-emerald-100 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-500/30 flex items-center justify-center shrink-0">
               <Wrench className="w-4 h-4" />
             </div>
             <div className="min-w-0">
@@ -198,7 +198,7 @@ export const Navbar: React.FC<Props> = ({
           className="w-full flex items-center justify-between gap-2.5 p-2.5 rounded-xl bg-slate-50 hover:bg-teal-50 dark:bg-slate-950/60 dark:hover:bg-teal-500/10 border border-slate-200/80 dark:border-slate-800 hover:border-teal-300 dark:hover:border-teal-500/30 transition-all text-right cursor-pointer group"
         >
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-9 h-9 rounded-xl bg-teal-100 dark:bg-teal-500/15 text-teal-700 dark:text-teal-400 border border-teal-200 dark:border-teal-500/30 flex items-center justify-center shrink-0">
+            <div className="w-8 h-8 rounded-lg bg-teal-100 dark:bg-teal-500/15 text-teal-700 dark:text-teal-400 border border-teal-200 dark:border-teal-500/30 flex items-center justify-center shrink-0">
               <MessageSquare className="w-4 h-4" />
             </div>
             <div className="min-w-0">
@@ -224,7 +224,7 @@ export const Navbar: React.FC<Props> = ({
           className="w-full flex items-center justify-between gap-2.5 p-2.5 rounded-xl bg-slate-50 hover:bg-rose-50 dark:bg-slate-950/60 dark:hover:bg-rose-500/10 border border-slate-200/80 dark:border-slate-800 hover:border-rose-300 dark:hover:border-rose-500/30 transition-all text-right cursor-pointer group"
         >
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-9 h-9 rounded-xl bg-rose-100 dark:bg-rose-500/15 text-rose-700 dark:text-rose-400 border border-rose-200 dark:border-rose-500/30 flex items-center justify-center shrink-0">
+            <div className="w-8 h-8 rounded-lg bg-rose-100 dark:bg-rose-500/15 text-rose-700 dark:text-rose-400 border border-rose-200 dark:border-rose-500/30 flex items-center justify-center shrink-0">
               <Wallet className="w-4 h-4" />
             </div>
             <div className="min-w-0">
@@ -242,26 +242,230 @@ export const Navbar: React.FC<Props> = ({
     </div>
   );
 
+  const renderDesktopNavItems = (compactMode: boolean) => (
+    <>
+      {perms.canDispatchTasks && (
+        <button
+          type="button"
+          onClick={() => handleSelectPage('dispatch')}
+          className={`flex items-center gap-1 px-2 py-1 rounded-lg text-[12px] font-bold transition-all whitespace-nowrap cursor-pointer leading-tight ${
+            currentPage === 'dispatch'
+              ? 'bg-blue-600 text-white shadow-xs'
+              : 'text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800/80'
+          }`}
+        >
+          <Send className="w-3 h-3 shrink-0" />
+          <span className={compactMode ? 'hidden xl:inline' : ''}>إرسال المهام</span>
+          {compactMode && <span className="xl:hidden">إرسال</span>}
+        </button>
+      )}
+
+      {perms.canUseTaskBoard && (
+        <button
+          type="button"
+          onClick={() => handleSelectPage('task_board')}
+          className={`flex items-center gap-1 px-2 py-1 rounded-lg text-[12px] font-bold transition-all whitespace-nowrap cursor-pointer leading-tight ${
+            currentPage === 'task_board'
+              ? 'bg-indigo-600 text-white shadow-xs'
+              : 'text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800/80'
+          }`}
+        >
+          <ClipboardList
+            className={`w-3 h-3 shrink-0 ${
+              currentPage === 'task_board'
+                ? 'text-white'
+                : 'text-indigo-600 dark:text-indigo-400'
+            }`}
+          />
+          <span className={compactMode ? 'hidden xl:inline' : ''}>لوحة المهام</span>
+          {compactMode && <span className="xl:hidden">اللوحة</span>}
+          {readyTasksCount > 0 && (
+            <span
+              className={`px-1 rounded-full text-[10px] font-black tabular-nums leading-none py-0.5 ${
+                currentPage === 'task_board'
+                  ? 'bg-white text-indigo-700'
+                  : 'bg-indigo-600 text-white'
+              }`}
+            >
+              {readyTasksCount}
+            </span>
+          )}
+        </button>
+      )}
+
+      {perms.canMonitorTasks && (
+        <button
+          type="button"
+          onClick={() => handleSelectPage('monitoring')}
+          className={`flex items-center gap-1 px-2 py-1 rounded-lg text-[12px] font-bold transition-all whitespace-nowrap cursor-pointer leading-tight ${
+            currentPage === 'monitoring'
+              ? 'bg-blue-600 text-white shadow-xs'
+              : 'text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800/80'
+          }`}
+        >
+          <Activity
+            className={`w-3 h-3 shrink-0 ${
+              currentPage === 'monitoring'
+                ? 'text-amber-200'
+                : 'text-amber-600 dark:text-amber-400'
+            }`}
+          />
+          <span>المتابعة</span>
+          {(pendingCount > 0 || inProgressCount > 0) && (
+            <span className="px-1 rounded-full text-[10px] bg-amber-500 text-slate-950 font-black tabular-nums leading-none py-0.5">
+              {pendingCount + inProgressCount}
+            </span>
+          )}
+        </button>
+      )}
+
+      {perms.canViewEvaluation && (
+        <button
+          type="button"
+          onClick={() => handleSelectPage('evaluation')}
+          className={`flex items-center gap-1 px-2 py-1 rounded-lg text-[12px] font-bold transition-all whitespace-nowrap cursor-pointer leading-tight ${
+            currentPage === 'evaluation'
+              ? 'bg-blue-600 text-white shadow-xs'
+              : 'text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800/80'
+          }`}
+        >
+          <Trophy
+            className={`w-3 h-3 shrink-0 ${
+              currentPage === 'evaluation'
+                ? 'text-amber-200'
+                : 'text-amber-600 dark:text-amber-400'
+            }`}
+          />
+          <span>التقييم</span>
+        </button>
+      )}
+
+      {perms.canAccessWarehouse && (
+        <button
+          type="button"
+          onClick={() => handleSelectPage('warehouse')}
+          className={`flex items-center gap-1 px-2 py-1 rounded-lg text-[12px] font-bold transition-all whitespace-nowrap cursor-pointer leading-tight ${
+            currentPage === 'warehouse'
+              ? 'bg-blue-600 text-white shadow-xs'
+              : 'text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800/80'
+          }`}
+        >
+          <Package
+            className={`w-3 h-3 shrink-0 ${
+              currentPage === 'warehouse'
+                ? 'text-white'
+                : 'text-indigo-600 dark:text-indigo-400'
+            }`}
+          />
+          <span>المخزن</span>
+        </button>
+      )}
+
+      {perms.canViewLocations && (
+        <button
+          type="button"
+          onClick={() => handleSelectPage('technician_locations')}
+          className={`flex items-center gap-1 px-2 py-1 rounded-lg text-[12px] font-bold transition-all whitespace-nowrap cursor-pointer leading-tight ${
+            currentPage === 'technician_locations'
+              ? 'bg-blue-600 text-white shadow-xs'
+              : 'text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800/80'
+          }`}
+        >
+          <MapPin
+            className={`w-3 h-3 shrink-0 ${
+              currentPage === 'technician_locations'
+                ? 'text-white'
+                : 'text-emerald-600 dark:text-emerald-400'
+            }`}
+          />
+          <span className={compactMode ? 'hidden xl:inline' : ''}>موقع الفنيين</span>
+          {compactMode && <span className="xl:hidden">المواقع</span>}
+        </button>
+      )}
+
+      {perms.canViewArchive && (
+        <button
+          type="button"
+          onClick={() => handleSelectPage('archive')}
+          className={`flex items-center gap-1 px-2 py-1 rounded-lg text-[12px] font-bold transition-all whitespace-nowrap cursor-pointer leading-tight ${
+            currentPage === 'archive'
+              ? 'bg-blue-600 text-white shadow-xs'
+              : 'text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800/80'
+          }`}
+        >
+          <Archive className="w-3 h-3 shrink-0" />
+          <span>الأرشيف</span>
+        </button>
+      )}
+
+      {hasSettingsItems && (
+        <div className="relative">
+          <button
+            type="button"
+            onClick={() => setSettingsOpen((prev) => !prev)}
+            aria-expanded={settingsOpen}
+            className={`flex items-center gap-1 px-2 py-1 rounded-lg text-[12px] font-bold transition-all whitespace-nowrap cursor-pointer leading-tight ${
+              settingsOpen
+                ? 'bg-slate-900 dark:bg-slate-800 text-white shadow-xs'
+                : 'bg-slate-100 dark:bg-slate-800/70 text-slate-700 dark:text-slate-200 hover:text-slate-950 dark:hover:text-white hover:bg-slate-200/80 dark:hover:bg-slate-800 border border-slate-200/80 dark:border-slate-700/70'
+            }`}
+            title="الإعدادات والإدارة"
+          >
+            <Settings
+              className={`w-3 h-3 transition-transform duration-200 ${
+                settingsOpen
+                  ? 'rotate-45 text-amber-400'
+                  : 'text-indigo-600 dark:text-indigo-400'
+              }`}
+            />
+            <span>الإعدادات</span>
+            <ChevronDown
+              className={`w-3 h-3 transition-transform duration-200 ${
+                settingsOpen ? 'rotate-180' : ''
+              }`}
+            />
+          </button>
+
+          {settingsOpen && (
+            <div className="absolute top-full left-0 mt-2 w-72 max-w-[calc(100vw-1.5rem)] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl p-2.5 z-50 animate-in fade-in zoom-in-95 duration-150">
+              {renderSettingsMenuItems()}
+            </div>
+          )}
+        </div>
+      )}
+    </>
+  );
+
   return (
     <header
       ref={headerRef}
-      className="sticky top-0 z-40 w-full bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 text-slate-900 dark:text-slate-100 shadow-sm shadow-slate-200/50 dark:shadow-slate-950/50 transition-colors duration-200"
+      className="sticky top-0 z-40 w-full bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 text-slate-900 dark:text-slate-100 shadow-sm shadow-slate-200/40 dark:shadow-slate-950/40 transition-colors duration-200"
     >
-      <div className="max-w-7xl mx-auto px-2.5 sm:px-5 lg:px-8 relative min-w-0">
-        {/* Tier 1: Brand Lockup & Compact Utility Actions */}
-        <div className="h-13 sm:h-14 flex items-center justify-between gap-2 sm:gap-4 min-w-0">
+      <div className="max-w-screen-2xl mx-auto px-2.5 sm:px-4 relative min-w-0">
+        {/* Main Row: Single slim strip on lg+ desktop, top bar on sm-md / mobile */}
+        <div className="min-h-12 py-1 flex items-center justify-between gap-2 min-w-0">
           {/* App Brand */}
-          <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
-            <div className="flex items-center justify-center w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-gradient-to-tr from-blue-600 to-indigo-600 text-white shadow-sm shadow-blue-500/20 shrink-0">
-              <Wifi className="w-4 h-4 sm:w-5 sm:h-5" />
+          <div className="flex items-center gap-2 min-w-0 shrink">
+            <div className="flex items-center justify-center w-7 h-7 rounded-lg bg-gradient-to-tr from-blue-600 to-indigo-600 text-white shadow-xs shrink-0">
+              <Wifi className="w-3.5 h-3.5" />
             </div>
-            <span className="text-[12px] sm:text-sm lg:text-base font-black tracking-tight text-slate-900 dark:text-white truncate">
+            <span className="text-[12px] font-extrabold tracking-tight text-slate-900 dark:text-white truncate max-w-[140px] sm:max-w-[180px] lg:max-w-[155px] 2xl:max-w-none">
               متابعه التاسكات (هشام)
             </span>
           </div>
 
-          {/* Utility Cluster: Account, Theme, PWA Install, Logout */}
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          {/* Inline Navigation for Computer Screens (lg: 1024px+) */}
+          {isStaff && visibleTabsCount > 0 && (
+            <nav
+              aria-label="التنقل الرئيسي"
+              className="hidden lg:flex items-center justify-center flex-wrap gap-0.5 xl:gap-1 min-w-0 flex-1"
+            >
+              {renderDesktopNavItems(true)}
+            </nav>
+          )}
+
+          {/* Compact Utility Cluster */}
+          <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
             {isManager ? (
               <button
                 type="button"
@@ -269,31 +473,34 @@ export const Navbar: React.FC<Props> = ({
                   setSettingsOpen(false);
                   onOpenManagerAccount?.();
                 }}
-                className="flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 dark:bg-amber-500/15 dark:hover:bg-amber-500/25 border border-amber-300 dark:border-amber-500/30 text-xs text-amber-900 dark:text-amber-200 transition-all cursor-pointer group"
-                title="تعديل بيانات حساب المدير (الاسم، اسم المستخدم، كلمة المرور، الهاتف)"
+                className="flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 dark:bg-amber-500/15 dark:hover:bg-amber-500/25 border border-amber-300 dark:border-amber-500/30 text-[12px] text-amber-900 dark:text-amber-200 transition-all cursor-pointer group leading-tight"
+                title={`حساب المدير: ${currentUser.fullName}`}
               >
-                <Shield className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-amber-600 dark:text-amber-400 group-hover:scale-105 transition-transform shrink-0" />
-                <span className="text-slate-900 dark:text-white font-bold hidden md:inline max-w-[115px] truncate">
+                <Shield className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
+                <span className="text-slate-900 dark:text-white font-bold hidden 2xl:inline max-w-[110px] truncate">
                   {currentUser.fullName}
                 </span>
-                <span className="text-[10px] text-amber-800 dark:text-amber-300 bg-amber-200/70 dark:bg-amber-500/20 px-1.5 py-0.2 rounded border border-amber-300 dark:border-amber-500/30 shrink-0 font-bold">
+                <span className="text-amber-800 dark:text-amber-200 font-bold shrink-0">
                   حسابي
                 </span>
               </button>
             ) : isSupervisor ? (
-              <div className="flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-lg bg-indigo-50 dark:bg-indigo-500/15 border border-indigo-200 dark:border-indigo-500/30 text-xs">
-                <ShieldCheck className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
-                <span className="text-slate-900 dark:text-white font-bold hidden md:inline max-w-[115px] truncate">
+              <div
+                className="flex items-center gap-1 px-2 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-500/15 border border-indigo-200 dark:border-indigo-500/30 text-[12px] leading-tight"
+                title={currentUser.fullName}
+              >
+                <ShieldCheck className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                <span className="text-slate-900 dark:text-white font-bold hidden 2xl:inline max-w-[100px] truncate">
                   {currentUser.fullName}
                 </span>
-                <span className="text-[10px] text-indigo-800 dark:text-indigo-300 font-bold shrink-0">
+                <span className="text-indigo-800 dark:text-indigo-300 font-bold shrink-0">
                   مسؤول الصيانات
                 </span>
               </div>
             ) : (
-              <div className="flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800/80 border border-slate-300 dark:border-slate-700/70 text-xs">
-                <Wrench className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                <span className="text-slate-900 dark:text-white font-bold hidden sm:inline max-w-[120px] truncate">
+              <div className="flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-800/80 border border-slate-300 dark:border-slate-700/70 text-[12px] leading-tight">
+                <Wrench className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                <span className="text-slate-900 dark:text-white font-bold hidden sm:inline max-w-[110px] truncate">
                   {currentUser.fullName}
                 </span>
               </div>
@@ -306,7 +513,7 @@ export const Navbar: React.FC<Props> = ({
             <button
               type="button"
               onClick={onLogout}
-              className="flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 dark:bg-red-500/10 dark:hover:bg-red-500/20 border border-rose-200 dark:border-red-500/20 text-rose-700 dark:text-red-300 hover:text-rose-900 dark:hover:text-red-200 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap"
+              className="flex items-center gap-1 px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 dark:bg-red-500/10 dark:hover:bg-red-500/20 border border-rose-200 dark:border-red-500/20 text-rose-700 dark:text-red-300 hover:text-rose-900 dark:hover:text-red-200 text-[12px] font-bold transition-colors cursor-pointer whitespace-nowrap leading-tight"
               title="تسجيل الخروج"
             >
               <LogOut className="w-3.5 h-3.5 shrink-0" />
@@ -315,206 +522,17 @@ export const Navbar: React.FC<Props> = ({
           </div>
         </div>
 
-        {/* Tier 2 (Desktop / Tablet): Dedicated Full-Width Navigation Strip that Never Overflows */}
+        {/* Tablet / Narrow Desktop Navigation Strip (sm to <lg only: 640px-1023px) */}
         {isStaff && visibleTabsCount > 0 && (
-          <div className="hidden sm:flex items-center justify-between gap-2 border-t border-slate-200/80 dark:border-slate-800/80 py-1.5 min-w-0">
-            <nav
-              aria-label="التنقل الرئيسي"
-              className="flex items-center flex-wrap gap-1 min-w-0 flex-1 text-xs"
-            >
-              {perms.canDispatchTasks && (
-                <button
-                  type="button"
-                  onClick={() => handleSelectPage('dispatch')}
-                  className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg font-bold transition-all whitespace-nowrap cursor-pointer ${
-                    currentPage === 'dispatch'
-                      ? 'bg-blue-600 text-white shadow-sm'
-                      : 'text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800/80'
-                  }`}
-                >
-                  <Send className="w-3.5 h-3.5 shrink-0" />
-                  <span>إرسال المهام</span>
-                </button>
-              )}
-
-              {perms.canUseTaskBoard && (
-                <button
-                  type="button"
-                  onClick={() => handleSelectPage('task_board')}
-                  className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg font-bold transition-all whitespace-nowrap cursor-pointer ${
-                    currentPage === 'task_board'
-                      ? 'bg-indigo-600 text-white shadow-sm'
-                      : 'text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800/80'
-                  }`}
-                >
-                  <ClipboardList
-                    className={`w-3.5 h-3.5 shrink-0 ${
-                      currentPage === 'task_board'
-                        ? 'text-white'
-                        : 'text-indigo-600 dark:text-indigo-400'
-                    }`}
-                  />
-                  <span>لوحة المهام</span>
-                  {readyTasksCount > 0 && (
-                    <span
-                      className={`px-1.5 py-0.2 rounded-full text-[10px] font-black tabular-nums ${
-                        currentPage === 'task_board'
-                          ? 'bg-white text-indigo-700'
-                          : 'bg-indigo-600 text-white'
-                      }`}
-                    >
-                      {readyTasksCount}
-                    </span>
-                  )}
-                </button>
-              )}
-
-              {perms.canMonitorTasks && (
-                <button
-                  type="button"
-                  onClick={() => handleSelectPage('monitoring')}
-                  className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg font-bold transition-all whitespace-nowrap cursor-pointer ${
-                    currentPage === 'monitoring'
-                      ? 'bg-blue-600 text-white shadow-sm'
-                      : 'text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800/80'
-                  }`}
-                >
-                  <Activity
-                    className={`w-3.5 h-3.5 shrink-0 ${
-                      currentPage === 'monitoring'
-                        ? 'text-amber-200'
-                        : 'text-amber-600 dark:text-amber-400'
-                    }`}
-                  />
-                  <span>المتابعة</span>
-                  {(pendingCount > 0 || inProgressCount > 0) && (
-                    <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-amber-500 text-slate-950 font-black tabular-nums">
-                      {pendingCount + inProgressCount}
-                    </span>
-                  )}
-                </button>
-              )}
-
-              {perms.canViewEvaluation && (
-                <button
-                  type="button"
-                  onClick={() => handleSelectPage('evaluation')}
-                  className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg font-bold transition-all whitespace-nowrap cursor-pointer ${
-                    currentPage === 'evaluation'
-                      ? 'bg-blue-600 text-white shadow-sm'
-                      : 'text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800/80'
-                  }`}
-                >
-                  <Trophy
-                    className={`w-3.5 h-3.5 shrink-0 ${
-                      currentPage === 'evaluation'
-                        ? 'text-amber-200'
-                        : 'text-amber-600 dark:text-amber-400'
-                    }`}
-                  />
-                  <span>التقييم</span>
-                </button>
-              )}
-
-              {perms.canAccessWarehouse && (
-                <button
-                  type="button"
-                  onClick={() => handleSelectPage('warehouse')}
-                  className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg font-bold transition-all whitespace-nowrap cursor-pointer ${
-                    currentPage === 'warehouse'
-                      ? 'bg-blue-600 text-white shadow-sm'
-                      : 'text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800/80'
-                  }`}
-                >
-                  <Package
-                    className={`w-3.5 h-3.5 shrink-0 ${
-                      currentPage === 'warehouse'
-                        ? 'text-white'
-                        : 'text-indigo-600 dark:text-indigo-400'
-                    }`}
-                  />
-                  <span>المخزن</span>
-                </button>
-              )}
-
-              {perms.canViewLocations && (
-                <button
-                  type="button"
-                  onClick={() => handleSelectPage('technician_locations')}
-                  className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg font-bold transition-all whitespace-nowrap cursor-pointer ${
-                    currentPage === 'technician_locations'
-                      ? 'bg-blue-600 text-white shadow-sm'
-                      : 'text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800/80'
-                  }`}
-                >
-                  <MapPin
-                    className={`w-3.5 h-3.5 shrink-0 ${
-                      currentPage === 'technician_locations'
-                        ? 'text-white'
-                        : 'text-emerald-600 dark:text-emerald-400'
-                    }`}
-                  />
-                  <span>موقع الفنيين</span>
-                </button>
-              )}
-
-              {perms.canViewArchive && (
-                <button
-                  type="button"
-                  onClick={() => handleSelectPage('archive')}
-                  className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg font-bold transition-all whitespace-nowrap cursor-pointer ${
-                    currentPage === 'archive'
-                      ? 'bg-blue-600 text-white shadow-sm'
-                      : 'text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800/80'
-                  }`}
-                >
-                  <Archive className="w-3.5 h-3.5 shrink-0" />
-                  <span className="xl:hidden">الأرشيف</span>
-                  <span className="hidden xl:inline">السجل والأرشيف</span>
-                </button>
-              )}
-            </nav>
-
-            {/* Desktop Settings Dropdown Trigger */}
-            {hasSettingsItems && (
-              <div className="relative shrink-0 border-s border-slate-200 dark:border-slate-800 ps-2">
-                <button
-                  type="button"
-                  onClick={() => setSettingsOpen((prev) => !prev)}
-                  aria-expanded={settingsOpen}
-                  className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all whitespace-nowrap cursor-pointer ${
-                    settingsOpen
-                      ? 'bg-slate-900 dark:bg-slate-800 text-white shadow-sm'
-                      : 'bg-slate-100 dark:bg-slate-800/70 text-slate-700 dark:text-slate-200 hover:text-slate-950 dark:hover:text-white hover:bg-slate-200/80 dark:hover:bg-slate-800 border border-slate-200/80 dark:border-slate-700/70'
-                  }`}
-                  title="الإعدادات والإدارة"
-                >
-                  <Settings
-                    className={`w-3.5 h-3.5 transition-transform duration-200 ${
-                      settingsOpen
-                        ? 'rotate-45 text-amber-400'
-                        : 'text-indigo-600 dark:text-indigo-400'
-                    }`}
-                  />
-                  <span>الإعدادات</span>
-                  <ChevronDown
-                    className={`w-3.5 h-3.5 transition-transform duration-200 ${
-                      settingsOpen ? 'rotate-180' : ''
-                    }`}
-                  />
-                </button>
-
-                {settingsOpen && (
-                  <div className="absolute top-full left-0 mt-2 w-72 max-w-[calc(100vw-1.5rem)] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl p-2.5 z-50 animate-in fade-in zoom-in-95 duration-150">
-                    {renderSettingsMenuItems()}
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
+          <nav
+            aria-label="التنقل"
+            className="hidden sm:flex lg:hidden items-center flex-wrap gap-1 border-t border-slate-200/80 dark:border-slate-800/80 py-1 min-w-0"
+          >
+            {renderDesktopNavItems(false)}
+          </nav>
         )}
 
-        {/* Mobile Sub-Navigation Grid for Manager & Supervisor */}
+        {/* Mobile Sub-Navigation Grid */}
         {isStaff && visibleTabsCount > 0 && (
           <div
             className={`grid ${mobileGridClass} gap-0.5 sm:hidden border-t border-slate-200 dark:border-slate-800/80 py-1.5 text-[10px] w-full`}

@@ -42,15 +42,15 @@ export const ThemeToggleButton: React.FC<Props> = ({
       onClick={onToggle}
       aria-label={`تبديل إلى ${nextLabel}`}
       title={`التبديل إلى ${nextLabel}`}
-      className="flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all border bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-300 dark:bg-slate-800/90 dark:hover:bg-slate-700 dark:text-slate-100 dark:border-slate-700 cursor-pointer shrink-0"
+      className="flex items-center gap-1 px-2 py-1 rounded-lg text-[12px] font-bold transition-all border bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-300 dark:bg-slate-800/90 dark:hover:bg-slate-700 dark:text-slate-100 dark:border-slate-700 cursor-pointer shrink-0 leading-tight"
     >
       {isDark ? (
-        <Sun className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-amber-400 shrink-0" />
+        <Sun className="w-3.5 h-3.5 text-amber-400 shrink-0" />
       ) : (
-        <Moon className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-indigo-600 shrink-0" />
+        <Moon className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
       )}
       <span className="hidden min-[420px]:inline lg:hidden whitespace-nowrap">{shortLabel}</span>
-      <span className="hidden lg:inline whitespace-nowrap">{nextLabel}</span>
+      <span className="hidden 2xl:inline whitespace-nowrap">{shortLabel}</span>
     </button>
   );
 };

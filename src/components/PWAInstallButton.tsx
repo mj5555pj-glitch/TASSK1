@@ -45,7 +45,7 @@ export const PWAInstallButton: React.FC<Props> = ({ variant = 'navbar' }) => {
       <button
         type="button"
         onClick={handleInstallClick}
-        className={`flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-1.5 rounded-lg text-xs font-bold transition-all shadow-sm ${
+        className={`flex items-center gap-1 px-2 py-1 rounded-lg text-[12px] font-bold transition-all shadow-sm shrink-0 leading-tight cursor-pointer ${
           variant === 'navbar'
             ? 'bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white shadow-blue-500/20'
             : 'bg-white hover:bg-slate-100 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700'
@@ -54,7 +54,7 @@ export const PWAInstallButton: React.FC<Props> = ({ variant = 'navbar' }) => {
       >
         <Download className={`w-3.5 h-3.5 shrink-0 ${variant === 'navbar' ? 'text-blue-200' : 'text-blue-600 dark:text-blue-400'}`} />
         <span className="hidden min-[420px]:inline lg:hidden whitespace-nowrap">تثبيت</span>
-        <span className="hidden lg:inline whitespace-nowrap">تثبيت التطبيق</span>
+        <span className="hidden xl:inline whitespace-nowrap">تثبيت</span>
       </button>
 
       {/* Success notification */}

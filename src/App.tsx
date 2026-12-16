@@ -613,6 +613,7 @@ export default function App() {
       assignedToName: taskData.assignedToName,
       collectionAmount: taskData.collectionAmount,
       createdBy: currentUser.fullName,
+      createdByRole: currentUser.role,
       initialStatus: isBoard ? 'ready' : 'pending',
       deductionExempt: hasEarlierActiveTask,
       deductionExemptReason: hasEarlierActiveTask
@@ -666,6 +667,8 @@ export default function App() {
       taskId: task.id,
       assignedToId,
       assignedToName,
+      dispatchedBy: currentUser?.fullName || 'المدير',
+      dispatchedByRole: currentUser?.role,
       deductionExempt: hasEarlierActiveTask,
       deductionExemptReason: hasEarlierActiveTask
         ? 'مهمة إضافية — يُطبق الخصم على المهمة الأولى فقط'
@@ -895,6 +898,8 @@ export default function App() {
 
     await resendExistingTaskInFirebase(task, {
       ...overrides,
+      dispatchedBy: currentUser?.fullName || 'المدير',
+      dispatchedByRole: currentUser?.role,
       deductionExempt: hasEarlierActiveTask,
       deductionExemptReason: hasEarlierActiveTask
         ? 'مهمة إضافية — يُطبق الخصم على المهمة الأولى فقط'
@@ -940,6 +945,7 @@ export default function App() {
     await addTaskToFirebase({
       ...data,
       createdBy: currentUser?.fullName || 'المدير',
+      createdByRole: currentUser?.role,
       deductionExempt: hasEarlierActiveTask,
       deductionExemptReason: hasEarlierActiveTask
         ? 'مهمة إضافية — يُطبق الخصم على المهمة الأولى فقط'
@@ -1274,6 +1280,7 @@ export default function App() {
               <MonitoringPage
                 tasks={tasks}
                 technicians={technicians}
+                allUsers={users}
                 materialUsages={materialUsages}
                 whatsappTemplate={whatsappTemplate}
                 onOpenWhatsAppTemplate={

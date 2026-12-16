@@ -21,6 +21,7 @@ import firebaseConfig from '../firebase-applet-config.json';
 import {
   MaintenanceTask,
   AllowedTaskType,
+  UserRole,
   DeductionSettings,
   DeductionRecord,
   DeductionReason,
@@ -196,6 +197,7 @@ export async function addTaskToFirebase(taskData: {
   assignedToId: string;
   assignedToName: string;
   createdBy: string;
+  createdByRole?: UserRole;
   initialStatus?: 'ready' | 'pending';
   deductionExempt?: boolean;
   deductionExemptReason?: string;
@@ -203,6 +205,7 @@ export async function addTaskToFirebase(taskData: {
   dispatchLocation?: GeoPointRecord | null;
 }): Promise<MaintenanceTask> {
   const now = new Date();
+  const nowIso = now.toISOString();
   const randomNum = Math.floor(1000 + Math.random() * 9000);
   const taskId = `tsk_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
   const isReadyBoard = taskData.initialStatus === 'ready';
@@ -219,7 +222,16 @@ export async function addTaskToFirebase(taskData: {
     assignedToId: isReadyBoard ? 'board' : taskData.assignedToId,
     assignedToName: isReadyBoard ? 'لوحة المهام (بانتظار التحديد)' : taskData.assignedToName,
     createdBy: taskData.createdBy,
-    createdAt: now.toISOString(),
+    ...(taskData.createdByRole ? { createdByRole: taskData.createdByRole } : {}),
+    dispatchedFromBoard: false,
+    ...(!isReadyBoard
+      ? {
+          dispatchedBy: taskData.createdBy,
+          ...(taskData.createdByRole ? { dispatchedByRole: taskData.createdByRole } : {}),
+          dispatchedAt: nowIso,
+        }
+      : {}),
+    createdAt: nowIso,
     acceptedAt: null,
     completedAt: null,
     durationSeconds: null,
@@ -256,6 +268,8 @@ export async function dispatchReadyTaskFromBoardInFirebase(params: {
   taskId: string;
   assignedToId: string;
   assignedToName: string;
+  dispatchedBy?: string;
+  dispatchedByRole?: UserRole;
   deductionExempt?: boolean;
   deductionExemptReason?: string;
   dispatchLocation?: GeoPointRecord | null;
@@ -272,6 +286,10 @@ export async function dispatchReadyTaskFromBoardInFirebase(params: {
       assignedToName: isBroadcast
         ? 'متاحة للكل (يمكن لأي فني نسبها لنفسه)'
         : params.assignedToName,
+      dispatchedFromBoard: true,
+      ...(params.dispatchedBy ? { dispatchedBy: params.dispatchedBy } : {}),
+      ...(params.dispatchedByRole ? { dispatchedByRole: params.dispatchedByRole } : {}),
+      dispatchedAt: nowIso,
       createdAt: nowIso,
       expiresAt: new Date(now.getTime() + SEVEN_DAYS_MS).toISOString(),
       lastBroadcastAt: nowIso,
@@ -678,6 +696,8 @@ export async function resendExistingTaskInFirebase(
     notes: string;
     assignedToId: string;
     assignedToName: string;
+    dispatchedBy?: string;
+    dispatchedByRole?: UserRole;
     deductionExempt?: boolean;
     deductionExemptReason?: string;
     collectionAmount?: number;
@@ -701,6 +721,9 @@ export async function resendExistingTaskInFirebase(
       notes: overrides.notes.trim(),
       assignedToId: overrides.assignedToId,
       assignedToName: overrides.assignedToName,
+      ...(overrides.dispatchedBy ? { dispatchedBy: overrides.dispatchedBy } : {}),
+      ...(overrides.dispatchedByRole ? { dispatchedByRole: overrides.dispatchedByRole } : {}),
+      dispatchedAt: nowIso,
       status: 'pending',
       createdAt: nowIso,
       lastBroadcastAt: nowIso,

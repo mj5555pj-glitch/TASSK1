@@ -65,6 +65,10 @@
     font-family: var(--font-mono);
     font-weight: 800;
   }
+
+  header, header * {
+    -webkit-text-stroke: 0px;
+  }
 }
 
 [class*="text-[9px]"] {

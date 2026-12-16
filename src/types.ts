@@ -52,6 +52,11 @@ export interface MaintenanceTask {
   assignedToId: string;
   assignedToName: string;
   createdBy: string;
+  createdByRole?: UserRole;
+  dispatchedFromBoard?: boolean;
+  dispatchedBy?: string;
+  dispatchedByRole?: UserRole;
+  dispatchedAt?: string | null;
   createdAt: string; // ISO string
   acceptedAt: string | null; // ISO string
   pausedAt?: string | null; // ISO string when paused
