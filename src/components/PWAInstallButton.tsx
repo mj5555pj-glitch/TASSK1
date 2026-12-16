@@ -53,8 +53,8 @@ export const PWAInstallButton: React.FC<Props> = ({ variant = 'navbar' }) => {
         title="تثبيت التطبيق على سطح المكتب للكمبيوتر والجوال"
       >
         <Download className={`w-3.5 h-3.5 shrink-0 ${variant === 'navbar' ? 'text-blue-200' : 'text-blue-600 dark:text-blue-400'}`} />
-        <span className="hidden xs:inline sm:hidden whitespace-nowrap">تثبيت</span>
-        <span className="hidden sm:inline whitespace-nowrap">تثبيت التطبيق</span>
+        <span className="hidden min-[420px]:inline lg:hidden whitespace-nowrap">تثبيت</span>
+        <span className="hidden lg:inline whitespace-nowrap">تثبيت التطبيق</span>
       </button>
 
       {/* Success notification */}

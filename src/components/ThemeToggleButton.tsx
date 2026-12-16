@@ -49,8 +49,8 @@ export const ThemeToggleButton: React.FC<Props> = ({
       ) : (
         <Moon className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-indigo-600 shrink-0" />
       )}
-      <span className="hidden min-[420px]:inline sm:hidden whitespace-nowrap">{shortLabel}</span>
-      <span className="hidden sm:inline whitespace-nowrap">{nextLabel}</span>
+      <span className="hidden min-[420px]:inline lg:hidden whitespace-nowrap">{shortLabel}</span>
+      <span className="hidden lg:inline whitespace-nowrap">{nextLabel}</span>
     </button>
   );
 };
