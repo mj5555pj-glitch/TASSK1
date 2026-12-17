@@ -31,6 +31,7 @@ import {
   MaterialUsageRecord,
   MaterialBillingType,
   MaterialTransferRecord,
+  WarehouseMaterialRequest,
   GeoPointRecord,
   TechnicianLocationLog,
 } from './types';
@@ -1948,6 +1949,349 @@ export async function recordTechnicianLocationEventInFirebase(params: {
     console.warn('Could not persist location log:', error);
   }
 }
+
+// ============================================================================
+// Task Warehouse Material Requests (Technician -> Maintenance Supervisor -> Manager -> Technician Debt)
+// ============================================================================
+
+const MATERIAL_REQUESTS_COLLECTION = 'material_requests';
+
+export function subscribeToMaterialRequests(
+  onUpdate: (requests: WarehouseMaterialRequest[]) => void
+): Unsubscribe {
+  const ref = collection(db, MATERIAL_REQUESTS_COLLECTION);
+  const q = query(ref, orderBy('createdAt', 'desc'), limit(300));
+
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list: WarehouseMaterialRequest[] = [];
+      snapshot.forEach((docSnap) => {
+        const data = docSnap.data() as WarehouseMaterialRequest;
+        list.push({ ...data, id: docSnap.id });
+      });
+      onUpdate(list);
+    },
+    (error) => {
+      console.error('Firestore material_requests onSnapshot error:', error);
+      handleFirestoreError(error, OperationType.LIST, MATERIAL_REQUESTS_COLLECTION);
+    }
+  );
+}
+
+export async function createMaterialRequestInFirebase(params: {
+  task: MaintenanceTask;
+  technician: { id: string; fullName: string };
+  materialId?: string;
+  materialName: string;
+  unit: string;
+  quantity: number;
+  disbursementPrice: number;
+  note?: string;
+}): Promise<WarehouseMaterialRequest> {
+  const cleanName = params.materialName.trim().slice(0, 150);
+  if (!cleanName) {
+    throw new Error('يرجى تحديد اسم الغرض المطلوب من المخزن.');
+  }
+
+  const qty = Number(params.quantity);
+  if (isNaN(qty) || qty <= 0) {
+    throw new Error('يرجى إدخال كمية صحيحة أكبر من صفر.');
+  }
+
+  const price = Math.max(0, Math.round(Number(params.disbursementPrice) || 0));
+  const cleanUnit = (params.unit || 'قطعة').trim().slice(0, 50) || 'قطعة';
+  const cleanNote = (params.note || '').trim().slice(0, 400);
+  const nowIso = new Date().toISOString();
+  const id = `mreq_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+
+  const payload: WarehouseMaterialRequest = {
+    id,
+    taskId: params.task.id.slice(0, 128),
+    taskNumber: (params.task.taskNumber || '').slice(0, 50),
+    subscriberName: (params.task.subscriberName || '').slice(0, 120),
+    technicianId: params.technician.id.slice(0, 128),
+    technicianName: params.technician.fullName.slice(0, 120),
+    ...(params.materialId ? { materialId: params.materialId.slice(0, 128) } : {}),
+    materialName: cleanName,
+    unit: cleanUnit,
+    quantity: Number(qty.toFixed(3)),
+    disbursementPrice: price,
+    note: cleanNote,
+    status: 'pending_supervisor',
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+
+  try {
+    await setDoc(doc(db, MATERIAL_REQUESTS_COLLECTION, id), payload);
+    return payload;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `${MATERIAL_REQUESTS_COLLECTION}/${id}`);
+    throw error;
+  }
+}
+
+export async function reviewMaterialRequestBySupervisorInFirebase(params: {
+  requestId: string;
+  supervisor: { id: string; fullName: string };
+  approve: boolean;
+  note?: string;
+}): Promise<void> {
+  const reqRef = doc(db, MATERIAL_REQUESTS_COLLECTION, params.requestId);
+  const nowIso = new Date().toISOString();
+  const cleanNote = (params.note || '').trim().slice(0, 400);
+
+  try {
+    await runTransaction(db, async (transaction) => {
+      const reqSnap = await transaction.get(reqRef);
+      if (!reqSnap.exists()) {
+        throw new Error('طلب المخزن غير موجود.');
+      }
+      const reqData = reqSnap.data() as WarehouseMaterialRequest;
+      if (reqData.status !== 'pending_supervisor') {
+        throw new Error('تمت معالجة هذا الطلب مسبقاً.');
+      }
+
+      transaction.update(reqRef, {
+        status: params.approve ? 'pending_manager' : 'rejected_supervisor',
+        supervisorReviewedById: params.supervisor.id.slice(0, 128),
+        supervisorReviewedBy: params.supervisor.fullName.slice(0, 120),
+        supervisorReviewedAt: nowIso,
+        supervisorNote: cleanNote,
+        updatedAt: nowIso,
+      });
+    });
+  } catch (error) {
+    if (error instanceof Error && (
+      error.message.includes('غير موجود') ||
+      error.message.includes('معالجة هذا الطلب')
+    )) {
+      throw error;
+    }
+    handleFirestoreError(error, OperationType.UPDATE, `${MATERIAL_REQUESTS_COLLECTION}/${params.requestId}`);
+    throw error;
+  }
+}
+
+export async function approveMaterialRequestByManagerTransaction(params: {
+  requestId: string;
+  manager: { id: string; fullName: string };
+  note?: string;
+}): Promise<void> {
+  const reqRef = doc(db, MATERIAL_REQUESTS_COLLECTION, params.requestId);
+  const usageId = `use_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+  const usageRef = doc(db, MATERIAL_USAGES_COLLECTION, usageId);
+  const transferId = `tr_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+  const transferRef = doc(db, MATERIAL_TRANSFERS_COLLECTION, transferId);
+  const nowIso = new Date().toISOString();
+  const cleanNote = (params.note || '').trim().slice(0, 400);
+
+  try {
+    await runTransaction(db, async (transaction) => {
+      const reqSnap = await transaction.get(reqRef);
+      if (!reqSnap.exists()) {
+        throw new Error('طلب المخزن غير موجود.');
+      }
+
+      const reqData = reqSnap.data() as WarehouseMaterialRequest;
+      if (reqData.status !== 'pending_manager') {
+        throw new Error(
+          reqData.status === 'pending_supervisor'
+            ? 'هذا الطلب لا يزال بانتظار موافقة مسؤول الصيانات أولاً.'
+            : 'تمت معالجة هذا الطلب مسبقاً.'
+        );
+      }
+
+      const userRef = doc(db, USERS_COLLECTION, reqData.technicianId);
+      const hasLinkedMaterial = !!reqData.materialId && reqData.materialId !== 'custom_request';
+      const matRef = hasLinkedMaterial ? doc(db, MATERIALS_COLLECTION, reqData.materialId!) : null;
+      const stockId = hasLinkedMaterial ? `${reqData.technicianId}_${reqData.materialId}` : null;
+      const stockRef = stockId ? doc(db, TECH_INVENTORY_COLLECTION, stockId) : null;
+
+      const [userSnap, matSnap, stockSnap] = await Promise.all([
+        transaction.get(userRef),
+        matRef ? transaction.get(matRef) : Promise.resolve(null),
+        stockRef ? transaction.get(stockRef) : Promise.resolve(null),
+      ]);
+
+      const qty = Number(reqData.quantity) || 1;
+      const totalAmount = Math.max(0, Math.round(Number(reqData.disbursementPrice) || 0));
+      let referenceUnitPrice = qty > 0 ? Math.round(totalAmount / qty) : totalAmount;
+
+      // Deduct from warehouse stock if linked to an existing warehouse item
+      if (matRef && matSnap && matSnap.exists()) {
+        const matData = matSnap.data() as MaterialItem;
+        const available = Number(matData.stockQuantity) || 0;
+        if (qty > available) {
+          throw new Error(
+            `الكمية المطلوبة (${qty} ${matData.unit}) أكبر من المتوفر بالمخزن حالياً (${available} ${matData.unit}).`
+          );
+        }
+        referenceUnitPrice = Number(matData.unitPrice) || referenceUnitPrice;
+
+        transaction.update(matRef, {
+          stockQuantity: Number((available - qty).toFixed(3)),
+          updatedAt: nowIso,
+        });
+
+        if (stockRef && stockId) {
+          if (stockSnap && stockSnap.exists()) {
+            const prevStock = stockSnap.data() as TechnicianMaterialStock;
+            transaction.update(stockRef, {
+              technicianName: reqData.technicianName,
+              materialName: matData.name,
+              unit: matData.unit,
+              unitPrice: matData.unitPrice,
+              totalReceived: Number(((Number(prevStock.totalReceived) || 0) + qty).toFixed(3)),
+              totalUsed: Number(((Number(prevStock.totalUsed) || 0) + qty).toFixed(3)),
+              updatedAt: nowIso,
+            });
+          } else {
+            const newStock: TechnicianMaterialStock = {
+              id: stockId,
+              technicianId: reqData.technicianId,
+              technicianName: reqData.technicianName,
+              materialId: matData.id,
+              materialName: matData.name,
+              unit: matData.unit,
+              unitPrice: matData.unitPrice,
+              quantity: 0,
+              totalReceived: Number(qty.toFixed(3)),
+              totalUsed: Number(qty.toFixed(3)),
+              updatedAt: nowIso,
+            };
+            transaction.set(stockRef, newStock);
+          }
+        }
+      }
+
+      const billingType: MaterialBillingType = totalAmount > 0 ? 'paid' : 'free';
+      const saleUnitPrice = totalAmount > 0 && qty > 0 ? Math.round(totalAmount / qty) : 0;
+      const combinedNote = [
+        reqData.note?.trim(),
+        `طلب من المهمة ${reqData.taskNumber} (موافقة مسؤول الصيانات والمدير)`,
+      ]
+        .filter(Boolean)
+        .join(' — ')
+        .slice(0, 300);
+
+      const newUsage: MaterialUsageRecord = {
+        id: usageId,
+        taskId: reqData.taskId,
+        taskNumber: reqData.taskNumber,
+        subscriberName: reqData.subscriberName,
+        technicianId: reqData.technicianId,
+        technicianName: reqData.technicianName,
+        materialId: reqData.materialId || 'custom_request',
+        materialName: reqData.materialName,
+        unit: reqData.unit,
+        quantity: Number(qty.toFixed(3)),
+        referenceUnitPrice,
+        billingType,
+        saleUnitPrice,
+        totalAmount,
+        isSettled: billingType === 'free' || totalAmount === 0,
+        settledAt: billingType === 'free' || totalAmount === 0 ? nowIso : null,
+        settledBy: '',
+        note: combinedNote,
+        createdAt: nowIso,
+      };
+      transaction.set(usageRef, newUsage);
+
+      // Record on technician's financial debt balance (ذمة الفني)
+      if (totalAmount > 0 && userSnap.exists()) {
+        const userData = userSnap.data() as import('./types').User;
+        const currentDebt =
+          typeof userData.materialDebtBalance === 'number' ? userData.materialDebtBalance : 0;
+        transaction.update(userRef, {
+          materialDebtBalance: Math.max(0, Math.round(currentDebt + totalAmount)),
+        });
+      }
+
+      // Log warehouse transfer audit entry
+      const transfer: MaterialTransferRecord = {
+        id: transferId,
+        type: 'issue_to_tech',
+        technicianId: reqData.technicianId,
+        technicianName: reqData.technicianName,
+        materialId: reqData.materialId || 'custom_request',
+        materialName: reqData.materialName,
+        unit: reqData.unit,
+        quantity: Number(qty.toFixed(3)),
+        performedBy: params.manager.fullName,
+        note: `صرف طلب المهمة ${reqData.taskNumber} بسعر ${totalAmount.toLocaleString('en-US')} د.ع (موافقة مسؤول الصيانات ثم المدير)`.slice(0, 300),
+        createdAt: nowIso,
+      };
+      transaction.set(transferRef, transfer);
+
+      // Mark request approved and link generated records
+      transaction.update(reqRef, {
+        status: 'approved',
+        managerReviewedById: params.manager.id.slice(0, 128),
+        managerReviewedBy: params.manager.fullName.slice(0, 120),
+        managerReviewedAt: nowIso,
+        managerNote: cleanNote,
+        usageRecordId: usageId,
+        transferRecordId: transferId,
+        updatedAt: nowIso,
+      });
+    });
+  } catch (error) {
+    if (error instanceof Error && (
+      error.message.includes('غير موجود') ||
+      error.message.includes('بانتظار موافقة') ||
+      error.message.includes('معالجة هذا الطلب') ||
+      error.message.includes('أكبر من المتوفر')
+    )) {
+      throw error;
+    }
+    handleFirestoreError(error, OperationType.WRITE, `${MATERIAL_REQUESTS_COLLECTION}/${params.requestId}`);
+    throw error;
+  }
+}
+
+export async function rejectMaterialRequestByManagerInFirebase(params: {
+  requestId: string;
+  manager: { id: string; fullName: string };
+  note?: string;
+}): Promise<void> {
+  const reqRef = doc(db, MATERIAL_REQUESTS_COLLECTION, params.requestId);
+  const nowIso = new Date().toISOString();
+  const cleanNote = (params.note || '').trim().slice(0, 400);
+
+  try {
+    await runTransaction(db, async (transaction) => {
+      const reqSnap = await transaction.get(reqRef);
+      if (!reqSnap.exists()) {
+        throw new Error('طلب المخزن غير موجود.');
+      }
+      const reqData = reqSnap.data() as WarehouseMaterialRequest;
+      if (reqData.status !== 'pending_manager') {
+        throw new Error('تمت معالجة هذا الطلب مسبقاً.');
+      }
+
+      transaction.update(reqRef, {
+        status: 'rejected_manager',
+        managerReviewedById: params.manager.id.slice(0, 128),
+        managerReviewedBy: params.manager.fullName.slice(0, 120),
+        managerReviewedAt: nowIso,
+        managerNote: cleanNote,
+        updatedAt: nowIso,
+      });
+    });
+  } catch (error) {
+    if (error instanceof Error && (
+      error.message.includes('غير موجود') ||
+      error.message.includes('معالجة هذا الطلب')
+    )) {
+      throw error;
+    }
+    handleFirestoreError(error, OperationType.UPDATE, `${MATERIAL_REQUESTS_COLLECTION}/${params.requestId}`);
+    throw error;
+  }
+}
+
 
 
 

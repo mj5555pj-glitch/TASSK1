@@ -7,6 +7,9 @@ import {
   TechnicianMaterialStock,
   MaterialUsageRecord,
   MaterialBillingType,
+  MaterialItem,
+  WarehouseMaterialRequest,
+  MaterialRequestStatus,
 } from '../types';
 import { 
   formatArabicDateTime, 
@@ -49,6 +52,7 @@ import {
   ChevronUp,
   XCircle,
   Package,
+  PackagePlus,
   Coins,
   Ban,
   AlertCircle,
@@ -65,6 +69,8 @@ interface Props {
   deductionRecords?: DeductionRecord[];
   technicianStocks?: TechnicianMaterialStock[];
   materialUsages?: MaterialUsageRecord[];
+  materials?: MaterialItem[];
+  materialRequests?: WarehouseMaterialRequest[];
   onAcceptTask: (taskId: string) => Promise<void>;
   onPauseTask: (task: MaintenanceTask, pauseReason?: string) => Promise<void>;
   onSuspendTask: (task: MaintenanceTask, suspendReason?: string) => Promise<void>;
@@ -79,6 +85,15 @@ interface Props {
     totalAmountIqd: number;
     note?: string;
   }) => Promise<void>;
+  onCreateMaterialRequest?: (params: {
+    task: MaintenanceTask;
+    materialId?: string;
+    materialName: string;
+    unit: string;
+    quantity: number;
+    disbursementPrice: number;
+    note?: string;
+  }) => Promise<void>;
   onRefreshLocation?: () => Promise<void>;
 }
 
@@ -91,6 +106,8 @@ export const TechnicianView: React.FC<Props> = ({
   deductionRecords = [],
   technicianStocks = [],
   materialUsages = [],
+  materials = [],
+  materialRequests = [],
   onAcceptTask,
   onPauseTask,
   onSuspendTask,
@@ -98,6 +115,7 @@ export const TechnicianView: React.FC<Props> = ({
   onRejectTask,
   onCompleteTask,
   onConsumeMaterialOnTask,
+  onCreateMaterialRequest,
   onRefreshLocation,
 }) => {
   const [activeTab, setActiveTab] = useState<'broadcast' | 'pending' | 'in_progress' | 'paused' | 'suspended' | 'rejected' | 'completed' | 'all'>('broadcast');
@@ -120,6 +138,15 @@ export const TechnicianView: React.FC<Props> = ({
   const [consumeAmountIqd, setConsumeAmountIqd] = useState('0');
   const [consumeNote, setConsumeNote] = useState('');
   const [consumeError, setConsumeError] = useState<string | null>(null);
+  const [requestingTaskId, setRequestingTaskId] = useState<string | null>(null);
+  const [reqMaterialId, setReqMaterialId] = useState<string>('');
+  const [reqCustomName, setReqCustomName] = useState<string>('');
+  const [reqUnit, setReqUnit] = useState<string>('قطعة');
+  const [reqQty, setReqQty] = useState<string>('1');
+  const [reqPriceIqd, setReqPriceIqd] = useState<string>('');
+  const [reqNote, setReqNote] = useState<string>('');
+  const [reqError, setReqError] = useState<string | null>(null);
+  const [reqSuccessMsg, setReqSuccessMsg] = useState<string | null>(null);
   const [currentTime, setCurrentTime] = useState(Date.now());
   const [actionLoading, setActionLoading] = useState(false);
   const [refreshingLocation, setRefreshingLocation] = useState(false);
@@ -356,8 +383,150 @@ export const TechnicianView: React.FC<Props> = ({
     0
   );
   const myTotalFinancialDebt = myMaterialDebt + myTaskCollectionDebt;
+  const myMaterialRequests = materialRequests.filter((r) => r.technicianId === technician.id);
+  const myPendingMaterialRequestsCount = myMaterialRequests.filter(
+    (r) => r.status === 'pending_supervisor' || r.status === 'pending_manager'
+  ).length;
+
+  const getMaterialRequestStatusInfo = (status: MaterialRequestStatus) => {
+    switch (status) {
+      case 'pending_supervisor':
+        return {
+          label: 'بانتظار موافقة مسؤول الصيانات',
+          badgeClass: 'bg-amber-100 dark:bg-amber-500/20 text-amber-800 dark:text-amber-300',
+        };
+      case 'pending_manager':
+        return {
+          label: 'وافق مسؤول الصيانات · بانتظار المدير',
+          badgeClass: 'bg-indigo-100 dark:bg-indigo-500/20 text-indigo-800 dark:text-indigo-300',
+        };
+      case 'approved':
+        return {
+          label: 'تمت الموافقة (سُجل بذمتك)',
+          badgeClass: 'bg-emerald-100 dark:bg-emerald-500/20 text-emerald-800 dark:text-emerald-300',
+        };
+      case 'rejected_supervisor':
+        return {
+          label: 'مرفوض من مسؤول الصيانات',
+          badgeClass: 'bg-rose-100 dark:bg-rose-500/20 text-rose-800 dark:text-rose-300',
+        };
+      case 'rejected_manager':
+        return {
+          label: 'مرفوض من المدير',
+          badgeClass: 'bg-rose-100 dark:bg-rose-500/20 text-rose-800 dark:text-rose-300',
+        };
+    }
+  };
+
+  const handleStartMaterialRequest = (taskId: string) => {
+    setRequestingTaskId(taskId);
+    setConsumingTaskId(null);
+    setCompletingTaskId(null);
+    setPausingTaskId(null);
+    setSuspendingTaskId(null);
+    setRejectingTaskId(null);
+    setReqError(null);
+    setReqNote('');
+    setReqQty('1');
+
+    const firstMat = materials.find((m) => m.stockQuantity > 0) || materials[0];
+    if (firstMat) {
+      setReqMaterialId(firstMat.id);
+      setReqCustomName('');
+      setReqUnit(firstMat.unit || 'قطعة');
+      setReqPriceIqd(String(Math.round(firstMat.unitPrice || 0)));
+    } else {
+      setReqMaterialId('__custom__');
+      setReqCustomName('');
+      setReqUnit('قطعة');
+      setReqPriceIqd('');
+    }
+  };
+
+  const handleSelectRequestMaterial = (value: string) => {
+    setReqMaterialId(value);
+    setReqError(null);
+    if (value === '__custom__') {
+      setReqUnit('قطعة');
+      return;
+    }
+    const found = materials.find((m) => m.id === value);
+    const qtyNum = Math.max(0, Number(reqQty) || 1);
+    if (found) {
+      setReqUnit(found.unit || 'قطعة');
+      setReqPriceIqd(String(Math.round((found.unitPrice || 0) * qtyNum)));
+    }
+  };
+
+  const handleChangeRequestQty = (val: string) => {
+    setReqQty(val);
+    setReqError(null);
+    if (reqMaterialId && reqMaterialId !== '__custom__') {
+      const found = materials.find((m) => m.id === reqMaterialId);
+      const qtyNum = Number(val);
+      if (found && !isNaN(qtyNum) && qtyNum > 0) {
+        setReqPriceIqd(String(Math.round((found.unitPrice || 0) * qtyNum)));
+      }
+    }
+  };
+
+  const handleConfirmMaterialRequest = async (task: MaintenanceTask) => {
+    if (!onCreateMaterialRequest) return;
+    setReqError(null);
+
+    const isCustom = !reqMaterialId || reqMaterialId === '__custom__';
+    const selectedMat = isCustom ? undefined : materials.find((m) => m.id === reqMaterialId);
+    const finalName = isCustom ? reqCustomName.trim() : (selectedMat?.name || '').trim();
+    const finalUnit = isCustom ? (reqUnit.trim() || 'قطعة') : (selectedMat?.unit || 'قطعة');
+
+    if (!finalName) {
+      setReqError('يرجى اختيار غرض من المخزن أو كتابة اسم الغرض المطلوب.');
+      return;
+    }
+
+    const qtyNum = Number(reqQty);
+    if (isNaN(qtyNum) || qtyNum <= 0) {
+      setReqError('يرجى إدخال كمية صحيحة أكبر من صفر.');
+      return;
+    }
+
+    if (reqPriceIqd.trim() === '') {
+      setReqError('يرجى كتابة سعر الصرف بالدينار العراقي (أو 0 إذا كان مجانياً).');
+      return;
+    }
+
+    const priceNum = Number(reqPriceIqd);
+    if (isNaN(priceNum) || priceNum < 0) {
+      setReqError('يجب أن يكون سعر الصرف رقماً صحيحاً غير سالب.');
+      return;
+    }
+
+    try {
+      setActionLoading(true);
+      await onCreateMaterialRequest({
+        task,
+        materialId: selectedMat?.id,
+        materialName: finalName,
+        unit: finalUnit,
+        quantity: qtyNum,
+        disbursementPrice: Math.round(priceNum),
+        note: reqNote.trim(),
+      });
+      setRequestingTaskId(null);
+      setReqCustomName('');
+      setReqNote('');
+      setReqError(null);
+      setReqSuccessMsg(`تم إرسال طلب "${finalName}" إلى مسؤول الصيانات للموافقة ثم تحويله للمدير.`);
+      window.setTimeout(() => setReqSuccessMsg(null), 5000);
+    } catch (err) {
+      setReqError(err instanceof Error ? err.message : 'تعذر إرسال طلب المخزن.');
+    } finally {
+      setActionLoading(false);
+    }
+  };
 
   const handleStartConsumeMaterial = (taskId: string) => {
+    setRequestingTaskId(null);
     setConsumingTaskId(taskId);
     setCompletingTaskId(null);
     setPausingTaskId(null);
@@ -756,6 +925,11 @@ export const TechnicianView: React.FC<Props> = ({
                     {myUnsettledCollectionTasks.length} مهمة تحصيل غير مصفرة
                   </span>
                 )}
+                {myPendingMaterialRequestsCount > 0 && (
+                  <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-blue-50 dark:bg-blue-500/15 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-500/30">
+                    {myPendingMaterialRequestsCount} طلب مخزن قيد الموافقة
+                  </span>
+                )}
               </div>
               <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
                 مبالغ التحصيل من المشتركين وقيمة المواد المباعة تبقى في ذمتك حتى تصفيرها من المدير
@@ -934,9 +1108,54 @@ export const TechnicianView: React.FC<Props> = ({
                 </div>
               </div>
             )}
+
+            {/* طلبات المخزن المقدمة من الفني وحالة الموافقة */}
+            {myMaterialRequests.length > 0 && (
+              <div className="space-y-2">
+                <div className="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+                  <PackagePlus className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                  <span>طلبات المخزن المقدمة من مهامك ({myMaterialRequests.length}):</span>
+                </div>
+                <div className="space-y-1.5 max-h-52 overflow-y-auto">
+                  {myMaterialRequests.slice(0, 20).map((req) => {
+                    const stInfo = getMaterialRequestStatusInfo(req.status);
+                    return (
+                      <div
+                        key={req.id}
+                        className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs"
+                      >
+                        <div>
+                          <span className="font-bold text-slate-900 dark:text-white">
+                            {req.materialName} ({formatQuantity(req.quantity)} {req.unit})
+                          </span>
+                          <span className="text-slate-500 mx-1.5">·</span>
+                          <span className="font-mono text-blue-600 dark:text-blue-400" dir="ltr">
+                            {req.taskNumber}
+                          </span>
+                          <span className="text-slate-500 mx-1.5">·</span>
+                          <span className="font-mono font-bold text-emerald-700 dark:text-emerald-400" dir="ltr">
+                            {req.disbursementPrice > 0 ? formatIQD(req.disbursementPrice) : 'مجاني'}
+                          </span>
+                        </div>
+                        <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${stInfo.badgeClass}`}>
+                          {stInfo.label}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
         )}
       </div>
+
+      {reqSuccessMsg && (
+        <div className="p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-500/40 text-emerald-800 dark:text-emerald-300 text-xs sm:text-sm font-bold flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4 shrink-0" />
+          <span>{reqSuccessMsg}</span>
+        </div>
+      )}
 
       {/* بطاقة جديدة في حساب الفني للمهام المرسلة للكل */}
       <div className="bg-white dark:bg-slate-900 border-2 border-emerald-300 dark:border-emerald-500/40 rounded-2xl p-4 sm:p-5 shadow-sm dark:shadow-xl space-y-3.5">
@@ -1624,6 +1843,44 @@ export const TechnicianView: React.FC<Props> = ({
                     );
                   })()}
 
+                  {/* طلبات المخزن المرتبطة بهذه المهمة */}
+                  {(() => {
+                    const taskReqs = materialRequests.filter((r) => r.taskId === task.id);
+                    if (taskReqs.length === 0) return null;
+                    return (
+                      <div className="mt-2 p-2.5 rounded-xl bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-500/30 text-xs space-y-1.5">
+                        <span className="font-bold text-amber-900 dark:text-amber-300 flex items-center gap-1.5">
+                          <PackagePlus className="w-3.5 h-3.5" />
+                          <span>طلبات المخزن لهذه المهمة ({taskReqs.length}):</span>
+                        </span>
+                        <div className="space-y-1">
+                          {taskReqs.map((req) => {
+                            const stInfo = getMaterialRequestStatusInfo(req.status);
+                            return (
+                              <div
+                                key={req.id}
+                                className="flex flex-wrap items-center justify-between gap-2 text-[11px] bg-white/80 dark:bg-slate-900/70 px-2.5 py-1.5 rounded-lg border border-amber-100 dark:border-amber-500/20"
+                              >
+                                <div className="min-w-0">
+                                  <span className="font-bold text-slate-900 dark:text-slate-100">
+                                    {req.materialName} × {formatQuantity(req.quantity)} {req.unit}
+                                  </span>
+                                  <span className="text-slate-400 mx-1">·</span>
+                                  <span className="font-mono font-bold text-emerald-700 dark:text-emerald-400" dir="ltr">
+                                    سعر الصرف: {req.disbursementPrice > 0 ? formatIQD(req.disbursementPrice) : 'مجاني'}
+                                  </span>
+                                </div>
+                                <span className={`px-2 py-0.5 rounded font-bold text-[10px] shrink-0 ${stInfo.badgeClass}`}>
+                                  {stInfo.label}
+                                </span>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })()}
+
                   {/* توثيق الأوقات: وقت الإرسال، وقت القبول، وقت الانتهاء، والوقت المستغرق */}
                   <div className="mt-3.5 pt-3 border-t border-slate-200 dark:border-slate-800/80 grid grid-cols-2 gap-2 text-[11px]">
                     <div>
@@ -1735,40 +1992,186 @@ export const TechnicianView: React.FC<Props> = ({
                           </button>
                         </div>
                       </div>
+                    ) : requestingTaskId === task.id ? (
+                      <div className="space-y-2.5 p-3 bg-amber-50 dark:bg-amber-950/25 border border-amber-300 dark:border-amber-500/40 rounded-xl">
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs font-bold text-amber-900 dark:text-amber-200 flex items-center gap-1.5">
+                            <PackagePlus className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+                            <span>تقديم طلب غرض من المخزن لهذه المهمة</span>
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                          <div className="sm:col-span-2">
+                            <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
+                              الغرض المطلوب من المخزن:
+                            </label>
+                            <select
+                              value={reqMaterialId}
+                              onChange={(e) => handleSelectRequestMaterial(e.target.value)}
+                              className="w-full p-2 bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-500/40 rounded-lg text-xs text-slate-900 dark:text-white"
+                            >
+                              {materials.map((m) => (
+                                <option key={m.id} value={m.id}>
+                                  {m.name} (متوفر: {formatQuantity(m.stockQuantity)} {m.unit} · {formatIQD(m.unitPrice)})
+                                </option>
+                              ))}
+                              <option value="__custom__">غرض آخر (كتابة يدوية)</option>
+                            </select>
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
+                              الكمية:
+                            </label>
+                            <input
+                              type="number"
+                              min="0.01"
+                              step="any"
+                              value={reqQty}
+                              onChange={(e) => handleChangeRequestQty(e.target.value)}
+                              dir="ltr"
+                              className="w-full p-2 bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-500/40 rounded-lg text-xs font-mono font-bold text-slate-900 dark:text-white"
+                            />
+                          </div>
+                        </div>
+
+                        {(!reqMaterialId || reqMaterialId === '__custom__') && (
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                            <div className="sm:col-span-2">
+                              <input
+                                type="text"
+                                maxLength={150}
+                                value={reqCustomName}
+                                onChange={(e) => setReqCustomName(e.target.value)}
+                                placeholder="اكتب اسم الغرض المطلوب..."
+                                className="w-full p-2 bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-500/40 rounded-lg text-xs text-slate-900 dark:text-white"
+                              />
+                            </div>
+                            <input
+                              type="text"
+                              maxLength={50}
+                              value={reqUnit}
+                              onChange={(e) => setReqUnit(e.target.value)}
+                              placeholder="الوحدة (قطعة / متر)"
+                              className="w-full p-2 bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-500/40 rounded-lg text-xs text-slate-900 dark:text-white"
+                            />
+                          </div>
+                        )}
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          <div>
+                            <label className="block text-[11px] font-bold text-emerald-800 dark:text-emerald-300 mb-1">
+                              سعر الصرف (د.ع) <span className="text-rose-500">*</span>:
+                            </label>
+                            <input
+                              type="number"
+                              min="0"
+                              step="250"
+                              value={reqPriceIqd}
+                              onChange={(e) => {
+                                setReqPriceIqd(e.target.value);
+                                setReqError(null);
+                              }}
+                              dir="ltr"
+                              placeholder="0"
+                              className="w-full p-2 bg-white dark:bg-slate-900 border border-emerald-300 dark:border-emerald-500/40 rounded-lg text-xs font-mono font-black text-emerald-700 dark:text-emerald-400"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
+                              ملاحظة (اختياري):
+                            </label>
+                            <input
+                              type="text"
+                              maxLength={400}
+                              value={reqNote}
+                              onChange={(e) => setReqNote(e.target.value)}
+                              placeholder="سبب الاحتياج أو تفاصيل..."
+                              className="w-full p-2 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-xs text-slate-900 dark:text-white"
+                            />
+                          </div>
+                        </div>
+
+                        <p className="text-[10px] text-slate-600 dark:text-slate-400">
+                          يُرسل الطلب لمسؤول الصيانات أولاً، وبعد موافقته يتحول للمدير وعند موافقة المدير يُسجّل الغرض في ذمتك.
+                        </p>
+
+                        {reqError && (
+                          <div className="text-[11px] text-rose-600 dark:text-rose-400 font-bold flex items-center gap-1">
+                            <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                            <span>{reqError}</span>
+                          </div>
+                        )}
+
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={actionLoading}
+                            onClick={() => handleConfirmMaterialRequest(task)}
+                            className="flex-1 py-2 bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold rounded-lg transition-colors flex items-center justify-center gap-1.5 disabled:opacity-50 cursor-pointer"
+                          >
+                            <PackagePlus className="w-3.5 h-3.5" />
+                            <span>إرسال الطلب لمسؤول الصيانات</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setRequestingTaskId(null);
+                              setReqError(null);
+                            }}
+                            className="px-3 py-2 bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 text-xs font-medium rounded-lg cursor-pointer"
+                          >
+                            إلغاء
+                          </button>
+                        </div>
+                      </div>
                     ) : (
-                      <div className="flex flex-col sm:flex-row gap-2">
-                        <button
-                          type="button"
-                          disabled={actionLoading}
-                          onClick={() => handleAccept(task.id)}
-                          className={`flex-1 py-2.5 px-4 text-white text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-2 shadow-lg disabled:opacity-50 ${
-                            task.assignedToId === 'all'
-                              ? 'bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 shadow-emerald-600/20 ring-1 ring-emerald-400/30'
-                              : 'bg-emerald-600 hover:bg-emerald-500 shadow-emerald-600/20'
-                          }`}
-                        >
-                          {task.assignedToId === 'all' || !task.assignedToId ? (
-                            <>
-                              <Zap className="w-4 h-4 text-amber-300" />
-                              <span>⚡ أخذ المهمة ونسبها لنفسي والبدء بها فوراً</span>
-                            </>
-                          ) : (
-                            <>
-                              <Play className="w-4 h-4" />
-                              <span>قبول المهمة وبدء التحرك الآن</span>
-                            </>
-                          )}
-                        </button>
-                        <button
-                          type="button"
-                          disabled={actionLoading}
-                          onClick={() => handleStartReject(task.id)}
-                          className="py-2.5 px-3 bg-rose-50 hover:bg-rose-600 dark:bg-rose-500/15 dark:hover:bg-rose-600 text-rose-700 dark:text-rose-300 hover:text-white border border-rose-200 dark:border-rose-500/30 text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-1.5 disabled:opacity-50 cursor-pointer shrink-0"
-                          title="رفض المهمة وإغلاقها مع كتابة السبب"
-                        >
-                          <XCircle className="w-4 h-4" />
-                          <span>رفض المهمة</span>
-                        </button>
+                      <div className="space-y-2">
+                        <div className="flex flex-col sm:flex-row gap-2">
+                          <button
+                            type="button"
+                            disabled={actionLoading}
+                            onClick={() => handleAccept(task.id)}
+                            className={`flex-1 py-2.5 px-4 text-white text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-2 shadow-lg disabled:opacity-50 ${
+                              task.assignedToId === 'all'
+                                ? 'bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 shadow-emerald-600/20 ring-1 ring-emerald-400/30'
+                                : 'bg-emerald-600 hover:bg-emerald-500 shadow-emerald-600/20'
+                            }`}
+                          >
+                            {task.assignedToId === 'all' || !task.assignedToId ? (
+                              <>
+                                <Zap className="w-4 h-4 text-amber-300" />
+                                <span>⚡ أخذ المهمة ونسبها لنفسي والبدء بها فوراً</span>
+                              </>
+                            ) : (
+                              <>
+                                <Play className="w-4 h-4" />
+                                <span>قبول المهمة وبدء التحرك الآن</span>
+                              </>
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={actionLoading}
+                            onClick={() => handleStartReject(task.id)}
+                            className="py-2.5 px-3 bg-rose-50 hover:bg-rose-600 dark:bg-rose-500/15 dark:hover:bg-rose-600 text-rose-700 dark:text-rose-300 hover:text-white border border-rose-200 dark:border-rose-500/30 text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-1.5 disabled:opacity-50 cursor-pointer shrink-0"
+                            title="رفض المهمة وإغلاقها مع كتابة السبب"
+                          >
+                            <XCircle className="w-4 h-4" />
+                            <span>رفض المهمة</span>
+                          </button>
+                        </div>
+
+                        {onCreateMaterialRequest && task.assignedToId === technician.id && (
+                          <button
+                            type="button"
+                            disabled={actionLoading}
+                            onClick={() => handleStartMaterialRequest(task.id)}
+                            className="w-full py-2 px-3 bg-amber-50 dark:bg-amber-500/15 hover:bg-amber-600 text-amber-800 dark:text-amber-300 hover:text-white border border-amber-300 dark:border-amber-500/30 text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-1.5 disabled:opacity-50 cursor-pointer"
+                          >
+                            <PackagePlus className="w-4 h-4 shrink-0" />
+                            <span>طلب غرض من المخزن لهذه المهمة</span>
+                          </button>
+                        )}
                       </div>
                     )
                   )}
@@ -2042,6 +2445,138 @@ export const TechnicianView: React.FC<Props> = ({
                             </>
                           )}
                         </div>
+                      ) : requestingTaskId === task.id ? (
+                        <div className="space-y-2.5 p-3 bg-amber-50 dark:bg-amber-950/25 border border-amber-300 dark:border-amber-500/40 rounded-xl">
+                          <div className="flex items-center justify-between">
+                            <span className="text-xs font-bold text-amber-900 dark:text-amber-200 flex items-center gap-1.5">
+                              <PackagePlus className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+                              <span>تقديم طلب غرض من المخزن لهذه المهمة</span>
+                            </span>
+                          </div>
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                            <div className="sm:col-span-2">
+                              <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
+                                الغرض المطلوب من المخزن:
+                              </label>
+                              <select
+                                value={reqMaterialId}
+                                onChange={(e) => handleSelectRequestMaterial(e.target.value)}
+                                className="w-full p-2 bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-500/40 rounded-lg text-xs text-slate-900 dark:text-white"
+                              >
+                                {materials.map((m) => (
+                                  <option key={m.id} value={m.id}>
+                                    {m.name} (متوفر: {formatQuantity(m.stockQuantity)} {m.unit} · {formatIQD(m.unitPrice)})
+                                  </option>
+                                ))}
+                                <option value="__custom__">غرض آخر (كتابة يدوية)</option>
+                              </select>
+                            </div>
+                            <div>
+                              <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
+                                الكمية:
+                              </label>
+                              <input
+                                type="number"
+                                min="0.01"
+                                step="any"
+                                value={reqQty}
+                                onChange={(e) => handleChangeRequestQty(e.target.value)}
+                                dir="ltr"
+                                className="w-full p-2 bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-500/40 rounded-lg text-xs font-mono font-bold text-slate-900 dark:text-white"
+                              />
+                            </div>
+                          </div>
+
+                          {(!reqMaterialId || reqMaterialId === '__custom__') && (
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                              <div className="sm:col-span-2">
+                                <input
+                                  type="text"
+                                  maxLength={150}
+                                  value={reqCustomName}
+                                  onChange={(e) => setReqCustomName(e.target.value)}
+                                  placeholder="اكتب اسم الغرض المطلوب..."
+                                  className="w-full p-2 bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-500/40 rounded-lg text-xs text-slate-900 dark:text-white"
+                                />
+                              </div>
+                              <input
+                                type="text"
+                                maxLength={50}
+                                value={reqUnit}
+                                onChange={(e) => setReqUnit(e.target.value)}
+                                placeholder="الوحدة (قطعة / متر)"
+                                className="w-full p-2 bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-500/40 rounded-lg text-xs text-slate-900 dark:text-white"
+                              />
+                            </div>
+                          )}
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            <div>
+                              <label className="block text-[11px] font-bold text-emerald-800 dark:text-emerald-300 mb-1">
+                                سعر الصرف (د.ع) <span className="text-rose-500">*</span>:
+                              </label>
+                              <input
+                                type="number"
+                                min="0"
+                                step="250"
+                                value={reqPriceIqd}
+                                onChange={(e) => {
+                                  setReqPriceIqd(e.target.value);
+                                  setReqError(null);
+                                }}
+                                dir="ltr"
+                                placeholder="0"
+                                className="w-full p-2 bg-white dark:bg-slate-900 border border-emerald-300 dark:border-emerald-500/40 rounded-lg text-xs font-mono font-black text-emerald-700 dark:text-emerald-400"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
+                                ملاحظة (اختياري):
+                              </label>
+                              <input
+                                type="text"
+                                maxLength={400}
+                                value={reqNote}
+                                onChange={(e) => setReqNote(e.target.value)}
+                                placeholder="سبب الاحتياج أو تفاصيل..."
+                                className="w-full p-2 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-xs text-slate-900 dark:text-white"
+                              />
+                            </div>
+                          </div>
+
+                          <p className="text-[10px] text-slate-600 dark:text-slate-400">
+                            يُرسل الطلب لمسؤول الصيانات أولاً، وبعد موافقته يتحول للمدير وعند موافقة المدير يُسجّل الغرض في ذمتك.
+                          </p>
+
+                          {reqError && (
+                            <div className="text-[11px] text-rose-600 dark:text-rose-400 font-bold flex items-center gap-1">
+                              <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                              <span>{reqError}</span>
+                            </div>
+                          )}
+
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={actionLoading}
+                              onClick={() => handleConfirmMaterialRequest(task)}
+                              className="flex-1 py-2 bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold rounded-lg transition-colors flex items-center justify-center gap-1.5 disabled:opacity-50 cursor-pointer"
+                            >
+                              <PackagePlus className="w-3.5 h-3.5" />
+                              <span>إرسال الطلب لمسؤول الصيانات</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setRequestingTaskId(null);
+                                setReqError(null);
+                              }}
+                              className="px-3 py-2 bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 text-xs font-medium rounded-lg cursor-pointer"
+                            >
+                              إلغاء
+                            </button>
+                          </div>
+                        </div>
                       ) : (isPaused || isSuspended) ? (
                         <div className="space-y-2">
                           <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
@@ -2064,17 +2599,30 @@ export const TechnicianView: React.FC<Props> = ({
                               <span>إتمام المهمة</span>
                             </button>
                           </div>
-                          {onConsumeMaterialOnTask && (
-                            <button
-                              type="button"
-                              disabled={actionLoading}
-                              onClick={() => handleStartConsumeMaterial(task.id)}
-                              className="w-full py-2 px-3 bg-indigo-50 dark:bg-indigo-500/15 hover:bg-indigo-600 text-indigo-700 dark:text-indigo-300 hover:text-white border border-indigo-200 dark:border-indigo-500/30 text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-1.5 disabled:opacity-50 cursor-pointer"
-                            >
-                              <Package className="w-4 h-4 shrink-0" />
-                              <span>صرف مادة من المخزن للمهمة</span>
-                            </button>
-                          )}
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            {onCreateMaterialRequest && (
+                              <button
+                                type="button"
+                                disabled={actionLoading}
+                                onClick={() => handleStartMaterialRequest(task.id)}
+                                className="w-full py-2 px-3 bg-amber-50 dark:bg-amber-500/15 hover:bg-amber-600 text-amber-800 dark:text-amber-300 hover:text-white border border-amber-300 dark:border-amber-500/30 text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-1.5 disabled:opacity-50 cursor-pointer"
+                              >
+                                <PackagePlus className="w-4 h-4 shrink-0" />
+                                <span>طلب غرض من المخزن</span>
+                              </button>
+                            )}
+                            {onConsumeMaterialOnTask && (
+                              <button
+                                type="button"
+                                disabled={actionLoading}
+                                onClick={() => handleStartConsumeMaterial(task.id)}
+                                className="w-full py-2 px-3 bg-indigo-50 dark:bg-indigo-500/15 hover:bg-indigo-600 text-indigo-700 dark:text-indigo-300 hover:text-white border border-indigo-200 dark:border-indigo-500/30 text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-1.5 disabled:opacity-50 cursor-pointer"
+                              >
+                                <Package className="w-4 h-4 shrink-0" />
+                                <span>صرف من عهدتي للمهمة</span>
+                              </button>
+                            )}
+                          </div>
                         </div>
                       ) : (
                         <div className="space-y-2">
@@ -2109,17 +2657,30 @@ export const TechnicianView: React.FC<Props> = ({
                               <span>تعليق المهمة</span>
                             </button>
                           </div>
-                          {onConsumeMaterialOnTask && (
-                            <button
-                              type="button"
-                              disabled={actionLoading}
-                              onClick={() => handleStartConsumeMaterial(task.id)}
-                              className="w-full py-2 px-3 bg-indigo-50 dark:bg-indigo-500/15 hover:bg-indigo-600 text-indigo-700 dark:text-indigo-300 hover:text-white border border-indigo-200 dark:border-indigo-500/30 text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-1.5 disabled:opacity-50 cursor-pointer"
-                            >
-                              <Package className="w-4 h-4 shrink-0" />
-                              <span>صرف مادة من المخزن للمهمة</span>
-                            </button>
-                          )}
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            {onCreateMaterialRequest && (
+                              <button
+                                type="button"
+                                disabled={actionLoading}
+                                onClick={() => handleStartMaterialRequest(task.id)}
+                                className="w-full py-2 px-3 bg-amber-50 dark:bg-amber-500/15 hover:bg-amber-600 text-amber-800 dark:text-amber-300 hover:text-white border border-amber-300 dark:border-amber-500/30 text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-1.5 disabled:opacity-50 cursor-pointer"
+                              >
+                                <PackagePlus className="w-4 h-4 shrink-0" />
+                                <span>طلب غرض من المخزن</span>
+                              </button>
+                            )}
+                            {onConsumeMaterialOnTask && (
+                              <button
+                                type="button"
+                                disabled={actionLoading}
+                                onClick={() => handleStartConsumeMaterial(task.id)}
+                                className="w-full py-2 px-3 bg-indigo-50 dark:bg-indigo-500/15 hover:bg-indigo-600 text-indigo-700 dark:text-indigo-300 hover:text-white border border-indigo-200 dark:border-indigo-500/30 text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-1.5 disabled:opacity-50 cursor-pointer"
+                              >
+                                <Package className="w-4 h-4 shrink-0" />
+                                <span>صرف من عهدتي للمهمة</span>
+                              </button>
+                            )}
+                          </div>
                         </div>
                       )}
                     </>

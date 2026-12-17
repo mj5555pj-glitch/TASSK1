@@ -12,6 +12,7 @@ import {
   MaterialBillingType,
   MaterialTransferRecord,
   GeoPointRecord,
+  WarehouseMaterialRequest,
 } from './types';
 import { getUsers, getCurrentUser, setCurrentUser, saveUsersCache } from './utils/storage';
 import { 
@@ -57,6 +58,11 @@ import {
   settleTechnicianCollectionsTransaction,
   updateUserLastLocationInFirebase,
   backfillTaskDispatchSourcesInFirebase,
+  subscribeToMaterialRequests,
+  createMaterialRequestInFirebase,
+  reviewMaterialRequestBySupervisorInFirebase,
+  approveMaterialRequestByManagerTransaction,
+  rejectMaterialRequestByManagerInFirebase,
 } from './firebase';
 import {
   inferTaskDispatchedFromBoard,
@@ -99,8 +105,9 @@ import { TaskEditPayload } from './components/TaskEditModal';
 import { OfflineAlertCard } from './components/OfflineAlertCard';
 import { LocationRequiredGate } from './components/LocationRequiredGate';
 import { TechnicianLocationsPage } from './components/TechnicianLocationsPage';
+import { MaterialRequestsPanel } from './components/MaterialRequestsPanel';
 import { AppTheme, getStoredTheme, applyThemeToDocument } from './utils/theme';
-import { ShieldAlert } from 'lucide-react';
+import { ShieldAlert, PackagePlus } from 'lucide-react';
 
 export default function App() {
   const [theme, setTheme] = useState<AppTheme>(() => getStoredTheme());
@@ -123,6 +130,8 @@ export default function App() {
   const [technicianStocks, setTechnicianStocks] = useState<TechnicianMaterialStock[]>([]);
   const [materialUsages, setMaterialUsages] = useState<MaterialUsageRecord[]>([]);
   const [materialTransfers, setMaterialTransfers] = useState<MaterialTransferRecord[]>([]);
+  const [materialRequests, setMaterialRequests] = useState<WarehouseMaterialRequest[]>([]);
+  const [openWarehouseRequestsSignal, setOpenWarehouseRequestsSignal] = useState<number>(0);
   const [dismissedOverdueTaskIds, setDismissedOverdueTaskIds] = useState<Set<string>>(new Set());
 
   const knownTaskIdsRef = useRef<Set<string>>(new Set());
@@ -130,6 +139,8 @@ export default function App() {
   const alertedOverdueTaskIdsRef = useRef<Set<string>>(new Set());
   const inFlightDeductionsRef = useRef<Set<string>>(new Set());
   const isInitialSnapshotRef = useRef<boolean>(true);
+  const knownMaterialReqStatusRef = useRef<Map<string, string>>(new Map());
+  const isInitialMatReqSnapshotRef = useRef<boolean>(true);
   const currentUserRef = useRef<User | null>(null);
   const lastPassiveLocSyncRef = useRef<number>(0);
   const loggedSessionUserIdRef = useRef<string | null>(null);
@@ -350,6 +361,31 @@ export default function App() {
     const unsubMaterialTransfers = subscribeToMaterialTransfers((transfers) => {
       setMaterialTransfers(transfers);
     });
+    const unsubMaterialRequests = subscribeToMaterialRequests((reqs) => {
+      setMaterialRequests(reqs);
+      const activeUser = currentUserRef.current;
+
+      if (isInitialMatReqSnapshotRef.current) {
+        reqs.forEach((r) => knownMaterialReqStatusRef.current.set(r.id, r.status));
+        isInitialMatReqSnapshotRef.current = false;
+      } else {
+        let shouldAlert = false;
+        reqs.forEach((r) => {
+          const prevStatus = knownMaterialReqStatusRef.current.get(r.id);
+          if (prevStatus !== r.status) {
+            if (activeUser?.role === 'supervisor' && r.status === 'pending_supervisor') {
+              shouldAlert = true;
+            } else if (activeUser?.role === 'manager' && r.status === 'pending_manager') {
+              shouldAlert = true;
+            }
+          }
+          knownMaterialReqStatusRef.current.set(r.id, r.status);
+        });
+        if (shouldAlert) {
+          playNewTaskAlertSound();
+        }
+      }
+    });
 
     return () => {
       unsubUsers();
@@ -361,6 +397,7 @@ export default function App() {
       unsubTechStocks();
       unsubMaterialUsages();
       unsubMaterialTransfers();
+      unsubMaterialRequests();
     };
   }, []);
 
@@ -1202,6 +1239,81 @@ export default function App() {
     return cleared;
   };
 
+  // Warehouse Material Request Workflow Handlers (Technician -> Supervisor -> Manager -> Technician Debt)
+  const handleCreateMaterialRequest = async (params: {
+    task: MaintenanceTask;
+    materialId?: string;
+    materialName: string;
+    unit: string;
+    quantity: number;
+    disbursementPrice: number;
+    note?: string;
+  }) => {
+    const active = currentUserRef.current || currentUser;
+    if (!active) return;
+    await createMaterialRequestInFirebase({
+      ...params,
+      technician: {
+        id: active.id,
+        fullName: active.fullName,
+      },
+    });
+    playSuccessSound();
+  };
+
+  const handleSupervisorReviewMaterialRequest = async (params: {
+    requestId: string;
+    approve: boolean;
+    note?: string;
+  }) => {
+    const active = currentUserRef.current || currentUser;
+    if (!active || active.role !== 'supervisor') return;
+    await reviewMaterialRequestBySupervisorInFirebase({
+      requestId: params.requestId,
+      approve: params.approve,
+      note: params.note,
+      supervisor: {
+        id: active.id,
+        fullName: active.fullName,
+      },
+    });
+    playSuccessSound();
+  };
+
+  const handleManagerApproveMaterialRequest = async (params: {
+    requestId: string;
+    note?: string;
+  }) => {
+    const active = currentUserRef.current || currentUser;
+    if (!active || active.role !== 'manager') return;
+    await approveMaterialRequestByManagerTransaction({
+      requestId: params.requestId,
+      note: params.note,
+      manager: {
+        id: active.id,
+        fullName: active.fullName,
+      },
+    });
+    playSuccessSound();
+  };
+
+  const handleManagerRejectMaterialRequest = async (params: {
+    requestId: string;
+    note?: string;
+  }) => {
+    const active = currentUserRef.current || currentUser;
+    if (!active || active.role !== 'manager') return;
+    await rejectMaterialRequestByManagerInFirebase({
+      requestId: params.requestId,
+      note: params.note,
+      manager: {
+        id: active.id,
+        fullName: active.fullName,
+      },
+    });
+    playSuccessSound();
+  };
+
   if (!isLoaded) {
     return (
       <LocationRequiredGate
@@ -1260,6 +1372,21 @@ export default function App() {
     : [];
 
   const firstAllowedPage = getFirstAllowedPage(currentUser);
+  const actionableMaterialRequestsCount =
+    currentUser.role === 'supervisor'
+      ? materialRequests.filter((r) => r.status === 'pending_supervisor').length
+      : currentUser.role === 'manager'
+        ? materialRequests.filter((r) => r.status === 'pending_manager').length
+        : 0;
+
+  const handleOpenMaterialRequestsQueue = () => {
+    if (effectivePerms.canAccessWarehouse) {
+      setCurrentPage('warehouse');
+      setOpenWarehouseRequestsSignal((n) => n + 1);
+    } else {
+      setCurrentPage('material_requests');
+    }
+  };
 
   return (
     <LocationRequiredGate
@@ -1283,6 +1410,7 @@ export default function App() {
         readyTasksCount={readyTasksCount}
         pendingCount={pendingCount}
         inProgressCount={inProgressCount}
+        pendingMaterialRequestsCount={actionableMaterialRequestsCount}
         onOpenTechManagement={
           effectivePerms.canManageTechnicians
             ? () => setShowTechManagementModal(true)
@@ -1322,6 +1450,8 @@ export default function App() {
             deductionRecords={deductionRecords}
             technicianStocks={technicianStocks}
             materialUsages={materialUsages}
+            materials={materials}
+            materialRequests={materialRequests}
             onAcceptTask={handleAcceptTask}
             onPauseTask={handlePauseTask}
             onSuspendTask={handleSuspendTask}
@@ -1329,6 +1459,7 @@ export default function App() {
             onRejectTask={handleRejectTask}
             onCompleteTask={handleCompleteTask}
             onConsumeMaterialOnTask={handleConsumeMaterialOnTask}
+            onCreateMaterialRequest={handleCreateMaterialRequest}
             onRefreshLocation={handleRefreshTechnicianLocation}
           />
         ) : !firstAllowedPage ? (
@@ -1345,6 +1476,26 @@ export default function App() {
           </div>
         ) : (
           <>
+            {actionableMaterialRequestsCount > 0 && currentPage !== 'material_requests' && (
+              <div className="mb-4 px-3.5 py-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/35 border border-amber-200 dark:border-amber-500/35 flex flex-wrap items-center justify-between gap-2.5">
+                <div className="flex items-center gap-2 text-xs sm:text-sm font-bold text-amber-900 dark:text-amber-200">
+                  <PackagePlus className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                  <span>
+                    {currentUser.role === 'supervisor'
+                      ? `يوجد (${actionableMaterialRequestsCount}) طلب غرض من المخزن بانتظار موافقة مسؤول الصيانات`
+                      : `يوجد (${actionableMaterialRequestsCount}) طلب غرض من المخزن وافق عليه مسؤول الصيانات وبانتظار موافقة المدير`}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleOpenMaterialRequestsQueue}
+                  className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold transition-colors cursor-pointer shrink-0"
+                >
+                  مراجعة الطلبات الآن
+                </button>
+              </div>
+            )}
+
             {currentPage === 'dispatch' && effectivePerms.canDispatchTasks && (
               <DispatchPage
                 manager={currentUser}
@@ -1428,8 +1579,26 @@ export default function App() {
                 onSettleTaskCollection={handleSettleTaskCollection}
                 onSettleTechnicianCollections={handleSettleTechnicianCollections}
                 canSettleDebts={effectivePerms.canSettleDebts}
+                materialRequests={materialRequests}
+                onSupervisorReviewMaterialRequest={handleSupervisorReviewMaterialRequest}
+                onManagerApproveMaterialRequest={handleManagerApproveMaterialRequest}
+                onManagerRejectMaterialRequest={handleManagerRejectMaterialRequest}
+                openRequestsSignal={openWarehouseRequestsSignal}
               />
             )}
+
+            {currentPage === 'material_requests' &&
+              (currentUser.role === 'supervisor' || currentUser.role === 'manager') && (
+                <MaterialRequestsPanel
+                  standalone
+                  currentUser={currentUser}
+                  materialRequests={materialRequests}
+                  materials={materials}
+                  onSupervisorReview={handleSupervisorReviewMaterialRequest}
+                  onManagerApprove={handleManagerApproveMaterialRequest}
+                  onManagerReject={handleManagerRejectMaterialRequest}
+                />
+              )}
 
             {currentPage === 'technician_locations' && effectivePerms.canViewLocations && (
               <TechnicianLocationsPage

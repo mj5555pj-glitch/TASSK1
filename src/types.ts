@@ -126,7 +126,7 @@ export interface TechnicianLocationLog {
   subscriberName?: string;
 }
 
-export type PageView = 'dispatch' | 'task_board' | 'monitoring' | 'evaluation' | 'warehouse' | 'technician_locations' | 'technician_queue' | 'archive';
+export type PageView = 'dispatch' | 'task_board' | 'monitoring' | 'evaluation' | 'warehouse' | 'material_requests' | 'technician_locations' | 'technician_queue' | 'archive';
 
 export interface CleanupLog {
   timestamp: string;
@@ -232,4 +232,40 @@ export interface MaterialTransferRecord {
   note?: string;
   createdAt: string;
 }
+
+export type MaterialRequestStatus =
+  | 'pending_supervisor'
+  | 'pending_manager'
+  | 'approved'
+  | 'rejected_supervisor'
+  | 'rejected_manager';
+
+export interface WarehouseMaterialRequest {
+  id: string;
+  taskId: string;
+  taskNumber: string;
+  subscriberName: string;
+  technicianId: string;
+  technicianName: string;
+  materialId?: string;
+  materialName: string;
+  unit: string;
+  quantity: number;
+  disbursementPrice: number; // سعر الصرف بالدينار العراقي (IQD)
+  note?: string;
+  status: MaterialRequestStatus;
+  createdAt: string;
+  updatedAt: string;
+  supervisorReviewedById?: string;
+  supervisorReviewedBy?: string;
+  supervisorReviewedAt?: string | null;
+  supervisorNote?: string;
+  managerReviewedById?: string;
+  managerReviewedBy?: string;
+  managerReviewedAt?: string | null;
+  managerNote?: string;
+  usageRecordId?: string;
+  transferRecordId?: string;
+}
+
 

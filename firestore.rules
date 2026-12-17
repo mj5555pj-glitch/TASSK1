@@ -46,6 +46,66 @@ service cloud.firestore {
       allow read, write: if true;
     }
 
+    function isValidRequestId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidMaterialRequest(data) {
+      return data.keys().hasAll([
+          'id', 'taskId', 'taskNumber', 'subscriberName', 'technicianId', 'technicianName',
+          'materialName', 'unit', 'quantity', 'disbursementPrice', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'taskId', 'taskNumber', 'subscriberName', 'technicianId', 'technicianName',
+          'materialId', 'materialName', 'unit', 'quantity', 'disbursementPrice', 'note',
+          'status', 'createdAt', 'updatedAt',
+          'supervisorReviewedById', 'supervisorReviewedBy', 'supervisorReviewedAt', 'supervisorNote',
+          'managerReviewedById', 'managerReviewedBy', 'managerReviewedAt', 'managerNote',
+          'usageRecordId', 'transferRecordId'
+        ])
+        && data.id is string && data.id.size() <= 128
+        && data.taskId is string && data.taskId.size() <= 128
+        && data.taskNumber is string && data.taskNumber.size() <= 50
+        && data.subscriberName is string && data.subscriberName.size() <= 120
+        && data.technicianId is string && data.technicianId.size() <= 128
+        && data.technicianName is string && data.technicianName.size() <= 120
+        && (!('materialId' in data) || (data.materialId is string && data.materialId.size() <= 128))
+        && data.materialName is string && data.materialName.size() >= 1 && data.materialName.size() <= 150
+        && data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 50
+        && data.quantity is number && data.quantity > 0
+        && data.disbursementPrice is number && data.disbursementPrice >= 0
+        && (!('note' in data) || (data.note is string && data.note.size() <= 400))
+        && data.status in ['pending_supervisor', 'pending_manager', 'approved', 'rejected_supervisor', 'rejected_manager']
+        && data.createdAt is string && data.createdAt.size() <= 50
+        && data.updatedAt is string && data.updatedAt.size() <= 50
+        && (!('supervisorReviewedById' in data) || (data.supervisorReviewedById is string && data.supervisorReviewedById.size() <= 128))
+        && (!('supervisorReviewedBy' in data) || (data.supervisorReviewedBy is string && data.supervisorReviewedBy.size() <= 120))
+        && (!('supervisorReviewedAt' in data) || data.supervisorReviewedAt == null || (data.supervisorReviewedAt is string && data.supervisorReviewedAt.size() <= 50))
+        && (!('supervisorNote' in data) || (data.supervisorNote is string && data.supervisorNote.size() <= 400))
+        && (!('managerReviewedById' in data) || (data.managerReviewedById is string && data.managerReviewedById.size() <= 128))
+        && (!('managerReviewedBy' in data) || (data.managerReviewedBy is string && data.managerReviewedBy.size() <= 120))
+        && (!('managerReviewedAt' in data) || data.managerReviewedAt == null || (data.managerReviewedAt is string && data.managerReviewedAt.size() <= 50))
+        && (!('managerNote' in data) || (data.managerNote is string && data.managerNote.size() <= 400))
+        && (!('usageRecordId' in data) || (data.usageRecordId is string && data.usageRecordId.size() <= 128))
+        && (!('transferRecordId' in data) || (data.transferRecordId is string && data.transferRecordId.size() <= 128));
+    }
+
+    // Technician warehouse material requests (two-stage approval: supervisor -> manager)
+    match /material_requests/{requestId} {
+      allow read: if true;
+      allow create: if isValidRequestId(requestId)
+        && isValidMaterialRequest(request.resource.data)
+        && request.resource.data.status == 'pending_supervisor';
+      allow update: if isValidRequestId(requestId)
+        && isValidMaterialRequest(request.resource.data)
+        && request.resource.data.id == resource.data.id
+        && request.resource.data.taskId == resource.data.taskId
+        && request.resource.data.technicianId == resource.data.technicianId
+        && request.resource.data.createdAt == resource.data.createdAt
+        && resource.data.status in ['pending_supervisor', 'pending_manager'];
+      allow delete: if isValidRequestId(requestId);
+    }
+
     match /{document=**} {
       allow read, write: if false;
     }

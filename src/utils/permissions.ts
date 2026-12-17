@@ -178,6 +178,8 @@ export function canAccessPage(user: User | null | undefined, page: PageView): bo
       return perms.canViewEvaluation;
     case 'warehouse':
       return perms.canAccessWarehouse;
+    case 'material_requests':
+      return user.role === 'supervisor' || user.role === 'manager';
     case 'technician_locations':
       return perms.canViewLocations;
     case 'archive':
@@ -198,6 +200,7 @@ export function getFirstAllowedPage(user: User | null | undefined): PageView | n
     'monitoring',
     'evaluation',
     'warehouse',
+    'material_requests',
     'technician_locations',
     'archive',
   ];

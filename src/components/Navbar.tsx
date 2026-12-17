@@ -17,6 +17,7 @@ import {
   ChevronDown,
   ChevronLeft,
   Package,
+  PackagePlus,
   Trophy,
   MapPin,
 } from 'lucide-react';
@@ -34,6 +35,7 @@ interface Props {
   readyTasksCount?: number;
   pendingCount?: number;
   inProgressCount?: number;
+  pendingMaterialRequestsCount?: number;
   onOpenTechManagement?: () => void;
   onOpenSupervisorsManagement?: () => void;
   onOpenManagerAccount?: () => void;
@@ -62,6 +64,7 @@ export const Navbar: React.FC<Props> = ({
   readyTasksCount = 0,
   pendingCount = 0,
   inProgressCount = 0,
+  pendingMaterialRequestsCount = 0,
   onOpenTechManagement,
   onOpenSupervisorsManagement,
   onOpenManagerAccount,
@@ -84,12 +87,15 @@ export const Navbar: React.FC<Props> = ({
   const hasSettingsItems =
     canShowSupervisors || canShowTechs || canShowWhatsApp || canShowDeductions;
 
+  const showStandaloneRequestsTab = isSupervisor && !perms.canAccessWarehouse;
+
   const visibleTabsCount =
     (perms.canDispatchTasks ? 1 : 0) +
     (perms.canUseTaskBoard ? 1 : 0) +
     (perms.canMonitorTasks ? 1 : 0) +
     (perms.canViewEvaluation ? 1 : 0) +
     (perms.canAccessWarehouse ? 1 : 0) +
+    (showStandaloneRequestsTab ? 1 : 0) +
     (perms.canViewLocations ? 1 : 0) +
     (perms.canViewArchive ? 1 : 0) +
     (hasSettingsItems ? 1 : 0);
@@ -358,6 +364,50 @@ export const Navbar: React.FC<Props> = ({
             }`}
           />
           <span>المخزن</span>
+          {pendingMaterialRequestsCount > 0 && (
+            <span
+              className={`px-1 rounded-full text-[10px] font-black tabular-nums leading-none py-0.5 ${
+                currentPage === 'warehouse'
+                  ? 'bg-white text-blue-700'
+                  : 'bg-amber-500 text-slate-950'
+              }`}
+            >
+              {pendingMaterialRequestsCount}
+            </span>
+          )}
+        </button>
+      )}
+
+      {showStandaloneRequestsTab && (
+        <button
+          type="button"
+          onClick={() => handleSelectPage('material_requests')}
+          className={`flex items-center gap-1 px-2 py-1 rounded-lg text-[12px] font-bold transition-all whitespace-nowrap cursor-pointer leading-tight ${
+            currentPage === 'material_requests'
+              ? 'bg-amber-600 text-white shadow-xs'
+              : 'text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800/80'
+          }`}
+        >
+          <PackagePlus
+            className={`w-3 h-3 shrink-0 ${
+              currentPage === 'material_requests'
+                ? 'text-white'
+                : 'text-amber-600 dark:text-amber-400'
+            }`}
+          />
+          <span className={compactMode ? 'hidden xl:inline' : ''}>طلبات المخزن</span>
+          {compactMode && <span className="xl:hidden">طلبات</span>}
+          {pendingMaterialRequestsCount > 0 && (
+            <span
+              className={`px-1 rounded-full text-[10px] font-black tabular-nums leading-none py-0.5 ${
+                currentPage === 'material_requests'
+                  ? 'bg-white text-amber-700'
+                  : 'bg-amber-500 text-slate-950'
+              }`}
+            >
+              {pendingMaterialRequestsCount}
+            </span>
+          )}
         </button>
       )}
 
@@ -611,7 +661,7 @@ export const Navbar: React.FC<Props> = ({
               <button
                 type="button"
                 onClick={() => handleSelectPage('warehouse')}
-                className={`flex flex-col items-center justify-center py-1 px-0.5 rounded-lg transition-all ${
+                className={`flex flex-col items-center justify-center py-1 px-0.5 rounded-lg transition-all relative ${
                   currentPage === 'warehouse'
                     ? 'bg-blue-600 text-white font-bold'
                     : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -619,6 +669,31 @@ export const Navbar: React.FC<Props> = ({
               >
                 <Package className="w-3.5 h-3.5 mb-0.5" />
                 <span className="truncate w-full text-center">المخزن</span>
+                {pendingMaterialRequestsCount > 0 && (
+                  <span className="absolute top-0.5 right-0.5 px-1 rounded-full text-[8px] bg-amber-500 text-slate-950 font-black tabular-nums">
+                    {pendingMaterialRequestsCount}
+                  </span>
+                )}
+              </button>
+            )}
+
+            {showStandaloneRequestsTab && (
+              <button
+                type="button"
+                onClick={() => handleSelectPage('material_requests')}
+                className={`flex flex-col items-center justify-center py-1 px-0.5 rounded-lg transition-all relative ${
+                  currentPage === 'material_requests'
+                    ? 'bg-amber-600 text-white font-bold'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                <PackagePlus className="w-3.5 h-3.5 mb-0.5" />
+                <span className="truncate w-full text-center">طلبات المخزن</span>
+                {pendingMaterialRequestsCount > 0 && (
+                  <span className="absolute top-0.5 right-0.5 px-1 rounded-full text-[8px] bg-amber-500 text-slate-950 font-black tabular-nums">
+                    {pendingMaterialRequestsCount}
+                  </span>
+                )}
               </button>
             )}
 

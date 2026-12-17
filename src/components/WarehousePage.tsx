@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   MaterialItem,
   TechnicianMaterialStock,
@@ -6,11 +6,14 @@ import {
   MaterialTransferRecord,
   MaintenanceTask,
   User,
+  WarehouseMaterialRequest,
 } from '../types';
 import { formatIQD, formatQuantity } from '../utils/warehouse';
 import { formatArabicDateTime } from '../utils/time';
+import { MaterialRequestsPanel } from './MaterialRequestsPanel';
 import {
   Package,
+  PackagePlus,
   Plus,
   Edit3,
   Trash2,
@@ -85,9 +88,24 @@ interface Props {
     note?: string;
   }) => Promise<number>;
   canSettleDebts?: boolean;
+  materialRequests?: WarehouseMaterialRequest[];
+  onSupervisorReviewMaterialRequest?: (params: {
+    requestId: string;
+    approve: boolean;
+    note?: string;
+  }) => Promise<void>;
+  onManagerApproveMaterialRequest?: (params: {
+    requestId: string;
+    note?: string;
+  }) => Promise<void>;
+  onManagerRejectMaterialRequest?: (params: {
+    requestId: string;
+    note?: string;
+  }) => Promise<void>;
+  openRequestsSignal?: number;
 }
 
-type WarehouseTab = 'materials' | 'custody' | 'debts' | 'transfers';
+type WarehouseTab = 'materials' | 'requests' | 'custody' | 'debts' | 'transfers';
 type UsageFilter = 'all' | 'unsettled' | 'settled' | 'free';
 
 const PRESET_UNITS = ['قطعة', 'متر', 'علبة', 'لفة', 'طقم'];
@@ -109,8 +127,25 @@ export const WarehousePage: React.FC<Props> = ({
   onSettleTaskCollection,
   onSettleTechnicianCollections,
   canSettleDebts = true,
+  materialRequests = [],
+  onSupervisorReviewMaterialRequest,
+  onManagerApproveMaterialRequest,
+  onManagerRejectMaterialRequest,
+  openRequestsSignal = 0,
 }) => {
   const [activeTab, setActiveTab] = useState<WarehouseTab>('materials');
+
+  useEffect(() => {
+    if (openRequestsSignal > 0) {
+      setActiveTab('requests');
+    }
+  }, [openRequestsSignal]);
+
+  const actionableRequestsCount = materialRequests.filter((r) =>
+    manager.role === 'supervisor'
+      ? r.status === 'pending_supervisor'
+      : r.status === 'pending_manager'
+  ).length;
   const [searchQuery, setSearchQuery] = useState('');
   const [toast, setToast] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -541,7 +576,7 @@ export const WarehousePage: React.FC<Props> = ({
       )}
 
       {/* Navigation Tabs */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 bg-white dark:bg-slate-900 p-2 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs">
+      <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 bg-white dark:bg-slate-900 p-2 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs">
         <button
           type="button"
           onClick={() => setActiveTab('materials')}
@@ -553,6 +588,30 @@ export const WarehousePage: React.FC<Props> = ({
         >
           <Package className="w-4 h-4 shrink-0" />
           <span>مواد المخزن ({materials.length})</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('requests')}
+          className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer ${
+            activeTab === 'requests'
+              ? 'bg-amber-600 text-white shadow-md'
+              : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+          }`}
+        >
+          <PackagePlus className="w-4 h-4 shrink-0" />
+          <span>طلبات الفنيين</span>
+          {actionableRequestsCount > 0 && (
+            <span
+              className={`px-1.5 py-0.5 rounded-full text-[10px] font-black tabular-nums ${
+                activeTab === 'requests'
+                  ? 'bg-white text-amber-700'
+                  : 'bg-amber-500 text-slate-950'
+              }`}
+            >
+              {actionableRequestsCount}
+            </span>
+          )}
         </button>
 
         <button
@@ -601,6 +660,18 @@ export const WarehousePage: React.FC<Props> = ({
           <span>سجل الحركات ({materialTransfers.length})</span>
         </button>
       </div>
+
+      {/* TAB: Technician Warehouse Material Requests */}
+      {activeTab === 'requests' && (
+        <MaterialRequestsPanel
+          currentUser={manager}
+          materialRequests={materialRequests}
+          materials={materials}
+          onSupervisorReview={onSupervisorReviewMaterialRequest}
+          onManagerApprove={onManagerApproveMaterialRequest}
+          onManagerReject={onManagerRejectMaterialRequest}
+        />
+      )}
 
       {/* TAB 1: Warehouse Materials */}
       {activeTab === 'materials' && (

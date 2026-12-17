@@ -221,6 +221,42 @@
         "subscriberName": { "type": "string" }
       },
       "required": ["id", "eventType", "lat", "lng", "capturedAt", "technicianId", "technicianName"]
+    },
+    "WarehouseMaterialRequest": {
+      "title": "WarehouseMaterialRequest",
+      "description": "Technician request for a warehouse item on an assigned task with two-step approval (maintenance supervisor then manager) before recording onto technician custody debt",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "taskId": { "type": "string", "maxLength": 128 },
+        "taskNumber": { "type": "string", "maxLength": 50 },
+        "subscriberName": { "type": "string", "maxLength": 120 },
+        "technicianId": { "type": "string", "maxLength": 128 },
+        "technicianName": { "type": "string", "maxLength": 120 },
+        "materialId": { "type": "string", "maxLength": 128 },
+        "materialName": { "type": "string", "maxLength": 150 },
+        "unit": { "type": "string", "maxLength": 50 },
+        "quantity": { "type": "number" },
+        "disbursementPrice": { "type": "number" },
+        "note": { "type": "string", "maxLength": 400 },
+        "status": {
+          "type": "string",
+          "enum": ["pending_supervisor", "pending_manager", "approved", "rejected_supervisor", "rejected_manager"]
+        },
+        "createdAt": { "type": "string", "maxLength": 50 },
+        "updatedAt": { "type": "string", "maxLength": 50 },
+        "supervisorReviewedById": { "type": "string", "maxLength": 128 },
+        "supervisorReviewedBy": { "type": "string", "maxLength": 120 },
+        "supervisorReviewedAt": { "type": "string", "maxLength": 50 },
+        "supervisorNote": { "type": "string", "maxLength": 400 },
+        "managerReviewedById": { "type": "string", "maxLength": 128 },
+        "managerReviewedBy": { "type": "string", "maxLength": 120 },
+        "managerReviewedAt": { "type": "string", "maxLength": 50 },
+        "managerNote": { "type": "string", "maxLength": 400 },
+        "usageRecordId": { "type": "string", "maxLength": 128 },
+        "transferRecordId": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["id", "taskId", "taskNumber", "subscriberName", "technicianId", "technicianName", "materialName", "unit", "quantity", "disbursementPrice", "status", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -259,6 +295,10 @@
     "/technician_locations/{locationId}": {
       "schema": "TechnicianLocationLog",
       "description": "GPS coordinates logged when dispatching, accepting, or completing tasks"
+    },
+    "/material_requests/{requestId}": {
+      "schema": "WarehouseMaterialRequest",
+      "description": "Technician warehouse material requests linked to tasks awaiting supervisor and manager approval"
     }
   }
 }
