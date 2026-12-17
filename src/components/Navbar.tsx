@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { User, PageView } from '../types';
+import { User, PageView, TechnicianSubPage } from '../types';
 import { getEffectivePermissions } from '../utils/permissions';
+import { formatDeductionAmount } from '../utils/deductions';
 import {
   Wifi,
   LogOut,
@@ -20,9 +21,12 @@ import {
   PackagePlus,
   Trophy,
   MapPin,
+  Users,
+  GraduationCap,
 } from 'lucide-react';
 import { PWAInstallButton } from './PWAInstallButton';
 import { ThemeToggleButton } from './ThemeToggleButton';
+import { NotificationBellButton } from './NotificationSettingsBanner';
 import { AppTheme } from '../utils/theme';
 
 interface Props {
@@ -36,6 +40,11 @@ interface Props {
   pendingCount?: number;
   inProgressCount?: number;
   pendingMaterialRequestsCount?: number;
+  techSubPage?: TechnicianSubPage;
+  onTechSubPageChange?: (subPage: TechnicianSubPage) => void;
+  techBroadcastCount?: number;
+  techDeductionBalance?: number;
+  techDeductionUnitLabel?: string;
   onOpenTechManagement?: () => void;
   onOpenSupervisorsManagement?: () => void;
   onOpenManagerAccount?: () => void;
@@ -52,6 +61,7 @@ const MOBILE_GRID_COLS: Record<number, string> = {
   6: 'grid-cols-6',
   7: 'grid-cols-4',
   8: 'grid-cols-4',
+  9: 'grid-cols-5',
 };
 
 export const Navbar: React.FC<Props> = ({
@@ -65,6 +75,11 @@ export const Navbar: React.FC<Props> = ({
   pendingCount = 0,
   inProgressCount = 0,
   pendingMaterialRequestsCount = 0,
+  techSubPage = 'home',
+  onTechSubPageChange,
+  techBroadcastCount = 0,
+  techDeductionBalance = 0,
+  techDeductionUnitLabel = 'د.ع',
   onOpenTechManagement,
   onOpenSupervisorsManagement,
   onOpenManagerAccount,
@@ -73,6 +88,7 @@ export const Navbar: React.FC<Props> = ({
 }) => {
   const isManager = currentUser.role === 'manager';
   const isSupervisor = currentUser.role === 'supervisor';
+  const isTechnician = currentUser.role === 'technician';
   const isStaff = isManager || isSupervisor;
   const perms = getEffectivePermissions(currentUser);
 
@@ -94,6 +110,7 @@ export const Navbar: React.FC<Props> = ({
     (perms.canUseTaskBoard ? 1 : 0) +
     (perms.canMonitorTasks ? 1 : 0) +
     (perms.canViewEvaluation ? 1 : 0) +
+    (isStaff ? 1 : 0) +
     (perms.canAccessWarehouse ? 1 : 0) +
     (showStandaloneRequestsTab ? 1 : 0) +
     (perms.canViewLocations ? 1 : 0) +
@@ -101,7 +118,7 @@ export const Navbar: React.FC<Props> = ({
     (hasSettingsItems ? 1 : 0);
 
   const mobileGridClass =
-    MOBILE_GRID_COLS[Math.max(1, Math.min(8, visibleTabsCount))] || 'grid-cols-4';
+    MOBILE_GRID_COLS[Math.max(1, Math.min(9, visibleTabsCount))] || 'grid-cols-5';
 
   useEffect(() => {
     if (!settingsOpen) return;
@@ -346,6 +363,28 @@ export const Navbar: React.FC<Props> = ({
         </button>
       )}
 
+      {isStaff && (
+        <button
+          type="button"
+          onClick={() => handleSelectPage('quiz_results')}
+          className={`flex items-center gap-1 px-2 py-1 rounded-lg text-[12px] font-bold transition-all whitespace-nowrap cursor-pointer leading-tight ${
+            currentPage === 'quiz_results'
+              ? 'bg-blue-600 text-white shadow-xs'
+              : 'text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800/80'
+          }`}
+          title="ترتيب أفضل الفنيين في اختبارات الشبكات"
+        >
+          <GraduationCap
+            className={`w-3 h-3 shrink-0 ${
+              currentPage === 'quiz_results'
+                ? 'text-white'
+                : 'text-blue-600 dark:text-blue-400'
+            }`}
+          />
+          <span>الاختبارات</span>
+        </button>
+      )}
+
       {perms.canAccessWarehouse && (
         <button
           type="button"
@@ -493,13 +532,33 @@ export const Navbar: React.FC<Props> = ({
     >
       <div className="max-w-screen-2xl mx-auto px-2.5 sm:px-4 relative min-w-0">
         {/* Main Row: Single slim strip on lg+ desktop, top bar on sm-md / mobile */}
-        <div className="min-h-12 py-1 flex items-center justify-between gap-2 min-w-0">
+        <div className="min-h-12 py-1 flex items-center justify-between gap-1.5 sm:gap-2 min-w-0">
           {/* App Brand */}
-          <div className="flex items-center gap-2 min-w-0 shrink">
+          <div
+            onClick={() => {
+              if (isTechnician && onTechSubPageChange) {
+                onTechSubPageChange('home');
+              }
+            }}
+            role={isTechnician ? 'button' : undefined}
+            tabIndex={isTechnician ? 0 : undefined}
+            onKeyDown={(e) => {
+              if (isTechnician && (e.key === 'Enter' || e.key === ' ')) {
+                e.preventDefault();
+                onTechSubPageChange?.('home');
+              }
+            }}
+            title={isTechnician ? 'العودة للرئيسية' : undefined}
+            className={`flex items-center gap-2 min-w-0 shrink ${isTechnician ? 'cursor-pointer' : ''}`}
+          >
             <div className="flex items-center justify-center w-7 h-7 rounded-lg bg-gradient-to-tr from-blue-600 to-indigo-600 text-white shadow-xs shrink-0">
               <Wifi className="w-3.5 h-3.5" />
             </div>
-            <span className="text-[12px] font-extrabold tracking-tight text-slate-900 dark:text-white truncate max-w-[140px] sm:max-w-[180px] lg:max-w-[155px] 2xl:max-w-none">
+            <span
+              className={`text-[12px] font-extrabold tracking-tight text-slate-900 dark:text-white truncate max-w-[140px] sm:max-w-[180px] lg:max-w-[155px] 2xl:max-w-none ${
+                isTechnician ? 'hidden sm:inline' : ''
+              }`}
+            >
               متابعه التاسكات (هشام)
             </span>
           </div>
@@ -511,6 +570,108 @@ export const Navbar: React.FC<Props> = ({
               className="hidden lg:flex items-center justify-center flex-wrap gap-0.5 xl:gap-1 min-w-0 flex-1"
             >
               {renderDesktopNavItems(true)}
+            </nav>
+          )}
+
+          {/* Technician Top-Bar Icon Cluster: Public Tasks (with badge), Deductions, Evaluation, Notifications */}
+          {isTechnician && onTechSubPageChange && (
+            <nav
+              aria-label="اختصارات الفني"
+              className="flex items-center justify-center gap-1 sm:gap-1.5 shrink-0"
+            >
+              {/* المهام العامة المرسلة للكل */}
+              <button
+                type="button"
+                onClick={() =>
+                  onTechSubPageChange(techSubPage === 'broadcast' ? 'home' : 'broadcast')
+                }
+                aria-label="المهام العامة المرسلة للكل"
+                title={
+                  techBroadcastCount > 0
+                    ? `المهام العامة المرسلة للكل (${techBroadcastCount} متاحة)`
+                    : 'المهام العامة المرسلة للكل'
+                }
+                className={`relative flex items-center justify-center w-9 h-8 sm:w-auto sm:px-2.5 sm:gap-1.5 rounded-lg border text-xs font-bold transition-all cursor-pointer ${
+                  techSubPage === 'broadcast'
+                    ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
+                    : techBroadcastCount > 0
+                      ? 'bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-500/15 dark:hover:bg-emerald-500/25 border-emerald-300 dark:border-emerald-500/35 text-emerald-700 dark:text-emerald-300'
+                      : 'bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                }`}
+              >
+                <Users className="w-4 h-4 shrink-0" />
+                <span className="hidden md:inline whitespace-nowrap">المهام العامة</span>
+                {techBroadcastCount > 0 && (
+                  <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-emerald-600 text-white text-[10px] font-black tabular-nums flex items-center justify-center shadow-sm ring-2 ring-white dark:ring-slate-900">
+                    {techBroadcastCount}
+                  </span>
+                )}
+              </button>
+
+              {/* رصيد الخصومات */}
+              <button
+                type="button"
+                onClick={() =>
+                  onTechSubPageChange(techSubPage === 'deductions' ? 'home' : 'deductions')
+                }
+                aria-label="رصيد الخصومات"
+                title={`رصيد الخصومات: ${formatDeductionAmount(techDeductionBalance, techDeductionUnitLabel)}`}
+                className={`relative flex items-center justify-center w-9 h-8 sm:w-auto sm:px-2.5 sm:gap-1.5 rounded-lg border text-xs font-bold transition-all cursor-pointer ${
+                  techSubPage === 'deductions'
+                    ? 'bg-rose-600 text-white border-rose-600 shadow-xs'
+                    : techDeductionBalance > 0
+                      ? 'bg-rose-50 hover:bg-rose-100 dark:bg-rose-500/15 dark:hover:bg-rose-500/25 border-rose-300 dark:border-rose-500/35 text-rose-700 dark:text-rose-300'
+                      : 'bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                }`}
+              >
+                <Wallet className="w-4 h-4 shrink-0" />
+                <span className="hidden md:inline whitespace-nowrap">الخصومات</span>
+                {techDeductionBalance > 0 && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-rose-600 ring-2 ring-white dark:ring-slate-900"
+                  />
+                )}
+              </button>
+
+              {/* تقييم الأداء */}
+              <button
+                type="button"
+                onClick={() =>
+                  onTechSubPageChange(techSubPage === 'evaluation' ? 'home' : 'evaluation')
+                }
+                aria-label="تقييم الأداء"
+                title="صفحة تقييم الأداء الأسبوعي"
+                className={`flex items-center justify-center w-9 h-8 sm:w-auto sm:px-2.5 sm:gap-1.5 rounded-lg border text-xs font-bold transition-all cursor-pointer ${
+                  techSubPage === 'evaluation'
+                    ? 'bg-amber-500 text-slate-950 border-amber-500 shadow-xs'
+                    : 'bg-amber-50 hover:bg-amber-100 dark:bg-amber-500/15 dark:hover:bg-amber-500/25 border-amber-200 dark:border-amber-500/30 text-amber-700 dark:text-amber-300'
+                }`}
+              >
+                <Trophy className="w-4 h-4 shrink-0" />
+                <span className="hidden md:inline whitespace-nowrap">تقييم الأداء</span>
+              </button>
+
+              {/* اختبارات الفني */}
+              <button
+                type="button"
+                onClick={() =>
+                  onTechSubPageChange(techSubPage === 'quiz' ? 'home' : 'quiz')
+                }
+                aria-label="اختبارات الفني"
+                title="صفحة اختبارات مشاكل الإنترنت والراوترات"
+                className={`flex items-center justify-center w-9 h-8 sm:w-auto sm:px-2.5 sm:gap-1.5 rounded-lg border text-xs font-bold transition-all cursor-pointer ${
+                  techSubPage === 'quiz'
+                    ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
+                    : 'bg-blue-50 hover:bg-blue-100 dark:bg-blue-500/15 dark:hover:bg-blue-500/25 border-blue-200 dark:border-blue-500/30 text-blue-700 dark:text-blue-300'
+                }`}
+              >
+                <GraduationCap className="w-4 h-4 shrink-0" />
+                <span className="hidden md:inline whitespace-nowrap">الاختبارات</span>
+              </button>
+
+              {/* الإشعارات الفورية */}
+              <NotificationBellButton />
             </nav>
           )}
 
@@ -548,9 +709,9 @@ export const Navbar: React.FC<Props> = ({
                 </span>
               </div>
             ) : (
-              <div className="flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-800/80 border border-slate-300 dark:border-slate-700/70 text-[12px] leading-tight">
+              <div className="hidden sm:flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-800/80 border border-slate-300 dark:border-slate-700/70 text-[12px] leading-tight">
                 <Wrench className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                <span className="text-slate-900 dark:text-white font-bold hidden sm:inline max-w-[110px] truncate">
+                <span className="text-slate-900 dark:text-white font-bold max-w-[110px] truncate">
                   {currentUser.fullName}
                 </span>
               </div>
@@ -654,6 +815,21 @@ export const Navbar: React.FC<Props> = ({
               >
                 <Trophy className="w-3.5 h-3.5 mb-0.5" />
                 <span className="truncate w-full text-center">التقييم</span>
+              </button>
+            )}
+
+            {isStaff && (
+              <button
+                type="button"
+                onClick={() => handleSelectPage('quiz_results')}
+                className={`flex flex-col items-center justify-center py-1 px-0.5 rounded-lg transition-all ${
+                  currentPage === 'quiz_results'
+                    ? 'bg-blue-600 text-white font-bold'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                <GraduationCap className="w-3.5 h-3.5 mb-0.5" />
+                <span className="truncate w-full text-center">الاختبارات</span>
               </button>
             )}
 

@@ -13,6 +13,9 @@ import {
   MaterialTransferRecord,
   GeoPointRecord,
   WarehouseMaterialRequest,
+  TechnicianSubPage,
+  QuizAttempt,
+  QuizCategoryId,
 } from './types';
 import { getUsers, getCurrentUser, setCurrentUser, saveUsersCache } from './utils/storage';
 import { 
@@ -63,6 +66,9 @@ import {
   reviewMaterialRequestBySupervisorInFirebase,
   approveMaterialRequestByManagerTransaction,
   rejectMaterialRequestByManagerInFirebase,
+  subscribeToQuizAttempts,
+  saveQuizAttemptToFirebase,
+  deleteQuizAttemptFromFirebase,
 } from './firebase';
 import {
   inferTaskDispatchedFromBoard,
@@ -90,6 +96,7 @@ import { DispatchPage } from './components/DispatchPage';
 import { TaskBoardPage } from './components/TaskBoardPage';
 import { MonitoringPage } from './components/MonitoringPage';
 import { EvaluationPage } from './components/EvaluationPage';
+import { QuizLeaderboardPage } from './components/QuizLeaderboardPage';
 import { WarehousePage } from './components/WarehousePage';
 import { ArchivePage } from './components/ArchivePage';
 import { TechnicianView } from './components/TechnicianView';
@@ -131,7 +138,9 @@ export default function App() {
   const [materialUsages, setMaterialUsages] = useState<MaterialUsageRecord[]>([]);
   const [materialTransfers, setMaterialTransfers] = useState<MaterialTransferRecord[]>([]);
   const [materialRequests, setMaterialRequests] = useState<WarehouseMaterialRequest[]>([]);
+  const [quizAttempts, setQuizAttempts] = useState<QuizAttempt[]>([]);
   const [openWarehouseRequestsSignal, setOpenWarehouseRequestsSignal] = useState<number>(0);
+  const [techSubPage, setTechSubPage] = useState<TechnicianSubPage>('home');
   const [dismissedOverdueTaskIds, setDismissedOverdueTaskIds] = useState<Set<string>>(new Set());
 
   const knownTaskIdsRef = useRef<Set<string>>(new Set());
@@ -311,6 +320,8 @@ export default function App() {
                 // Device Push Notification + Audio Chime + Vibration
                 sendDevicePushNotification(task, () => {
                   setCurrentPage('technician_queue');
+                  const isBroadcastTask = task.assignedToId === 'all' || !task.assignedToId;
+                  setTechSubPage(isBroadcastTask ? 'broadcast' : 'pending');
                 });
 
                 // In-App Notification Toast
@@ -387,6 +398,10 @@ export default function App() {
       }
     });
 
+    const unsubQuizAttempts = subscribeToQuizAttempts((list) => {
+      setQuizAttempts(list);
+    });
+
     return () => {
       unsubUsers();
       unsubTasks();
@@ -398,6 +413,7 @@ export default function App() {
       unsubMaterialUsages();
       unsubMaterialTransfers();
       unsubMaterialRequests();
+      unsubQuizAttempts();
     };
   }, []);
 
@@ -639,6 +655,7 @@ export default function App() {
     setLoggedUser(user);
     setCurrentUser(user);
     currentUserRef.current = user;
+    setTechSubPage('home');
     const firstPage = getFirstAllowedPage(user);
     if (firstPage) {
       setCurrentPage(firstPage);
@@ -652,6 +669,7 @@ export default function App() {
   const handleLogout = () => {
     loggedSessionUserIdRef.current = null;
     lastTechPresenceAtRef.current = 0;
+    setTechSubPage('home');
     setLoggedUser(null);
     setCurrentUser(null);
   };
@@ -1314,6 +1332,31 @@ export default function App() {
     playSuccessSound();
   };
 
+  const handleSubmitQuizAttempt = async (payload: {
+    technicianId: string;
+    technicianName: string;
+    category: QuizCategoryId;
+    categoryLabel: string;
+    totalQuestions: number;
+    correctCount: number;
+    wrongCount: number;
+    points: number;
+    maxPoints: number;
+    percentage: number;
+    durationSeconds: number;
+  }): Promise<QuizAttempt> => {
+    const saved = await saveQuizAttemptToFirebase(payload);
+    playSuccessSound();
+    return saved;
+  };
+
+  const handleDeleteQuizAttempt = async (attemptId: string): Promise<void> => {
+    const active = currentUserRef.current || currentUser;
+    if (!active || active.role !== 'manager') return;
+    await deleteQuizAttemptFromFirebase(attemptId);
+    playSuccessSound();
+  };
+
   if (!isLoaded) {
     return (
       <LocationRequiredGate
@@ -1379,6 +1422,24 @@ export default function App() {
         ? materialRequests.filter((r) => r.status === 'pending_manager').length
         : 0;
 
+  const techBroadcastCount =
+    currentUser.role === 'technician'
+      ? tasks.filter(
+          (t) =>
+            t.status !== 'ready' &&
+            t.status !== 'rejected' &&
+            !t.rejectedAt &&
+            (t.assignedToId === 'all' || !t.assignedToId) &&
+            (t.status === 'pending' ||
+              (!t.acceptedAt && !t.completedAt && t.status !== 'paused' && t.status !== 'suspended'))
+        ).length
+      : 0;
+
+  const techDeductionBalance =
+    currentUser.role === 'technician' && typeof currentUser.deductionBalance === 'number'
+      ? currentUser.deductionBalance
+      : 0;
+
   const handleOpenMaterialRequestsQueue = () => {
     if (effectivePerms.canAccessWarehouse) {
       setCurrentPage('warehouse');
@@ -1411,6 +1472,11 @@ export default function App() {
         pendingCount={pendingCount}
         inProgressCount={inProgressCount}
         pendingMaterialRequestsCount={actionableMaterialRequestsCount}
+        techSubPage={techSubPage}
+        onTechSubPageChange={setTechSubPage}
+        techBroadcastCount={techBroadcastCount}
+        techDeductionBalance={techDeductionBalance}
+        techDeductionUnitLabel={deductionSettings.unitLabel}
         onOpenTechManagement={
           effectivePerms.canManageTechnicians
             ? () => setShowTechManagementModal(true)
@@ -1461,6 +1527,10 @@ export default function App() {
             onConsumeMaterialOnTask={handleConsumeMaterialOnTask}
             onCreateMaterialRequest={handleCreateMaterialRequest}
             onRefreshLocation={handleRefreshTechnicianLocation}
+            quizAttempts={quizAttempts}
+            onSubmitQuizAttempt={handleSubmitQuizAttempt}
+            activeSubPage={techSubPage}
+            onSubPageChange={setTechSubPage}
           />
         ) : !firstAllowedPage ? (
           <div className="max-w-lg mx-auto mt-10 bg-white dark:bg-slate-900 border border-rose-200 dark:border-rose-500/30 rounded-2xl p-8 text-center space-y-3 shadow-sm">
@@ -1560,6 +1630,18 @@ export default function App() {
                 deductionSettings={deductionSettings}
               />
             )}
+
+            {currentPage === 'quiz_results' &&
+              (currentUser.role === 'manager' || currentUser.role === 'supervisor') && (
+                <QuizLeaderboardPage
+                  currentUser={currentUser}
+                  technicians={technicians}
+                  attempts={quizAttempts}
+                  onDeleteAttempt={
+                    currentUser.role === 'manager' ? handleDeleteQuizAttempt : undefined
+                  }
+                />
+              )}
 
             {currentPage === 'warehouse' && effectivePerms.canAccessWarehouse && (
               <WarehousePage

@@ -257,6 +257,30 @@
         "transferRecordId": { "type": "string", "maxLength": 128 }
       },
       "required": ["id", "taskId", "taskNumber", "subscriberName", "technicianId", "technicianName", "materialName", "unit", "quantity", "disbursementPrice", "status", "createdAt", "updatedAt"]
+    },
+    "QuizAttempt": {
+      "title": "QuizAttempt",
+      "description": "Completed ISP field technician quiz attempt with score, points, accuracy, and duration for leaderboard ranking",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "technicianId": { "type": "string", "maxLength": 128 },
+        "technicianName": { "type": "string", "maxLength": 120 },
+        "category": {
+          "type": "string",
+          "enum": ["all", "challenge", "router_issues", "onu_issues", "fiber_optic", "router_types", "router_login"]
+        },
+        "categoryLabel": { "type": "string", "maxLength": 100 },
+        "totalQuestions": { "type": "number" },
+        "correctCount": { "type": "number" },
+        "wrongCount": { "type": "number" },
+        "points": { "type": "number" },
+        "maxPoints": { "type": "number" },
+        "percentage": { "type": "number" },
+        "durationSeconds": { "type": "number" },
+        "completedAt": { "type": "string", "maxLength": 50 }
+      },
+      "required": ["id", "technicianId", "technicianName", "category", "categoryLabel", "totalQuestions", "correctCount", "wrongCount", "points", "maxPoints", "percentage", "durationSeconds", "completedAt"]
     }
   },
   "firestore": {
@@ -299,6 +323,10 @@
     "/material_requests/{requestId}": {
       "schema": "WarehouseMaterialRequest",
       "description": "Technician warehouse material requests linked to tasks awaiting supervisor and manager approval"
+    },
+    "/quiz_attempts/{attemptId}": {
+      "schema": "QuizAttempt",
+      "description": "Technician ISP troubleshooting quiz attempts and points for supervisor and manager leaderboard"
     }
   }
 }

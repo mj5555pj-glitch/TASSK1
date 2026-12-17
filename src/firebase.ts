@@ -34,6 +34,8 @@ import {
   WarehouseMaterialRequest,
   GeoPointRecord,
   TechnicianLocationLog,
+  QuizAttempt,
+  QuizCategoryId,
 } from './types';
 import { SEVEN_DAYS_MS, isTaskOlderThanOneWeek, calculateDurationSeconds, formatDurationArabic } from './utils/time';
 import { DEFAULT_DEDUCTION_SETTINGS } from './utils/deductions';
@@ -2288,6 +2290,91 @@ export async function rejectMaterialRequestByManagerInFirebase(params: {
       throw error;
     }
     handleFirestoreError(error, OperationType.UPDATE, `${MATERIAL_REQUESTS_COLLECTION}/${params.requestId}`);
+    throw error;
+  }
+}
+
+// ============================================================================
+// Technician ISP Troubleshooting Quizzes & Leaderboard Attempts
+// ============================================================================
+
+const QUIZ_ATTEMPTS_COLLECTION = 'quiz_attempts';
+
+export function subscribeToQuizAttempts(
+  onUpdate: (attempts: QuizAttempt[]) => void
+): Unsubscribe {
+  const attemptsRef = collection(db, QUIZ_ATTEMPTS_COLLECTION);
+  const q = query(attemptsRef, orderBy('completedAt', 'desc'), limit(400));
+
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list: QuizAttempt[] = [];
+      snapshot.forEach((docSnap) => {
+        const data = docSnap.data() as QuizAttempt;
+        list.push({ ...data, id: docSnap.id });
+      });
+      onUpdate(list);
+    },
+    (error) => {
+      console.error('Firestore quiz_attempts onSnapshot error:', error);
+      handleFirestoreError(error, OperationType.LIST, QUIZ_ATTEMPTS_COLLECTION);
+    }
+  );
+}
+
+export async function saveQuizAttemptToFirebase(params: {
+  technicianId: string;
+  technicianName: string;
+  category: QuizCategoryId;
+  categoryLabel: string;
+  totalQuestions: number;
+  correctCount: number;
+  wrongCount: number;
+  points: number;
+  maxPoints: number;
+  percentage: number;
+  durationSeconds: number;
+}): Promise<QuizAttempt> {
+  const id = `quiz_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  const safeTotal = Math.max(1, Math.min(100, Math.round(params.totalQuestions)));
+  const safeCorrect = Math.max(0, Math.min(safeTotal, Math.round(params.correctCount)));
+  const safeWrong = Math.max(0, Math.min(safeTotal, Math.round(params.wrongCount)));
+  const safeMaxPoints = Math.max(1, Math.min(5000, Math.round(params.maxPoints)));
+  const safePoints = Math.max(0, Math.min(5000, Math.round(params.points)));
+  const safePercentage = Math.max(0, Math.min(100, Math.round(params.percentage)));
+  const safeDuration = Math.max(0, Math.min(86400, Math.round(params.durationSeconds)));
+
+  const record: QuizAttempt = {
+    id,
+    technicianId: params.technicianId.trim().slice(0, 128),
+    technicianName: params.technicianName.trim().slice(0, 120),
+    category: params.category,
+    categoryLabel: params.categoryLabel.trim().slice(0, 100),
+    totalQuestions: safeTotal,
+    correctCount: safeCorrect,
+    wrongCount: safeWrong,
+    points: safePoints,
+    maxPoints: safeMaxPoints,
+    percentage: safePercentage,
+    durationSeconds: safeDuration,
+    completedAt: new Date().toISOString(),
+  };
+
+  try {
+    await setDoc(doc(db, QUIZ_ATTEMPTS_COLLECTION, id), record);
+    return record;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `${QUIZ_ATTEMPTS_COLLECTION}/${id}`);
+    throw error;
+  }
+}
+
+export async function deleteQuizAttemptFromFirebase(attemptId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, QUIZ_ATTEMPTS_COLLECTION, attemptId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `${QUIZ_ATTEMPTS_COLLECTION}/${attemptId}`);
     throw error;
   }
 }

@@ -106,6 +106,42 @@ service cloud.firestore {
       allow delete: if isValidRequestId(requestId);
     }
 
+    function isValidQuizAttempt(data) {
+      return data.keys().hasAll([
+          'id', 'technicianId', 'technicianName', 'category', 'categoryLabel',
+          'totalQuestions', 'correctCount', 'wrongCount', 'points', 'maxPoints',
+          'percentage', 'durationSeconds', 'completedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'technicianId', 'technicianName', 'category', 'categoryLabel',
+          'totalQuestions', 'correctCount', 'wrongCount', 'points', 'maxPoints',
+          'percentage', 'durationSeconds', 'completedAt'
+        ])
+        && data.id is string && data.id.size() >= 1 && data.id.size() <= 128
+        && data.technicianId is string && data.technicianId.size() >= 1 && data.technicianId.size() <= 128
+        && data.technicianName is string && data.technicianName.size() >= 1 && data.technicianName.size() <= 120
+        && data.category in ['all', 'challenge', 'router_issues', 'onu_issues', 'fiber_optic', 'router_types', 'router_login']
+        && data.categoryLabel is string && data.categoryLabel.size() >= 1 && data.categoryLabel.size() <= 100
+        && data.totalQuestions is number && data.totalQuestions >= 1 && data.totalQuestions <= 100
+        && data.correctCount is number && data.correctCount >= 0 && data.correctCount <= data.totalQuestions
+        && data.wrongCount is number && data.wrongCount >= 0 && data.wrongCount <= data.totalQuestions
+        && data.points is number && data.points >= 0 && data.points <= 5000
+        && data.maxPoints is number && data.maxPoints >= 1 && data.maxPoints <= 5000
+        && data.percentage is number && data.percentage >= 0 && data.percentage <= 100
+        && data.durationSeconds is number && data.durationSeconds >= 0 && data.durationSeconds <= 86400
+        && data.completedAt is string && data.completedAt.size() >= 1 && data.completedAt.size() <= 50;
+    }
+
+    // Technician ISP troubleshooting quiz attempts & leaderboard scores
+    match /quiz_attempts/{attemptId} {
+      allow read: if true;
+      allow create: if isValidRequestId(attemptId)
+        && isValidQuizAttempt(request.resource.data)
+        && request.resource.data.id == attemptId;
+      allow update: if false;
+      allow delete: if isValidRequestId(attemptId);
+    }
+
     match /{document=**} {
       allow read, write: if false;
     }

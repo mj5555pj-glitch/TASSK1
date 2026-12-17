@@ -126,7 +126,20 @@ export interface TechnicianLocationLog {
   subscriberName?: string;
 }
 
-export type PageView = 'dispatch' | 'task_board' | 'monitoring' | 'evaluation' | 'warehouse' | 'material_requests' | 'technician_locations' | 'technician_queue' | 'archive';
+export type PageView = 'dispatch' | 'task_board' | 'monitoring' | 'evaluation' | 'quiz_results' | 'warehouse' | 'material_requests' | 'technician_locations' | 'technician_queue' | 'archive';
+
+export type TechnicianSubPage =
+  | 'home'
+  | 'broadcast'
+  | 'pending'
+  | 'in_progress'
+  | 'paused'
+  | 'suspended'
+  | 'rejected'
+  | 'completed'
+  | 'evaluation'
+  | 'deductions'
+  | 'quiz';
 
 export interface CleanupLog {
   timestamp: string;
@@ -268,4 +281,38 @@ export interface WarehouseMaterialRequest {
   transferRecordId?: string;
 }
 
+export type QuizTopicId =
+  | 'router_issues'
+  | 'onu_issues'
+  | 'fiber_optic'
+  | 'router_types'
+  | 'router_login';
 
+export type QuizCategoryId = 'all' | 'challenge' | QuizTopicId;
+
+export interface QuizQuestion {
+  id: string;
+  category: QuizTopicId;
+  difficulty: 'easy' | 'medium' | 'hard';
+  points: number;
+  question: string;
+  correctAnswer: string;
+  wrongAnswers: [string, string, string];
+  explanation: string;
+}
+
+export interface QuizAttempt {
+  id: string;
+  technicianId: string;
+  technicianName: string;
+  category: QuizCategoryId;
+  categoryLabel: string;
+  totalQuestions: number;
+  correctCount: number;
+  wrongCount: number;
+  points: number;
+  maxPoints: number;
+  percentage: number;
+  durationSeconds: number;
+  completedAt: string;
+}

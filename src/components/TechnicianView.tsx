@@ -10,6 +10,9 @@ import {
   MaterialItem,
   WarehouseMaterialRequest,
   MaterialRequestStatus,
+  TechnicianSubPage,
+  QuizAttempt,
+  QuizCategoryId,
 } from '../types';
 import { 
   formatArabicDateTime, 
@@ -27,8 +30,8 @@ import {
 import { formatIQD, formatQuantity } from '../utils/warehouse';
 import { evaluateSingleTechnician } from '../utils/evaluation';
 import { TechnicianOwnEvaluationCard } from './TechnicianEvaluationSection';
+import { TechnicianQuizPage } from './TechnicianQuizPage';
 import { WhatsAppPreviewModal } from './WhatsAppPreviewModal';
-import { NotificationSettingsBanner } from './NotificationSettingsBanner';
 import { 
   Phone, 
   MessageSquare, 
@@ -50,6 +53,9 @@ import {
   Wallet,
   ChevronDown,
   ChevronUp,
+  ChevronLeft,
+  ArrowRight,
+  Trophy,
   XCircle,
   Package,
   PackagePlus,
@@ -58,6 +64,7 @@ import {
   AlertCircle,
   MapPin,
   RefreshCw,
+  GraduationCap,
 } from 'lucide-react';
 
 interface Props {
@@ -95,6 +102,22 @@ interface Props {
     note?: string;
   }) => Promise<void>;
   onRefreshLocation?: () => Promise<void>;
+  quizAttempts?: QuizAttempt[];
+  onSubmitQuizAttempt?: (payload: {
+    technicianId: string;
+    technicianName: string;
+    category: QuizCategoryId;
+    categoryLabel: string;
+    totalQuestions: number;
+    correctCount: number;
+    wrongCount: number;
+    points: number;
+    maxPoints: number;
+    percentage: number;
+    durationSeconds: number;
+  }) => Promise<QuizAttempt>;
+  activeSubPage?: TechnicianSubPage;
+  onSubPageChange?: (subPage: TechnicianSubPage) => void;
 }
 
 export const TechnicianView: React.FC<Props> = ({
@@ -117,8 +140,21 @@ export const TechnicianView: React.FC<Props> = ({
   onConsumeMaterialOnTask,
   onCreateMaterialRequest,
   onRefreshLocation,
+  quizAttempts = [],
+  onSubmitQuizAttempt,
+  activeSubPage,
+  onSubPageChange,
 }) => {
-  const [activeTab, setActiveTab] = useState<'broadcast' | 'pending' | 'in_progress' | 'paused' | 'suspended' | 'rejected' | 'completed' | 'all'>('broadcast');
+  const [internalSubPage, setInternalSubPage] = useState<TechnicianSubPage>('home');
+  const currentSubPage: TechnicianSubPage = activeSubPage ?? internalSubPage;
+  const navigateToSubPage = (page: TechnicianSubPage) => {
+    if (onSubPageChange) {
+      onSubPageChange(page);
+    } else {
+      setInternalSubPage(page);
+    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
   const [deductionListCollapsed, setDeductionListCollapsed] = useState(false);
   const [selectedTaskForWhatsApp, setSelectedTaskForWhatsApp] = useState<MaintenanceTask | null>(null);
   const [completingTaskId, setCompletingTaskId] = useState<string | null>(null);
@@ -161,6 +197,15 @@ export const TechnicianView: React.FC<Props> = ({
     () => evaluateSingleTechnician(technician, allTechnicians, tasks, deductionSettings),
     [technician, allTechnicians, tasks, deductionSettings]
   );
+
+  const myQuizSummary = useMemo(() => {
+    const mine = quizAttempts.filter((a) => a.technicianId === technician.id);
+    const bestPoints = mine.reduce((max, a) => Math.max(max, Number(a.points) || 0), 0);
+    return {
+      count: mine.length,
+      bestPoints,
+    };
+  }, [quizAttempts, technician.id]);
 
   const visibleTasks = tasks.filter((t) => t.status !== 'ready');
 
@@ -216,18 +261,8 @@ export const TechnicianView: React.FC<Props> = ({
     (t) => t.assignedToId === technician.id && (t.status === 'completed' || !!t.completedAt)
   );
 
-  // 8. All tasks relevant to this technician
-  const myAllTasks = visibleTasks.filter(
-    (t) =>
-      t.assignedToId === technician.id ||
-      t.rejectedById === technician.id ||
-      (t.status !== 'rejected' && !t.rejectedAt && (t.assignedToId === 'all' || !t.assignedToId) && (t.status === 'pending' || !t.acceptedAt))
-  );
-
   const displayedTasks = (() => {
-    switch (activeTab) {
-      case 'broadcast':
-        return broadcastTasks;
+    switch (currentSubPage) {
       case 'pending':
         return directPendingTasks;
       case 'in_progress':
@@ -240,9 +275,8 @@ export const TechnicianView: React.FC<Props> = ({
         return rejectedTasks;
       case 'completed':
         return completedTasks;
-      case 'all':
       default:
-        return myAllTasks;
+        return [];
     }
   })();
 
@@ -283,7 +317,7 @@ export const TechnicianView: React.FC<Props> = ({
       await onPauseTask(task, pauseReason);
       setPausingTaskId(null);
       setPauseReason('');
-      setActiveTab('paused');
+      navigateToSubPage('paused');
     } finally {
       setActionLoading(false);
     }
@@ -304,7 +338,7 @@ export const TechnicianView: React.FC<Props> = ({
       await onSuspendTask(task, suspendReason);
       setSuspendingTaskId(null);
       setSuspendReason('');
-      setActiveTab('suspended');
+      navigateToSubPage('suspended');
     } finally {
       setActionLoading(false);
     }
@@ -332,7 +366,7 @@ export const TechnicianView: React.FC<Props> = ({
       await onRejectTask(task, trimmed);
       setRejectingTaskId(null);
       setRejectReason('');
-      setActiveTab('rejected');
+      navigateToSubPage('rejected');
     } catch {
       setRejectError('تعذر حفظ رفض المهمة، يرجى المحاولة مرة أخرى.');
     } finally {
@@ -344,7 +378,7 @@ export const TechnicianView: React.FC<Props> = ({
     try {
       setActionLoading(true);
       await onResumeTask(taskId);
-      setActiveTab('in_progress');
+      navigateToSubPage('in_progress');
     } finally {
       setActionLoading(false);
     }
@@ -354,7 +388,7 @@ export const TechnicianView: React.FC<Props> = ({
     try {
       setActionLoading(true);
       await onAcceptTask(taskId);
-      setActiveTab('in_progress');
+      navigateToSubPage('in_progress');
     } catch (err) {
       console.warn('Task acceptance blocked or failed:', err);
     } finally {
@@ -626,114 +660,625 @@ export const TechnicianView: React.FC<Props> = ({
     }
   };
 
+  const subPageHeaderMeta = (() => {
+    switch (currentSubPage) {
+      case 'broadcast':
+        return {
+          title: 'المهام العامة المرسلة للكل',
+          subtitle: 'مهام عامة متاحة لأي فني — يمكنك أخذ المهمة ونسبها لنفسك والبدء بها فوراً',
+          badge: `${broadcastTasks.length} متاحة`,
+          icon: <Users className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />,
+          iconBox: 'bg-emerald-50 dark:bg-emerald-500/15 border-emerald-200 dark:border-emerald-500/30',
+        };
+      case 'pending':
+        return {
+          title: 'المهام بانتظار قبولي',
+          subtitle: 'طلبات الصيانة الموجهة إليك مباشرة بانتظار قبولك والبدء بها',
+          badge: `${directPendingTasks.length} طلب`,
+          icon: <Clock className="w-5 h-5 text-amber-600 dark:text-amber-400" />,
+          iconBox: 'bg-amber-50 dark:bg-amber-500/15 border-amber-200 dark:border-amber-500/30',
+        };
+      case 'in_progress':
+        return {
+          title: 'المهام قيد التنفيذ',
+          subtitle: 'المهام الجارية حالياً مع عداد الوقت المباشر وخيارات الصرف وطلب الأغراض',
+          badge: `${inProgressTasks.length} مهمة`,
+          icon: <Play className="w-5 h-5 text-blue-600 dark:text-blue-400" />,
+          iconBox: 'bg-blue-50 dark:bg-blue-500/15 border-blue-200 dark:border-blue-500/30',
+        };
+      case 'paused':
+        return {
+          title: 'المهام المتوقفة مؤقتاً',
+          subtitle: 'مهام أوقفتها مؤقتاً مع حفظ وقت العمل ويمكنك استئنافها في أي وقت',
+          badge: `${pausedTasks.length} مهمة`,
+          icon: <Pause className="w-5 h-5 text-yellow-700 dark:text-yellow-400" />,
+          iconBox: 'bg-yellow-50 dark:bg-yellow-500/15 border-yellow-300 dark:border-yellow-500/30',
+        };
+      case 'suspended':
+        return {
+          title: 'المهام المعلقة',
+          subtitle: 'مهام قمت بتعليقها لحين توفر المشترك أو القطع المطلوبة',
+          badge: `${suspendedTasks.length} مهمة`,
+          icon: <PauseCircle className="w-5 h-5 text-orange-600 dark:text-orange-400" />,
+          iconBox: 'bg-orange-50 dark:bg-orange-500/15 border-orange-200 dark:border-orange-500/30',
+        };
+      case 'rejected':
+        return {
+          title: 'المهام المغلقة (المرفوضة)',
+          subtitle: 'سجل الطلبات التي قمت برفضها وإغلاقها مع ذكر السبب',
+          badge: `${rejectedTasks.length} مغلقة`,
+          icon: <XCircle className="w-5 h-5 text-rose-600 dark:text-rose-400" />,
+          iconBox: 'bg-rose-50 dark:bg-rose-500/15 border-rose-200 dark:border-rose-500/30',
+        };
+      case 'completed':
+        return {
+          title: 'المهام المنجزة',
+          subtitle: 'كافة المهام التي أتممتها بنجاح مع توثيق وقت الإنجاز والمبالغ',
+          badge: `${completedTasks.length} مهمة`,
+          icon: <CheckCircle2 className="w-5 h-5 text-teal-600 dark:text-teal-400" />,
+          iconBox: 'bg-teal-50 dark:bg-teal-500/15 border-teal-200 dark:border-teal-500/30',
+        };
+      case 'evaluation':
+        return {
+          title: 'تقييم الأداء الأسبوعي',
+          subtitle: 'تفاصيل تقييمك وترتيبك بناءً على عدد الطلبات المنجزة وسرعة الإنجاز',
+          badge: `${ownPerformance.evaluation.totalScore} / 100`,
+          icon: <Trophy className="w-5 h-5 text-amber-600 dark:text-amber-400" />,
+          iconBox: 'bg-amber-50 dark:bg-amber-500/15 border-amber-200 dark:border-amber-500/30',
+        };
+      case 'deductions':
+        return {
+          title: 'رصيد الخصومات وتفاصيلها',
+          subtitle: 'رصيد الخصومات المترتب عليك، نسب الخصم المعتمدة، وسجل أسباب كل خصم',
+          badge: formatDeductionAmount(
+            typeof technician.deductionBalance === 'number' ? technician.deductionBalance : 0,
+            deductionSettings.unitLabel
+          ),
+          icon: <Wallet className="w-5 h-5 text-rose-600 dark:text-rose-400" />,
+          iconBox: 'bg-rose-50 dark:bg-rose-500/15 border-rose-200 dark:border-rose-500/30',
+        };
+      case 'quiz':
+        return {
+          title: 'اختبارات الفني (مشاكل الإنترنت والراوترات)',
+          subtitle: 'اختبر خبرتك في مشاكل الراوتر والأونيو والكيبل الضوئي والدخوليات واجمع أعلى النقاط',
+          badge: myQuizSummary.bestPoints > 0 ? `أعلى نقاطك: ${myQuizSummary.bestPoints}` : 'للفنيين فقط',
+          icon: <GraduationCap className="w-5 h-5 text-blue-600 dark:text-blue-400" />,
+          iconBox: 'bg-blue-50 dark:bg-blue-500/15 border-blue-200 dark:border-blue-500/30',
+        };
+      default:
+        return null;
+    }
+  })();
+
+  const isTaskStatusSubPage =
+    currentSubPage === 'pending' ||
+    currentSubPage === 'in_progress' ||
+    currentSubPage === 'paused' ||
+    currentSubPage === 'suspended' ||
+    currentSubPage === 'rejected' ||
+    currentSubPage === 'completed';
+
   return (
-    <div className="space-y-6" dir="rtl">
-      {/* Top Banner */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-6 shadow-sm dark:shadow-xl transition-colors">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
-          <div className="flex items-center gap-3 sm:gap-4">
-            <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/20 text-emerald-700 dark:text-emerald-400 flex items-center justify-center font-bold text-lg sm:text-xl shadow-inner shrink-0">
-              {technician.fullName.charAt(0)}
-            </div>
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
-                <h1 className="text-lg sm:text-2xl font-bold text-slate-900 dark:text-white truncate">
-                  أهلاً بك، الفني {technician.fullName}
-                </h1>
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-500/20 shrink-0">
-                  <ShieldCheck className="w-3.5 h-3.5" />
-                  <span>فني صيانة معتمد</span>
-                </span>
+    <div className="space-y-5" dir="rtl">
+      {reqSuccessMsg && (
+        <div className="p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-500/40 text-emerald-800 dark:text-emerald-300 text-xs sm:text-sm font-bold flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4 shrink-0" />
+          <span>{reqSuccessMsg}</span>
+        </div>
+      )}
+
+      {/* ==================== HOME VIEW ==================== */}
+      {currentSubPage === 'home' && (
+        <>
+          {/* بطاقة الترحيب (تبقى كما هي مع جعل كل بطاقة حالة قابلة للضغط لفتح صفحتها المخصصة) */}
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-6 shadow-sm dark:shadow-xl transition-colors">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
+              <div className="flex items-center gap-3 sm:gap-4">
+                <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/20 text-emerald-700 dark:text-emerald-400 flex items-center justify-center font-bold text-lg sm:text-xl shadow-inner shrink-0">
+                  {technician.fullName.charAt(0)}
+                </div>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
+                    <h1 className="text-lg sm:text-2xl font-bold text-slate-900 dark:text-white truncate">
+                      أهلاً بك، الفني {technician.fullName}
+                    </h1>
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-500/20 shrink-0">
+                      <ShieldCheck className="w-3.5 h-3.5" />
+                      <span>فني صيانة معتمد</span>
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400 mt-1 flex-wrap">
+                    <span>{technician.specialty || 'صيانة شبكات الإنترنت'}</span>
+                    <span>·</span>
+                    <span className="flex items-center gap-1 text-emerald-600 dark:text-emerald-400">
+                      <Radio className="w-3 h-3 animate-pulse" />
+                      <span>فايبر بيس متصل</span>
+                    </span>
+                    <span>·</span>
+                    <span className="inline-flex items-center gap-1 text-blue-700 dark:text-blue-400 font-semibold">
+                      <MapPin className="w-3 h-3" />
+                      <span>
+                        الموقع:{' '}
+                        {technician.lastLocation?.capturedAt
+                          ? formatRelativeLocationAge(technician.lastLocation.capturedAt, currentTime)
+                          : 'بانتظار التحديث'}
+                      </span>
+                    </span>
+                    {onRefreshLocation && (
+                      <button
+                        type="button"
+                        disabled={refreshingLocation}
+                        onClick={async () => {
+                          try {
+                            setRefreshingLocation(true);
+                            await onRefreshLocation();
+                          } catch {
+                            // LocationRequiredGate locks automatically if GPS fails
+                          } finally {
+                            setRefreshingLocation(false);
+                          }
+                        }}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-blue-50 dark:bg-blue-500/10 hover:bg-blue-100 dark:hover:bg-blue-500/20 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-500/30 font-semibold text-[11px] transition-colors disabled:opacity-60 cursor-pointer"
+                      >
+                        <RefreshCw className={`w-3 h-3 ${refreshingLocation ? 'animate-spin' : ''}`} />
+                        <span>{refreshingLocation ? 'جاري التحديث...' : 'تحديث الموقع'}</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
               </div>
-              <div className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400 mt-1 flex-wrap">
-                <span>{technician.specialty || 'صيانة شبكات الإنترنت'}</span>
-                <span>·</span>
-                <span className="flex items-center gap-1 text-emerald-600 dark:text-emerald-400">
-                  <Radio className="w-3 h-3 animate-pulse" />
-                  <span>فايبر بيس متصل</span>
-                </span>
-                <span>·</span>
-                <span className="inline-flex items-center gap-1 text-blue-700 dark:text-blue-400 font-semibold">
-                  <MapPin className="w-3 h-3" />
-                  <span>
-                    الموقع:{' '}
-                    {technician.lastLocation?.capturedAt
-                      ? formatRelativeLocationAge(technician.lastLocation.capturedAt, currentTime)
-                      : 'بانتظار التحديث'}
-                  </span>
-                </span>
-                {onRefreshLocation && (
-                  <button
-                    type="button"
-                    disabled={refreshingLocation}
-                    onClick={async () => {
-                      try {
-                        setRefreshingLocation(true);
-                        await onRefreshLocation();
-                      } catch {
-                        // LocationRequiredGate locks automatically if GPS fails
-                      } finally {
-                        setRefreshingLocation(false);
-                      }
-                    }}
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-blue-50 dark:bg-blue-500/10 hover:bg-blue-100 dark:hover:bg-blue-500/20 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-500/30 font-semibold text-[11px] transition-colors disabled:opacity-60"
-                  >
-                    <RefreshCw className={`w-3 h-3 ${refreshingLocation ? 'animate-spin' : ''}`} />
-                    <span>{refreshingLocation ? 'جاري التحديث...' : 'تحديث الموقع'}</span>
-                  </button>
-                )}
+
+              {/* البطاقات الـ 7 القابلة للضغط — كل بطاقة توجه إلى صفحتها المخصصة */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-1.5 sm:gap-2 w-full lg:w-auto">
+                <button
+                  type="button"
+                  onClick={() => navigateToSubPage('broadcast')}
+                  className="p-2.5 sm:px-2.5 sm:py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100/90 dark:bg-emerald-500/10 dark:hover:bg-emerald-500/20 border border-emerald-200 dark:border-emerald-500/30 text-center sm:text-right transition-all cursor-pointer hover:shadow-sm active:scale-[0.98]"
+                >
+                  <div className="text-[10px] sm:text-[11px] text-emerald-800 dark:text-emerald-300 font-bold flex items-center justify-center sm:justify-start gap-1">
+                    <Users className="w-3 h-3 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                    <span>مرسلة للكل</span>
+                  </div>
+                  <div className="text-base sm:text-lg font-black text-emerald-700 dark:text-emerald-400 tabular-nums mt-0.5">
+                    {broadcastTasks.length} متاحة
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => navigateToSubPage('pending')}
+                  className="p-2.5 sm:px-2.5 sm:py-2 rounded-xl bg-amber-50 hover:bg-amber-100/90 dark:bg-amber-500/10 dark:hover:bg-amber-500/20 border border-amber-200 dark:border-amber-500/25 text-center sm:text-right transition-all cursor-pointer hover:shadow-sm active:scale-[0.98]"
+                >
+                  <div className="text-[10px] sm:text-[11px] text-amber-800 dark:text-amber-300 font-medium">
+                    بانتظار قبولي
+                  </div>
+                  <div className="text-base sm:text-lg font-black text-amber-700 dark:text-amber-400 tabular-nums mt-0.5">
+                    {directPendingTasks.length} طلب
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => navigateToSubPage('in_progress')}
+                  className="p-2.5 sm:px-2.5 sm:py-2 rounded-xl bg-blue-50 hover:bg-blue-100/90 dark:bg-blue-500/10 dark:hover:bg-blue-500/20 border border-blue-200 dark:border-blue-500/25 text-center sm:text-right transition-all cursor-pointer hover:shadow-sm active:scale-[0.98]"
+                >
+                  <div className="text-[10px] sm:text-[11px] text-blue-800 dark:text-blue-300 font-medium">
+                    قيد التنفيذ
+                  </div>
+                  <div className="text-base sm:text-lg font-black text-blue-700 dark:text-blue-400 tabular-nums mt-0.5">
+                    {inProgressTasks.length} مهمة
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => navigateToSubPage('paused')}
+                  className="p-2.5 sm:px-2.5 sm:py-2 rounded-xl bg-yellow-50 hover:bg-yellow-100/90 dark:bg-yellow-500/10 dark:hover:bg-yellow-500/20 border border-yellow-300 dark:border-yellow-500/30 text-center sm:text-right transition-all cursor-pointer hover:shadow-sm active:scale-[0.98]"
+                >
+                  <div className="text-[10px] sm:text-[11px] text-yellow-800 dark:text-yellow-300 font-medium">
+                    متوقفة مؤقتاً
+                  </div>
+                  <div className="text-base sm:text-lg font-black text-yellow-700 dark:text-yellow-400 tabular-nums mt-0.5">
+                    {pausedTasks.length} مهمة
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => navigateToSubPage('suspended')}
+                  className="p-2.5 sm:px-2.5 sm:py-2 rounded-xl bg-orange-50 hover:bg-orange-100/90 dark:bg-orange-500/10 dark:hover:bg-orange-500/20 border border-orange-200 dark:border-orange-500/30 text-center sm:text-right transition-all cursor-pointer hover:shadow-sm active:scale-[0.98]"
+                >
+                  <div className="text-[10px] sm:text-[11px] text-orange-800 dark:text-orange-300 font-medium">
+                    المهام المعلقة
+                  </div>
+                  <div className="text-base sm:text-lg font-black text-orange-700 dark:text-orange-400 tabular-nums mt-0.5">
+                    {suspendedTasks.length} مهمة
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => navigateToSubPage('rejected')}
+                  className="p-2.5 sm:px-2.5 sm:py-2 rounded-xl bg-rose-50 hover:bg-rose-100/90 dark:bg-rose-500/10 dark:hover:bg-rose-500/20 border border-rose-200 dark:border-rose-500/30 text-center sm:text-right transition-all cursor-pointer hover:shadow-sm active:scale-[0.98]"
+                >
+                  <div className="text-[10px] sm:text-[11px] text-rose-800 dark:text-rose-300 font-medium">
+                    المغلقة
+                  </div>
+                  <div className="text-base sm:text-lg font-black text-rose-700 dark:text-rose-400 tabular-nums mt-0.5">
+                    {rejectedTasks.length} مغلقة
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => navigateToSubPage('completed')}
+                  className="col-span-2 sm:col-span-1 p-2.5 sm:px-2.5 sm:py-2 rounded-xl bg-teal-50 hover:bg-teal-100/90 dark:bg-teal-500/10 dark:hover:bg-teal-500/20 border border-teal-200 dark:border-teal-500/25 text-center sm:text-right transition-all cursor-pointer hover:shadow-sm active:scale-[0.98]"
+                >
+                  <div className="text-[10px] sm:text-[11px] text-teal-800 dark:text-teal-300 font-medium">
+                    المنجزة
+                  </div>
+                  <div className="text-base sm:text-lg font-black text-teal-700 dark:text-teal-400 tabular-nums mt-0.5">
+                    {completedTasks.length} مهمة
+                  </div>
+                </button>
               </div>
             </div>
           </div>
 
-          {/* Quick Counter Badges - responsive columns including Closed/Rejected */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-1.5 sm:gap-2 w-full lg:w-auto">
-            <div className="p-2 sm:px-2.5 sm:py-2 rounded-xl bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/30 text-center sm:text-right">
-              <div className="text-[10px] sm:text-[11px] text-emerald-800 dark:text-emerald-300 font-bold flex items-center justify-center sm:justify-start gap-1">
-                <Users className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
-                <span>مرسلة للكل</span>
+          {/* عهدة المواد من المخزن ومبالغ تحصيل المهام والذمة المالية بالدينار العراقي (تبقى على الشاشة الرئيسية) */}
+          <div
+            className={`rounded-2xl border p-4 sm:p-5 shadow-sm dark:shadow-lg transition-all space-y-3 ${
+              myTotalFinancialDebt > 0
+                ? 'bg-white dark:bg-slate-900 border-rose-300 dark:border-rose-500/40'
+                : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800'
+            }`}
+          >
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-indigo-50 dark:bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-500/30 flex items-center justify-center shrink-0">
+                  <Package className="w-5 h-5" />
+                </div>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-sm sm:text-base font-bold text-slate-900 dark:text-white">
+                      الذمة المالية وعهدة المخزن
+                    </span>
+                    <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                      {availableStocks.length} مادة متوفرة
+                      {myUnsettledCollectionTasks.length > 0 && ` · ${myUnsettledCollectionTasks.length} تحصيل غير مصفر`}
+                      {myPendingMaterialRequestsCount > 0 && ` · ${myPendingMaterialRequestsCount} طلب قيد الموافقة`}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
+                    مبالغ التحصيل من المشتركين وقيمة المواد المباعة تبقى في ذمتك حتى تصفيرها من المدير
+                  </p>
+                  {myTotalFinancialDebt > 0 && (
+                    <div className="flex flex-wrap items-center gap-2 mt-1.5 text-[11px] font-bold">
+                      {myTaskCollectionDebt > 0 && (
+                        <span className="text-amber-800 dark:text-amber-300 tabular-nums">
+                          ذمة تحصيل المهام: {formatIQD(myTaskCollectionDebt)}
+                        </span>
+                      )}
+                      {myTaskCollectionDebt > 0 && myMaterialDebt > 0 && (
+                        <span className="text-slate-300 dark:text-slate-700" aria-hidden="true">·</span>
+                      )}
+                      {myMaterialDebt > 0 && (
+                        <span className="text-indigo-800 dark:text-indigo-300 tabular-nums">
+                          ذمة مواد المخزن: {formatIQD(myMaterialDebt)}
+                        </span>
+                      )}
+                    </div>
+                  )}
+                </div>
               </div>
-              <div className="text-base sm:text-lg font-black text-emerald-700 dark:text-emerald-400 tabular-nums">{broadcastTasks.length} متاحة</div>
+
+              <div className="flex items-center gap-2 self-end sm:self-center flex-wrap">
+                <div
+                  className={`px-3.5 py-2 rounded-xl border text-xs sm:text-sm font-black tabular-nums ${
+                    myTotalFinancialDebt > 0
+                      ? 'bg-rose-50 dark:bg-rose-500/15 border-rose-200 dark:border-rose-500/35 text-rose-700 dark:text-rose-300'
+                      : 'bg-emerald-50 dark:bg-emerald-500/10 border-emerald-200 dark:border-emerald-500/25 text-emerald-700 dark:text-emerald-300'
+                  }`}
+                  dir="ltr"
+                >
+                  إجمالي الذمة: {formatIQD(myTotalFinancialDebt)}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setCustodyExpanded((prev) => !prev)}
+                  className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold flex items-center gap-1 border border-slate-200 dark:border-slate-700 cursor-pointer"
+                >
+                  <span>
+                    {custodyExpanded
+                      ? 'إخفاء التفاصيل'
+                      : `التفاصيل (${availableStocks.length + myUnsettledCollectionTasks.length + myMaterialRequests.length})`}
+                  </span>
+                  {custodyExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                </button>
+              </div>
             </div>
-            <div className="p-2 sm:px-2.5 sm:py-2 rounded-xl bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/20 text-center sm:text-right">
-              <div className="text-[10px] sm:text-[11px] text-amber-800 dark:text-amber-300 font-medium">بانتظار قبولي</div>
-              <div className="text-base sm:text-lg font-black text-amber-700 dark:text-amber-400 tabular-nums">{directPendingTasks.length} طلب</div>
+
+            {custodyExpanded && (
+              <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-4">
+                {/* Task subscriber collection amounts owed */}
+                {myAllCollectionTasks.length > 0 && (
+                  <div className="space-y-2">
+                    <div className="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+                      <Coins className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+                      <span>سجل مبالغ التحصيل من المشتركين ({myAllCollectionTasks.length}):</span>
+                    </div>
+                    <div className="space-y-1.5 max-h-52 overflow-y-auto">
+                      {myAllCollectionTasks.slice(0, 20).map((t) => (
+                        <div
+                          key={t.id}
+                          className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs"
+                        >
+                          <div>
+                            <span className="font-mono font-bold text-blue-600 dark:text-blue-400" dir="ltr">
+                              {t.taskNumber}
+                            </span>
+                            <span className="text-slate-500 mx-1.5">·</span>
+                            <span className="font-bold text-slate-900 dark:text-white">{t.subscriberName}</span>
+                            <span className="text-slate-500 mx-1.5">·</span>
+                            <span className="text-[11px] text-slate-500 dark:text-slate-400">{t.taskType}</span>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <span
+                              className={`font-mono font-black ${
+                                t.collectionSettled
+                                  ? 'text-emerald-700 dark:text-emerald-400'
+                                  : 'text-rose-700 dark:text-rose-400'
+                              }`}
+                              dir="ltr"
+                            >
+                              {formatIQD(t.collectionAmount || 0)}
+                            </span>
+                            <span
+                              className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
+                                t.collectionSettled
+                                  ? 'bg-emerald-100 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300'
+                                  : 'bg-rose-100 dark:bg-rose-500/20 text-rose-700 dark:text-rose-300'
+                              }`}
+                            >
+                              {t.collectionSettled ? 'تم التصفير' : 'بذمتك للمدير'}
+                            </span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Available custody items */}
+                <div className="space-y-2">
+                  <div className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                    المواد المتوفرة في عهدتك ({availableStocks.length}):
+                  </div>
+                  {availableStocks.length === 0 ? (
+                    <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 text-xs text-slate-500 text-center">
+                      لا توجد مواد مستلمة في عهدتك حالياً.
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                      {availableStocks.map((st) => (
+                        <div
+                          key={st.id}
+                          className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-indigo-200 dark:border-indigo-500/25 flex items-center justify-between gap-2 text-xs"
+                        >
+                          <div>
+                            <div className="font-bold text-slate-900 dark:text-white">{st.materialName}</div>
+                            <div className="text-[11px] text-emerald-700 dark:text-emerald-400 font-semibold">
+                              سعر المخزن: {formatIQD(st.unitPrice)} / {st.unit}
+                            </div>
+                          </div>
+                          <span className="px-2.5 py-1 rounded-lg bg-indigo-100 dark:bg-indigo-500/20 text-indigo-800 dark:text-indigo-300 font-black shrink-0">
+                            {formatQuantity(st.quantity)} {st.unit}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Unsettled & Recent material usages */}
+                {myMaterialUsages.length > 0 && (
+                  <div className="space-y-2">
+                    <div className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                      سجل المواد المصروفة على المهام ({myMaterialUsages.length}):
+                    </div>
+                    <div className="space-y-1.5 max-h-52 overflow-y-auto">
+                      {myMaterialUsages.slice(0, 20).map((u) => (
+                        <div
+                          key={u.id}
+                          className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs"
+                        >
+                          <div>
+                            <span className="font-bold text-slate-900 dark:text-white">
+                              {u.materialName} ({formatQuantity(u.quantity)} {u.unit})
+                            </span>
+                            <span className="text-slate-500 mx-1.5">·</span>
+                            <span className="font-mono text-blue-600 dark:text-blue-400" dir="ltr">{u.taskNumber}</span>
+                            <span className="text-slate-500 mx-1.5">·</span>
+                            <span className="text-slate-600 dark:text-slate-400">{u.subscriberName}</span>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            {u.billingType === 'free' ? (
+                              <span className="px-2 py-0.5 rounded-md bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold text-[11px]">
+                                مجاني
+                              </span>
+                            ) : (
+                              <>
+                                <span className="font-mono font-black text-rose-700 dark:text-rose-400" dir="ltr">
+                                  {formatIQD(u.totalAmount)}
+                                </span>
+                                <span
+                                  className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
+                                    u.isSettled
+                                      ? 'bg-emerald-100 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300'
+                                      : 'bg-rose-100 dark:bg-rose-500/20 text-rose-700 dark:text-rose-300'
+                                  }`}
+                                >
+                                  {u.isSettled ? 'تم التصفير' : 'في الذمة'}
+                                </span>
+                              </>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* طلبات المخزن المقدمة من الفني وحالة الموافقة */}
+                {myMaterialRequests.length > 0 && (
+                  <div className="space-y-2">
+                    <div className="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+                      <PackagePlus className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                      <span>طلبات المخزن المقدمة من مهامك ({myMaterialRequests.length}):</span>
+                    </div>
+                    <div className="space-y-1.5 max-h-52 overflow-y-auto">
+                      {myMaterialRequests.slice(0, 20).map((req) => {
+                        const stInfo = getMaterialRequestStatusInfo(req.status);
+                        return (
+                          <div
+                            key={req.id}
+                            className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs"
+                          >
+                            <div>
+                              <span className="font-bold text-slate-900 dark:text-white">
+                                {req.materialName} ({formatQuantity(req.quantity)} {req.unit})
+                              </span>
+                              <span className="text-slate-500 mx-1.5">·</span>
+                              <span className="font-mono text-blue-600 dark:text-blue-400" dir="ltr">
+                                {req.taskNumber}
+                              </span>
+                              <span className="text-slate-500 mx-1.5">·</span>
+                              <span className="font-mono font-bold text-emerald-700 dark:text-emerald-400" dir="ltr">
+                                {req.disbursementPrice > 0 ? formatIQD(req.disbursementPrice) : 'مجاني'}
+                              </span>
+                            </div>
+                            <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${stInfo.badgeClass}`}>
+                              {stInfo.label}
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* روابط سريعة لصفحة تقييم الأداء المنفصلة وصفحة اختبارات الفني */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <button
+              type="button"
+              onClick={() => navigateToSubPage('evaluation')}
+              className="w-full bg-white dark:bg-slate-900 hover:bg-amber-50/50 dark:hover:bg-slate-800/80 border border-slate-200 dark:border-slate-800 hover:border-amber-300 dark:hover:border-amber-500/40 rounded-2xl p-4 flex items-center justify-between gap-3 transition-all cursor-pointer text-right shadow-xs"
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-xl bg-amber-50 dark:bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-200 dark:border-amber-500/30 flex items-center justify-center shrink-0">
+                  <Trophy className="w-5 h-5" />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-sm font-extrabold text-slate-900 dark:text-white">
+                    صفحة تقييم الأداء الأسبوعي
+                  </div>
+                  <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
+                    التقييم الحالي: {ownPerformance.evaluation.totalScore} / 100 · {ownPerformance.evaluation.ratingLabel}
+                  </div>
+                </div>
+              </div>
+              <div className="flex items-center gap-1 text-xs font-bold text-amber-700 dark:text-amber-400 shrink-0">
+                <span>عرض</span>
+                <ChevronLeft className="w-4 h-4" />
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => navigateToSubPage('quiz')}
+              className="w-full bg-white dark:bg-slate-900 hover:bg-blue-50/50 dark:hover:bg-slate-800/80 border border-slate-200 dark:border-slate-800 hover:border-blue-300 dark:hover:border-blue-500/40 rounded-2xl p-4 flex items-center justify-between gap-3 transition-all cursor-pointer text-right shadow-xs"
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-xl bg-blue-50 dark:bg-blue-500/15 text-blue-600 dark:text-blue-400 border border-blue-200 dark:border-blue-500/30 flex items-center justify-center shrink-0">
+                  <GraduationCap className="w-5 h-5" />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-sm font-extrabold text-slate-900 dark:text-white">
+                    صفحة اختبارات الفني
+                  </div>
+                  <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
+                    {myQuizSummary.count > 0
+                      ? `أعلى نقاطك: ${myQuizSummary.bestPoints} نقطة · ${myQuizSummary.count} اختبار`
+                      : 'أسئلة مشاكل الراوتر والأونيو والكيبل الضوئي والدخوليات'}
+                  </div>
+                </div>
+              </div>
+              <div className="flex items-center gap-1 text-xs font-bold text-blue-700 dark:text-blue-400 shrink-0">
+                <span>ابدأ</span>
+                <ChevronLeft className="w-4 h-4" />
+              </div>
+            </button>
+          </div>
+        </>
+      )}
+
+      {/* ==================== DEDICATED SUB-PAGE HEADER ==================== */}
+      {currentSubPage !== 'home' && subPageHeaderMeta && (
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-3.5 sm:p-4 shadow-xs flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => navigateToSubPage('home')}
+              className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 text-xs font-bold border border-slate-200 dark:border-slate-700 transition-colors cursor-pointer shrink-0"
+            >
+              <ArrowRight className="w-4 h-4" />
+              <span>الرئيسية</span>
+            </button>
+
+            <div className={`w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 ${subPageHeaderMeta.iconBox}`}>
+              {subPageHeaderMeta.icon}
             </div>
-            <div className="p-2 sm:px-2.5 sm:py-2 rounded-xl bg-blue-50 dark:bg-blue-500/10 border border-blue-200 dark:border-blue-500/20 text-center sm:text-right">
-              <div className="text-[10px] sm:text-[11px] text-blue-800 dark:text-blue-300 font-medium">قيد التنفيذ</div>
-              <div className="text-base sm:text-lg font-black text-blue-700 dark:text-blue-400 tabular-nums">{inProgressTasks.length} مهمة</div>
-            </div>
-            <div className="p-2 sm:px-2.5 sm:py-2 rounded-xl bg-yellow-50 dark:bg-yellow-500/10 border border-yellow-300 dark:border-yellow-500/30 text-center sm:text-right">
-              <div className="text-[10px] sm:text-[11px] text-yellow-800 dark:text-yellow-300 font-medium">متوقفة مؤقتاً</div>
-              <div className="text-base sm:text-lg font-black text-yellow-700 dark:text-yellow-400 tabular-nums">{pausedTasks.length} مهمة</div>
-            </div>
-            <div className="p-2 sm:px-2.5 sm:py-2 rounded-xl bg-orange-50 dark:bg-orange-500/10 border border-orange-200 dark:border-orange-500/30 text-center sm:text-right">
-              <div className="text-[10px] sm:text-[11px] text-orange-800 dark:text-orange-300 font-medium">المهام المعلقة</div>
-              <div className="text-base sm:text-lg font-black text-orange-700 dark:text-orange-400 tabular-nums">{suspendedTasks.length} مهمة</div>
-            </div>
-            <div className="p-2 sm:px-2.5 sm:py-2 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/30 text-center sm:text-right">
-              <div className="text-[10px] sm:text-[11px] text-rose-800 dark:text-rose-300 font-medium">المغلقة</div>
-              <div className="text-base sm:text-lg font-black text-rose-700 dark:text-rose-400 tabular-nums">{rejectedTasks.length} مغلقة</div>
-            </div>
-            <div className="col-span-2 sm:col-span-1 p-2 sm:px-2.5 sm:py-2 rounded-xl bg-teal-50 dark:bg-teal-500/10 border border-teal-200 dark:border-teal-500/20 text-center sm:text-right">
-              <div className="text-[10px] sm:text-[11px] text-teal-800 dark:text-teal-300 font-medium">المنجزة</div>
-              <div className="text-base sm:text-lg font-black text-teal-700 dark:text-teal-400 tabular-nums">{completedTasks.length} مهمة</div>
+
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <h2 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
+                  {subPageHeaderMeta.title}
+                </h2>
+                <span className="text-xs font-bold text-slate-500 dark:text-slate-400 tabular-nums">
+                  · {subPageHeaderMeta.badge}
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 truncate">
+                {subPageHeaderMeta.subtitle}
+              </p>
             </div>
           </div>
         </div>
-      </div>
+      )}
 
-      {/* Push Notification Setup & Test Banner */}
-      <NotificationSettingsBanner />
+      {/* ==================== DEDICATED EVALUATION PAGE ==================== */}
+      {currentSubPage === 'evaluation' && (
+        <TechnicianOwnEvaluationCard
+          evaluation={ownPerformance.evaluation}
+          totalTechnicians={ownPerformance.totalTechnicians}
+        />
+      )}
 
-      {/* تقييم أداء الفني (بناءً على عدد الطلبات المنجزة وسرعة الإنجاز) */}
-      <TechnicianOwnEvaluationCard
-        evaluation={ownPerformance.evaluation}
-        totalTechnicians={ownPerformance.totalTechnicians}
-      />
+      {/* ==================== DEDICATED TECHNICIAN QUIZ PAGE ==================== */}
+      {currentSubPage === 'quiz' && onSubmitQuizAttempt && (
+        <TechnicianQuizPage
+          technician={technician}
+          attempts={quizAttempts}
+          onSubmitAttempt={onSubmitQuizAttempt}
+        />
+      )}
 
-      {/* رصيد الخصومات ونسب الخصم وتفاصيل أسباب الخصم الخاص بالموظف */}
-      {(() => {
+      {/* ==================== DEDICATED DEDUCTIONS PAGE ==================== */}
+      {currentSubPage === 'deductions' && (() => {
         const myBalance = typeof technician.deductionBalance === 'number' ? technician.deductionBalance : 0;
         const myDeductions = deductionRecords.filter((r) => r.userId === technician.id);
         const acceptDeductionsTotal = myDeductions
@@ -745,28 +1290,28 @@ export const TechnicianView: React.FC<Props> = ({
         const isDetailsVisible = !deductionListCollapsed;
 
         return (
-          <div className={`rounded-2xl border p-4 sm:p-5 shadow-sm dark:shadow-lg transition-all space-y-3.5 ${
-            myBalance > 0
-              ? 'bg-white dark:bg-slate-900 border-rose-300 dark:border-rose-500/40'
-              : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800'
-          }`}>
-            {/* Header Row: Title + Total Deduction Balance */}
+          <div
+            className={`rounded-2xl border p-4 sm:p-5 shadow-sm dark:shadow-lg transition-all space-y-4 ${
+              myBalance > 0
+                ? 'bg-white dark:bg-slate-900 border-rose-300 dark:border-rose-500/40'
+                : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800'
+            }`}
+          >
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0">
-                <div className={`w-10 h-10 sm:w-11 sm:h-11 rounded-xl border flex items-center justify-center shrink-0 ${
-                  myBalance > 0
-                    ? 'bg-rose-50 dark:bg-rose-500/15 text-rose-600 dark:text-rose-400 border-rose-200 dark:border-rose-500/30'
-                    : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
-                }`}>
+                <div
+                  className={`w-10 h-10 sm:w-11 sm:h-11 rounded-xl border flex items-center justify-center shrink-0 ${
+                    myBalance > 0
+                      ? 'bg-rose-50 dark:bg-rose-500/15 text-rose-600 dark:text-rose-400 border-rose-200 dark:border-rose-500/30'
+                      : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                  }`}
+                >
                   <Wallet className="w-5 h-5" />
                 </div>
                 <div className="min-w-0">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="text-sm sm:text-base font-bold text-slate-900 dark:text-white">رصيد الخصومات ونسبة الخصم</span>
-                    <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
-                      رصيد خصومات فقط
-                    </span>
-                  </div>
+                  <span className="text-sm sm:text-base font-bold text-slate-900 dark:text-white block">
+                    رصيد الخصومات ونسبة الخصم
+                  </span>
                   <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
                     يوضح رصيد الخصومات المترتب عليك، نسبة/مقدار الخصم المعتمد، وسبب كل خصم تم تسجيله
                   </p>
@@ -774,11 +1319,13 @@ export const TechnicianView: React.FC<Props> = ({
               </div>
 
               <div className="flex items-center gap-2 self-end sm:self-center">
-                <div className={`px-3.5 py-2 rounded-xl border text-xs sm:text-sm font-black tabular-nums ${
-                  myBalance > 0
-                    ? 'bg-rose-50 dark:bg-rose-500/15 border-rose-200 dark:border-rose-500/35 text-rose-700 dark:text-rose-300'
-                    : 'bg-emerald-50 dark:bg-emerald-500/10 border-emerald-200 dark:border-emerald-500/25 text-emerald-700 dark:text-emerald-300'
-                }`}>
+                <div
+                  className={`px-3.5 py-2 rounded-xl border text-xs sm:text-sm font-black tabular-nums ${
+                    myBalance > 0
+                      ? 'bg-rose-50 dark:bg-rose-500/15 border-rose-200 dark:border-rose-500/35 text-rose-700 dark:text-rose-300'
+                      : 'bg-emerald-50 dark:bg-emerald-500/10 border-emerald-200 dark:border-emerald-500/25 text-emerald-700 dark:text-emerald-300'
+                  }`}
+                >
                   الرصيد: {formatDeductionAmount(myBalance, deductionSettings.unitLabel)}
                 </div>
 
@@ -787,17 +1334,18 @@ export const TechnicianView: React.FC<Props> = ({
                   onClick={() => setDeductionListCollapsed(!deductionListCollapsed)}
                   className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold flex items-center gap-1 border border-slate-200 dark:border-slate-700 cursor-pointer"
                 >
-                  <span>{isDetailsVisible ? 'إخفاء التفاصيل' : `عرض التفاصيل (${myDeductions.length})`}</span>
+                  <span>{isDetailsVisible ? 'إخفاء السجل' : `عرض السجل (${myDeductions.length})`}</span>
                   {isDetailsVisible ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
                 </button>
               </div>
             </div>
 
-            {/* نسب ومقادير الخصم المعتمدة من المدير (تظهر دائماً للموظف) */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
               <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950/80 border border-amber-200 dark:border-amber-500/25 flex items-center justify-between gap-2">
                 <div>
-                  <span className="text-[11px] font-bold text-amber-800 dark:text-amber-300 block">نسبة / مقدار خصم التأخير في قبول المهمة</span>
+                  <span className="text-[11px] font-bold text-amber-800 dark:text-amber-300 block">
+                    نسبة / مقدار خصم التأخير في قبول المهمة
+                  </span>
                   <span className="text-[10px] text-slate-600 dark:text-slate-400">
                     {deductionSettings.enabled
                       ? `يُخصم عند التأخير أكثر من ${deductionSettings.acceptDelayMinutes} دقيقة (على المهمة الأولى فقط)`
@@ -816,7 +1364,9 @@ export const TechnicianView: React.FC<Props> = ({
 
               <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950/80 border border-rose-200 dark:border-rose-500/25 flex items-center justify-between gap-2">
                 <div>
-                  <span className="text-[11px] font-bold text-rose-800 dark:text-rose-300 block">نسبة / مقدار خصم التأخير في إنجاز المهمة</span>
+                  <span className="text-[11px] font-bold text-rose-800 dark:text-rose-300 block">
+                    نسبة / مقدار خصم التأخير في إنجاز المهمة
+                  </span>
                   <span className="text-[10px] text-slate-600 dark:text-slate-400">
                     {deductionSettings.enabled
                       ? `يُخصم عند تجاوز ${deductionSettings.completionDelayMinutes} دقيقة عمل فعلي (على المهمة الأولى فقط)`
@@ -834,7 +1384,6 @@ export const TechnicianView: React.FC<Props> = ({
               </div>
             </div>
 
-            {/* سجل الخصومات التفصيلي (لماذا تم خصمه وكم مقدار الخصم) */}
             {isDetailsVisible && (
               <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2">
                 <div className="flex items-center justify-between text-xs">
@@ -847,7 +1396,7 @@ export const TechnicianView: React.FC<Props> = ({
                 </div>
 
                 {myDeductions.length === 0 ? (
-                  <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800/80 text-xs text-slate-500 dark:text-slate-400 text-center">
+                  <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800/80 text-xs text-slate-500 dark:text-slate-400 text-center">
                     لا توجد أي خصومات مسجلة عليك حالياً.
                   </div>
                 ) : (
@@ -863,7 +1412,9 @@ export const TechnicianView: React.FC<Props> = ({
                         >
                           <div className="space-y-1">
                             <div className="flex items-center gap-2 flex-wrap">
-                              <span className="font-mono font-bold text-blue-600 dark:text-blue-400" dir="ltr">{rec.taskNumber}</span>
+                              <span className="font-mono font-bold text-blue-600 dark:text-blue-400" dir="ltr">
+                                {rec.taskNumber}
+                              </span>
                               <span className="px-2 py-0.5 rounded bg-rose-50 dark:bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-500/25 text-[10px] font-bold">
                                 سبب الخصم: {getDeductionReasonLabel(rec.reason)}
                               </span>
@@ -899,302 +1450,26 @@ export const TechnicianView: React.FC<Props> = ({
         );
       })()}
 
-      {/* عهدة المواد من المخزن ومبالغ تحصيل المهام والذمة المالية بالدينار العراقي */}
-      <div
-        className={`rounded-2xl border p-4 sm:p-5 shadow-sm dark:shadow-lg transition-all space-y-3 ${
-          myTotalFinancialDebt > 0
-            ? 'bg-white dark:bg-slate-900 border-rose-300 dark:border-rose-500/40'
-            : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800'
-        }`}
-      >
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-indigo-50 dark:bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-500/30 flex items-center justify-center shrink-0">
-              <Package className="w-5 h-5" />
+      {/* ==================== DEDICATED PUBLIC / BROADCAST TASKS PAGE ==================== */}
+      {currentSubPage === 'broadcast' && (
+        broadcastTasks.length === 0 ? (
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-10 text-center">
+            <div className="w-14 h-14 mx-auto mb-3 rounded-2xl bg-emerald-50 dark:bg-emerald-500/10 flex items-center justify-center text-emerald-600 dark:text-emerald-400">
+              <Users className="w-7 h-7" />
             </div>
-            <div className="min-w-0">
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className="text-sm sm:text-base font-bold text-slate-900 dark:text-white">
-                  الذمة المالية وعهدة المخزن
-                </span>
-                <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-500/30">
-                  {availableStocks.length} مادة متوفرة
-                </span>
-                {myUnsettledCollectionTasks.length > 0 && (
-                  <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-50 dark:bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-500/30">
-                    {myUnsettledCollectionTasks.length} مهمة تحصيل غير مصفرة
-                  </span>
-                )}
-                {myPendingMaterialRequestsCount > 0 && (
-                  <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-blue-50 dark:bg-blue-500/15 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-500/30">
-                    {myPendingMaterialRequestsCount} طلب مخزن قيد الموافقة
-                  </span>
-                )}
-              </div>
-              <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
-                مبالغ التحصيل من المشتركين وقيمة المواد المباعة تبقى في ذمتك حتى تصفيرها من المدير
-              </p>
-              {myTotalFinancialDebt > 0 && (
-                <div className="flex flex-wrap items-center gap-2 mt-1.5 text-[11px] font-bold">
-                  {myTaskCollectionDebt > 0 && (
-                    <span className="px-2 py-0.5 rounded-md bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-500/30">
-                      ذمة تحصيل المهام: {formatIQD(myTaskCollectionDebt)}
-                    </span>
-                  )}
-                  {myMaterialDebt > 0 && (
-                    <span className="px-2 py-0.5 rounded-md bg-indigo-50 dark:bg-indigo-950/40 text-indigo-800 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-500/30">
-                      ذمة مواد المخزن: {formatIQD(myMaterialDebt)}
-                    </span>
-                  )}
-                </div>
-              )}
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2 self-end sm:self-center flex-wrap">
-            <div
-              className={`px-3.5 py-2 rounded-xl border text-xs sm:text-sm font-black tabular-nums ${
-                myTotalFinancialDebt > 0
-                  ? 'bg-rose-50 dark:bg-rose-500/15 border-rose-200 dark:border-rose-500/35 text-rose-700 dark:text-rose-300'
-                  : 'bg-emerald-50 dark:bg-emerald-500/10 border-emerald-200 dark:border-emerald-500/25 text-emerald-700 dark:text-emerald-300'
-              }`}
-              dir="ltr"
-            >
-              إجمالي الذمة: {formatIQD(myTotalFinancialDebt)}
-            </div>
-
-            <button
-              type="button"
-              onClick={() => setCustodyExpanded((prev) => !prev)}
-              className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold flex items-center gap-1 border border-slate-200 dark:border-slate-700 cursor-pointer"
-            >
-              <span>
-                {custodyExpanded
-                  ? 'إخفاء التفاصيل'
-                  : `التفاصيل (${availableStocks.length + myUnsettledCollectionTasks.length})`}
-              </span>
-              {custodyExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-            </button>
-          </div>
-        </div>
-
-        {custodyExpanded && (
-          <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-4">
-            {/* Task subscriber collection amounts owed */}
-            {myAllCollectionTasks.length > 0 && (
-              <div className="space-y-2">
-                <div className="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
-                  <Coins className="w-4 h-4 text-amber-600 dark:text-amber-400" />
-                  <span>سجل مبالغ التحصيل من المشتركين ({myAllCollectionTasks.length}):</span>
-                </div>
-                <div className="space-y-1.5 max-h-52 overflow-y-auto">
-                  {myAllCollectionTasks.slice(0, 20).map((t) => (
-                    <div
-                      key={t.id}
-                      className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs"
-                    >
-                      <div>
-                        <span className="font-mono font-bold text-blue-600 dark:text-blue-400" dir="ltr">
-                          {t.taskNumber}
-                        </span>
-                        <span className="text-slate-500 mx-1.5">·</span>
-                        <span className="font-bold text-slate-900 dark:text-white">{t.subscriberName}</span>
-                        <span className="text-slate-500 mx-1.5">·</span>
-                        <span className="text-[11px] text-slate-500 dark:text-slate-400">{t.taskType}</span>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <span
-                          className={`font-mono font-black ${
-                            t.collectionSettled
-                              ? 'text-emerald-700 dark:text-emerald-400'
-                              : 'text-rose-700 dark:text-rose-400'
-                          }`}
-                          dir="ltr"
-                        >
-                          {formatIQD(t.collectionAmount || 0)}
-                        </span>
-                        <span
-                          className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
-                            t.collectionSettled
-                              ? 'bg-emerald-100 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300'
-                              : 'bg-rose-100 dark:bg-rose-500/20 text-rose-700 dark:text-rose-300'
-                          }`}
-                        >
-                          {t.collectionSettled ? 'تم التصفير' : 'بذمتك للمدير'}
-                        </span>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {/* Available custody items */}
-            <div className="space-y-2">
-              <div className="text-xs font-bold text-slate-700 dark:text-slate-300">
-                المواد المتوفرة في عهدتك ({availableStocks.length}):
-              </div>
-              {availableStocks.length === 0 ? (
-                <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 text-xs text-slate-500 text-center">
-                  لا توجد مواد مستلمة في عهدتك حالياً.
-                </div>
-              ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-                  {availableStocks.map((st) => (
-                    <div
-                      key={st.id}
-                      className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-indigo-200 dark:border-indigo-500/25 flex items-center justify-between gap-2 text-xs"
-                    >
-                      <div>
-                        <div className="font-bold text-slate-900 dark:text-white">{st.materialName}</div>
-                        <div className="text-[11px] text-emerald-700 dark:text-emerald-400 font-semibold">
-                          سعر المخزن: {formatIQD(st.unitPrice)} / {st.unit}
-                        </div>
-                      </div>
-                      <span className="px-2.5 py-1 rounded-lg bg-indigo-100 dark:bg-indigo-500/20 text-indigo-800 dark:text-indigo-300 font-black shrink-0">
-                        {formatQuantity(st.quantity)} {st.unit}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            {/* Unsettled & Recent material usages */}
-            {myMaterialUsages.length > 0 && (
-              <div className="space-y-2">
-                <div className="text-xs font-bold text-slate-700 dark:text-slate-300">
-                  سجل المواد المصروفة على المهام ({myMaterialUsages.length}):
-                </div>
-                <div className="space-y-1.5 max-h-52 overflow-y-auto">
-                  {myMaterialUsages.slice(0, 20).map((u) => (
-                    <div
-                      key={u.id}
-                      className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs"
-                    >
-                      <div>
-                        <span className="font-bold text-slate-900 dark:text-white">
-                          {u.materialName} ({formatQuantity(u.quantity)} {u.unit})
-                        </span>
-                        <span className="text-slate-500 mx-1.5">·</span>
-                        <span className="font-mono text-blue-600 dark:text-blue-400" dir="ltr">{u.taskNumber}</span>
-                        <span className="text-slate-500 mx-1.5">·</span>
-                        <span className="text-slate-600 dark:text-slate-400">{u.subscriberName}</span>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        {u.billingType === 'free' ? (
-                          <span className="px-2 py-0.5 rounded-md bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold text-[11px]">
-                            مجاني
-                          </span>
-                        ) : (
-                          <>
-                            <span className="font-mono font-black text-rose-700 dark:text-rose-400" dir="ltr">
-                              {formatIQD(u.totalAmount)}
-                            </span>
-                            <span
-                              className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
-                                u.isSettled
-                                  ? 'bg-emerald-100 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300'
-                                  : 'bg-rose-100 dark:bg-rose-500/20 text-rose-700 dark:text-rose-300'
-                              }`}
-                            >
-                              {u.isSettled ? 'تم التصفير' : 'في الذمة'}
-                            </span>
-                          </>
-                        )}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {/* طلبات المخزن المقدمة من الفني وحالة الموافقة */}
-            {myMaterialRequests.length > 0 && (
-              <div className="space-y-2">
-                <div className="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
-                  <PackagePlus className="w-4 h-4 text-blue-600 dark:text-blue-400" />
-                  <span>طلبات المخزن المقدمة من مهامك ({myMaterialRequests.length}):</span>
-                </div>
-                <div className="space-y-1.5 max-h-52 overflow-y-auto">
-                  {myMaterialRequests.slice(0, 20).map((req) => {
-                    const stInfo = getMaterialRequestStatusInfo(req.status);
-                    return (
-                      <div
-                        key={req.id}
-                        className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs"
-                      >
-                        <div>
-                          <span className="font-bold text-slate-900 dark:text-white">
-                            {req.materialName} ({formatQuantity(req.quantity)} {req.unit})
-                          </span>
-                          <span className="text-slate-500 mx-1.5">·</span>
-                          <span className="font-mono text-blue-600 dark:text-blue-400" dir="ltr">
-                            {req.taskNumber}
-                          </span>
-                          <span className="text-slate-500 mx-1.5">·</span>
-                          <span className="font-mono font-bold text-emerald-700 dark:text-emerald-400" dir="ltr">
-                            {req.disbursementPrice > 0 ? formatIQD(req.disbursementPrice) : 'مجاني'}
-                          </span>
-                        </div>
-                        <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${stInfo.badgeClass}`}>
-                          {stInfo.label}
-                        </span>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-          </div>
-        )}
-      </div>
-
-      {reqSuccessMsg && (
-        <div className="p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-500/40 text-emerald-800 dark:text-emerald-300 text-xs sm:text-sm font-bold flex items-center gap-2">
-          <CheckCircle2 className="w-4 h-4 shrink-0" />
-          <span>{reqSuccessMsg}</span>
-        </div>
-      )}
-
-      {/* بطاقة جديدة في حساب الفني للمهام المرسلة للكل */}
-      <div className="bg-white dark:bg-slate-900 border-2 border-emerald-300 dark:border-emerald-500/40 rounded-2xl p-4 sm:p-5 shadow-sm dark:shadow-xl space-y-3.5">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pb-3 border-b border-slate-200 dark:border-slate-800">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-10 h-10 rounded-xl bg-emerald-50 dark:bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-500/30 flex items-center justify-center shrink-0">
-              <Users className="w-5 h-5 text-emerald-600 dark:text-emerald-400 animate-pulse" />
-            </div>
-            <div className="min-w-0">
-              <div className="flex items-center gap-2 flex-wrap">
-                <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
-                  <span>بطاقة المهام العامة المرسلة للكل</span>
-                  <span className="text-xs text-emerald-700 dark:text-emerald-400 font-normal">(متاحة لأي فني)</span>
-                </h2>
-                <span className={`px-2 py-0.5 rounded-full text-xs font-bold ${
-                  broadcastTasks.length > 0
-                    ? 'bg-emerald-600 dark:bg-emerald-500 text-white dark:text-slate-950 animate-pulse'
-                    : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
-                }`}>
-                  {broadcastTasks.length} {broadcastTasks.length === 1 ? 'مهمة متاحة' : 'مهام متاحة للجميع'}
-                </span>
-              </div>
-              <p className="text-[11px] sm:text-xs text-slate-600 dark:text-slate-400 mt-0.5">
-                مهام عامة أرسلها المدير لكافة الفنيين، يمكن لأي فني أخذ المهمة ونسبها لنفسه فوراً والبدء بها.
-              </p>
-            </div>
-          </div>
-        </div>
-
-        {broadcastTasks.length === 0 ? (
-          <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800/80 text-center text-xs text-slate-500 dark:text-slate-400">
-            لا توجد مهام عامة مرسلة للكل حالياً. عندما يرسل المدير مهمة للكل ستظهر هنا فوراً لأي فني يرغب بأخذها.
+            <h3 className="text-sm sm:text-base font-bold text-slate-800 dark:text-slate-200">
+              لا توجد مهام عامة مرسلة للكل حالياً
+            </h3>
+            <p className="text-xs text-slate-600 dark:text-slate-400 max-w-sm mx-auto mt-1">
+              عندما يرسل المدير أو مسؤول الصيانات مهمة عامة للكل ستظهر هنا فوراً ويظهر عددها فوق أيقونة المهام العامة في الشريط العلوي.
+            </p>
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {broadcastTasks.map((task) => (
               <div
                 key={task.id}
-                className="bg-slate-50 dark:bg-slate-950 border border-emerald-200 dark:border-emerald-500/40 hover:border-emerald-400 dark:hover:border-emerald-500/70 rounded-xl p-4 shadow-xs dark:shadow-md space-y-3 transition-all"
+                className="bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-500/40 hover:border-emerald-400 dark:hover:border-emerald-500/70 rounded-2xl p-4 sm:p-5 shadow-xs space-y-3 transition-all"
               >
                 <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-slate-200 dark:border-slate-800/80">
                   <div className="flex items-center gap-2">
@@ -1205,12 +1480,12 @@ export const TechnicianView: React.FC<Props> = ({
                       نوع المهمة: {task.taskType}
                     </span>
                   </div>
-                  <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-500/30">
-                    📢 مرسلة للكل
+                  <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
+                    مرسلة للكل
                   </span>
                 </div>
 
-                <div className="p-3 rounded-xl bg-white dark:bg-slate-900/80 border border-amber-200 dark:border-amber-500/25 space-y-2 text-xs">
+                <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950/80 border border-amber-200 dark:border-amber-500/25 space-y-2 text-xs">
                   <div className="flex items-center gap-2 text-amber-800 dark:text-amber-300 font-bold">
                     <Lock className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
                     <span>معلومات المهمة مخفية قبل القبول</span>
@@ -1236,7 +1511,6 @@ export const TechnicianView: React.FC<Props> = ({
                   </div>
                 )}
 
-                {/* زر أخذ المهمة أو رفضها مع سبب إجباري */}
                 {rejectingTaskId === `broadcast_${task.id}` ? (
                   <div className="space-y-2 p-3 bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-500/40 rounded-xl">
                     <label className="block text-xs font-bold text-rose-800 dark:text-rose-300">
@@ -1286,8 +1560,8 @@ export const TechnicianView: React.FC<Props> = ({
                       onClick={() => handleAccept(task.id)}
                       className="flex-1 py-2.5 px-3 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 active:from-emerald-700 active:to-teal-700 text-white font-bold text-xs rounded-xl transition-all shadow-md flex items-center justify-center gap-2 ring-1 ring-emerald-400/40 disabled:opacity-50 cursor-pointer"
                     >
-                      <Zap className="w-4 h-4 text-amber-300 animate-pulse" />
-                      <span>⚡ أخذ المهمة ونسبها لنفسي والبدء بها فوراً</span>
+                      <Zap className="w-4 h-4 text-amber-300" />
+                      <span>أخذ المهمة ونسبها لنفسي والبدء بها فوراً</span>
                     </button>
                     <button
                       type="button"
@@ -1304,183 +1578,36 @@ export const TechnicianView: React.FC<Props> = ({
               </div>
             ))}
           </div>
-        )}
-      </div>
+        )
+      )}
 
-      {/* Tabs Navigation - 8 tabs cleanly wrapped */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-1.5 sm:gap-2 pb-1 border-b border-slate-200 dark:border-slate-800 w-full">
-        <button
-          onClick={() => setActiveTab('broadcast')}
-          className={`flex items-center justify-center gap-1.5 py-2 px-2 sm:px-2.5 sm:py-2.5 rounded-xl text-xs font-bold transition-all ${
-            activeTab === 'broadcast'
-              ? 'bg-gradient-to-r from-emerald-600 to-teal-600 text-white shadow-md shadow-emerald-600/20 ring-1 ring-emerald-400/40'
-              : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800'
-          }`}
-        >
-          <Users className="w-3.5 h-3.5 shrink-0" />
-          <span className="truncate">المرسلة للكل</span>
-          {broadcastTasks.length > 0 && (
-            <span className={`px-1.5 py-0.2 rounded-full text-[10px] tabular-nums font-black shrink-0 ${
-              activeTab === 'broadcast' ? 'bg-white text-emerald-700 dark:bg-slate-950 dark:text-emerald-400' : 'bg-emerald-100 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300'
-            }`}>
-              {broadcastTasks.length}
-            </span>
-          )}
-        </button>
-
-        <button
-          onClick={() => setActiveTab('pending')}
-          className={`flex items-center justify-center gap-1.5 py-2 px-2 sm:px-2.5 sm:py-2.5 rounded-xl text-xs font-bold transition-all ${
-            activeTab === 'pending'
-              ? 'bg-amber-500 text-slate-950 shadow-md shadow-amber-500/20'
-              : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800'
-          }`}
-        >
-          <Clock className="w-3.5 h-3.5 shrink-0" />
-          <span className="truncate">الموجهة لي</span>
-          {directPendingTasks.length > 0 && (
-            <span className={`px-1.5 py-0.2 rounded-full text-[10px] tabular-nums font-black shrink-0 ${
-              activeTab === 'pending' ? 'bg-slate-950 text-amber-400' : 'bg-amber-100 dark:bg-amber-500/20 text-amber-800 dark:text-amber-300'
-            }`}>
-              {directPendingTasks.length}
-            </span>
-          )}
-        </button>
-
-        <button
-          onClick={() => setActiveTab('in_progress')}
-          className={`flex items-center justify-center gap-1.5 py-2 px-2 sm:px-2.5 sm:py-2.5 rounded-xl text-xs font-bold transition-all ${
-            activeTab === 'in_progress'
-              ? 'bg-blue-600 text-white shadow-md shadow-blue-600/20'
-              : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800'
-          }`}
-        >
-          <Play className="w-3.5 h-3.5 shrink-0" />
-          <span className="truncate">الجارية</span>
-          {inProgressTasks.length > 0 && (
-            <span className={`px-1.5 py-0.2 rounded-full text-[10px] tabular-nums font-black shrink-0 ${
-              activeTab === 'in_progress' ? 'bg-white text-blue-600' : 'bg-blue-100 dark:bg-blue-500/20 text-blue-700 dark:text-blue-300'
-            }`}>
-              {inProgressTasks.length}
-            </span>
-          )}
-        </button>
-
-        <button
-          onClick={() => setActiveTab('paused')}
-          className={`flex items-center justify-center gap-1.5 py-2 px-2 sm:px-2.5 sm:py-2.5 rounded-xl text-xs font-bold transition-all ${
-            activeTab === 'paused'
-              ? 'bg-yellow-500 text-slate-950 shadow-md shadow-yellow-500/20'
-              : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800'
-          }`}
-        >
-          <Pause className="w-3.5 h-3.5 shrink-0" />
-          <span className="truncate">المتوقفة مؤقتاً</span>
-          {pausedTasks.length > 0 && (
-            <span className={`px-1.5 py-0.2 rounded-full text-[10px] tabular-nums font-black shrink-0 ${
-              activeTab === 'paused' ? 'bg-slate-950 text-yellow-400' : 'bg-yellow-100 dark:bg-yellow-500/20 text-yellow-800 dark:text-yellow-300'
-            }`}>
-              {pausedTasks.length}
-            </span>
-          )}
-        </button>
-
-        <button
-          onClick={() => setActiveTab('suspended')}
-          className={`flex items-center justify-center gap-1.5 py-2 px-2 sm:px-2.5 sm:py-2.5 rounded-xl text-xs font-bold transition-all ${
-            activeTab === 'suspended'
-              ? 'bg-orange-500 text-slate-950 shadow-md shadow-orange-500/20'
-              : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800'
-          }`}
-        >
-          <PauseCircle className="w-3.5 h-3.5 shrink-0" />
-          <span className="truncate">المهام المعلقة</span>
-          {suspendedTasks.length > 0 && (
-            <span className={`px-1.5 py-0.2 rounded-full text-[10px] tabular-nums font-black shrink-0 ${
-              activeTab === 'suspended' ? 'bg-slate-950 text-orange-400' : 'bg-orange-100 dark:bg-orange-500/20 text-orange-700 dark:text-orange-300'
-            }`}>
-              {suspendedTasks.length}
-            </span>
-          )}
-        </button>
-
-        <button
-          onClick={() => setActiveTab('rejected')}
-          className={`flex items-center justify-center gap-1.5 py-2 px-2 sm:px-2.5 sm:py-2.5 rounded-xl text-xs font-bold transition-all ${
-            activeTab === 'rejected'
-              ? 'bg-rose-600 text-white shadow-md shadow-rose-600/20'
-              : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-slate-800'
-          }`}
-        >
-          <XCircle className="w-3.5 h-3.5 shrink-0" />
-          <span className="truncate">المغلقة</span>
-          {rejectedTasks.length > 0 && (
-            <span className={`px-1.5 py-0.2 rounded-full text-[10px] tabular-nums font-black shrink-0 ${
-              activeTab === 'rejected' ? 'bg-white text-rose-700' : 'bg-rose-100 dark:bg-rose-500/20 text-rose-700 dark:text-rose-300'
-            }`}>
-              {rejectedTasks.length}
-            </span>
-          )}
-        </button>
-
-        <button
-          onClick={() => setActiveTab('completed')}
-          className={`flex items-center justify-center gap-1.5 py-2 px-2 sm:px-2.5 sm:py-2.5 rounded-xl text-xs font-bold transition-all ${
-            activeTab === 'completed'
-              ? 'bg-teal-600 text-white shadow-md shadow-teal-600/20'
-              : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800'
-          }`}
-        >
-          <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-          <span className="truncate">المنجزة</span>
-          <span className="text-[10px] tabular-nums opacity-70">({completedTasks.length})</span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab('all')}
-          className={`flex items-center justify-center gap-1.5 py-2 px-2 sm:px-2.5 sm:py-2.5 rounded-xl text-xs font-medium transition-all ${
-            activeTab === 'all'
-              ? 'bg-slate-800 dark:bg-slate-700 text-white'
-              : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:text-slate-950 dark:hover:text-white'
-          }`}
-        >
-          <span className="truncate">كافة مهامي ({myAllTasks.length})</span>
-        </button>
-      </div>
-
-      {/* Task Cards Grid */}
-      {displayedTasks.length === 0 ? (
+      {/* ==================== DEDICATED TASK STATUS SUB-PAGES ==================== */}
+      {isTaskStatusSubPage && (displayedTasks.length === 0 ? (
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-10 text-center">
           <div className="w-14 h-14 mx-auto mb-3 rounded-2xl bg-slate-100 dark:bg-slate-800/80 flex items-center justify-center text-slate-400 dark:text-slate-500">
             <CheckCircle2 className="w-7 h-7" />
           </div>
           <h3 className="text-sm sm:text-base font-bold text-slate-800 dark:text-slate-200">
-            {activeTab === 'broadcast'
-              ? 'لا توجد مهام عامة مرسلة للكل حالياً'
-              : activeTab === 'pending'
+            {currentSubPage === 'pending'
               ? 'لا توجد طلبات صيانة خاصة موجهة لك بانتظار القبول حالياً'
-              : activeTab === 'in_progress'
+              : currentSubPage === 'in_progress'
               ? 'لا توجد مهام جارية قيد التنفيذ حالياً'
-              : activeTab === 'paused'
+              : currentSubPage === 'paused'
               ? 'لا توجد مهام متوقفة مؤقتاً حالياً'
-              : activeTab === 'suspended'
+              : currentSubPage === 'suspended'
               ? 'لا توجد مهام معلقة حالياً'
-              : activeTab === 'rejected'
+              : currentSubPage === 'rejected'
               ? 'لا توجد مهام مغلقة أو مرفوضة حالياً'
-              : activeTab === 'completed'
-              ? 'لا توجد مهام منجزة بعد'
-              : 'لا توجد مهام مسجلة'}
+              : 'لا توجد مهام منجزة بعد'}
           </h3>
           <p className="text-xs text-slate-600 dark:text-slate-400 max-w-sm mx-auto mt-1">
-            {activeTab === 'broadcast'
-              ? 'عندما يقوم المدير بإرسال مهمة للكل ستظهر في بطاقة المهام العامة ويمكن لأي فني أخذها.'
-              : activeTab === 'paused'
+            {currentSubPage === 'paused'
               ? 'عند الضغط على إيقاف مؤقت لأي مهمة جارية ستظهر هنا ويمكنك استئنافها في أي وقت.'
-              : activeTab === 'suspended'
+              : currentSubPage === 'suspended'
               ? 'عند الضغط على تعليق المهمة بعد قبولها ستتم إضافتها هنا في المهام المعلقة.'
-              : activeTab === 'rejected'
+              : currentSubPage === 'rejected'
               ? 'الطلبات التي ترفضها مع كتابة سبب الرفض تظهر هنا كمهام مغلقة.'
-              : 'عندما يقوم المدير بإرسال مهمة جديدة ستظهر في بطاقة انتظار الطلبات مباشرة عبر فايبر بيس.'}
+              : 'عندما يتم إرسال أو تحديث مهام في هذا القسم ستظهر هنا مباشرة.'}
           </p>
         </div>
       ) : (
@@ -2711,7 +2838,7 @@ export const TechnicianView: React.FC<Props> = ({
             );
           })}
         </div>
-      )}
+      ))}
 
       {/* WhatsApp Modal */}
       {selectedTaskForWhatsApp && (
