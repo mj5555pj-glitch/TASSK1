@@ -30,13 +30,14 @@ export interface User {
   lastLocation?: GeoPointRecord | null; // Most recent captured GPS coordinate
 }
 
-// Exactly the 4 required types
-export type AllowedTaskType = 'صيانة' | 'تنصيب' | 'ضعف' | 'مشاكل اخرى';
+// Allowed task types including Delivery (دلفري)
+export type AllowedTaskType = 'صيانة' | 'تنصيب' | 'ضعف' | 'دلفري' | 'مشاكل اخرى';
 
 export const TASK_TYPES: { id: AllowedTaskType; label: string; description: string; icon: string }[] = [
   { id: 'صيانة', label: 'صيانة', description: 'إصلاح أعطال الراوتر، انقطاع الإشارة، أو كابلات الشبكة', icon: 'wrench' },
   { id: 'تنصيب', label: 'تنصيب', description: 'تركيب اشتراك جديد، مد كوابل، أو برمجة راوتر جديد', icon: 'plus-circle' },
   { id: 'ضعف', label: 'ضعف', description: 'معالجة بطء التصفح، ضعف الإشارة، وفقدان الحزم (Packet Loss)', icon: 'activity' },
+  { id: 'دلفري', label: 'دلفري', description: 'توصيل اشتراك، راوتر، أو مستلزمات للمشترك', icon: 'truck' },
   { id: 'مشاكل اخرى', label: 'مشاكل اخرى', description: 'بلاغات واستفسارات فنية أخرى لم تذكر أعلاه', icon: 'help-circle' },
 ];
 

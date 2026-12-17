@@ -9,7 +9,7 @@
         "taskNumber": { "type": "string" },
         "taskType": {
           "type": "string",
-          "enum": ["صيانة", "تنصيب", "ضعف", "مشاكل اخرى"]
+          "enum": ["صيانة", "تنصيب", "ضعف", "دلفري", "مشاكل اخرى"]
         },
         "subscriberName": { "type": "string", "maxLength": 100 },
         "phone": { "type": "string", "maxLength": 30 },

@@ -24,6 +24,7 @@ import {
   X,
   Check,
   Clock,
+  Truck,
 } from 'lucide-react';
 
 interface Props {
@@ -196,6 +197,8 @@ export const TaskBoardPage: React.FC<Props> = ({
         return 'bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-200 dark:border-emerald-500/20';
       case 'ضعف':
         return 'bg-amber-50 dark:bg-amber-500/10 text-amber-700 dark:text-amber-400 border-amber-200 dark:border-amber-500/20';
+      case 'دلفري':
+        return 'bg-cyan-50 dark:bg-cyan-500/10 text-cyan-700 dark:text-cyan-400 border-cyan-200 dark:border-cyan-500/20';
       case 'مشاكل اخرى':
       default:
         return 'bg-purple-50 dark:bg-purple-500/10 text-purple-700 dark:text-purple-400 border-purple-200 dark:border-purple-500/20';
@@ -210,6 +213,8 @@ export const TaskBoardPage: React.FC<Props> = ({
         return <PlusCircle className="w-3.5 h-3.5" />;
       case 'ضعف':
         return <Activity className="w-3.5 h-3.5" />;
+      case 'دلفري':
+        return <Truck className="w-3.5 h-3.5" />;
       case 'مشاكل اخرى':
       default:
         return <HelpCircle className="w-3.5 h-3.5" />;
@@ -272,7 +277,7 @@ export const TaskBoardPage: React.FC<Props> = ({
 
           <div className="flex items-center gap-1.5 flex-wrap">
             <Filter className="w-3.5 h-3.5 text-slate-400 hidden sm:block" />
-            {(['all', 'صيانة', 'تنصيب', 'ضعف', 'مشاكل اخرى'] as const).map((typeKey) => (
+            {(['all', 'صيانة', 'تنصيب', 'ضعف', 'دلفري', 'مشاكل اخرى'] as const).map((typeKey) => (
               <button
                 key={typeKey}
                 type="button"

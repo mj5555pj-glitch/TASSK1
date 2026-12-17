@@ -1,18 +1,23 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { User, AllowedTaskType, TASK_TYPES } from '../types';
 import { formatIQD } from '../utils/warehouse';
-import { 
-  Send, 
-  Wrench, 
-  PlusCircle, 
-  Activity, 
-  HelpCircle, 
-  CheckCircle2, 
-  User as UserIcon, 
-  Phone, 
+import { parsePastedTaskNotes } from '../utils/taskPasteParser';
+import {
+  Send,
+  Wrench,
+  PlusCircle,
+  Activity,
+  HelpCircle,
+  Truck,
+  CheckCircle2,
+  User as UserIcon,
+  Phone,
   FileText,
   Coins,
-  ClipboardList
+  ClipboardList,
+  Megaphone,
+  UserCheck,
+  Sparkles,
 } from 'lucide-react';
 
 interface Props {
@@ -45,6 +50,73 @@ export const DispatchPage: React.FC<Props> = ({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successToast, setSuccessToast] = useState<string | null>(null);
+  const [pasteFeedback, setPasteFeedback] = useState<string | null>(null);
+
+  const pasteTimerRef = useRef<number | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!assignedTechId && technicians.length > 0) {
+      setAssignedTechId(technicians[0].id);
+    }
+  }, [assignedTechId, technicians]);
+
+  useEffect(() => {
+    return () => {
+      if (pasteTimerRef.current) window.clearTimeout(pasteTimerRef.current);
+      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    };
+  }, []);
+
+  const handleNotesPaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const pastedText = e.clipboardData?.getData('text') || '';
+    if (!pastedText.trim()) return;
+
+    const parsed = parsePastedTaskNotes(pastedText);
+    if (!parsed.didExtractAny) return;
+
+    e.preventDefault();
+
+    const extractedItems: string[] = [];
+
+    if (parsed.subscriberName) {
+      setSubscriberName(parsed.subscriberName);
+      extractedItems.push('الاسم');
+    }
+    if (parsed.phone) {
+      setPhone(parsed.phone);
+      extractedItems.push('الهاتف');
+    }
+    if (parsed.detectedTaskType) {
+      setSelectedTaskType(parsed.detectedTaskType);
+      extractedItems.push(parsed.detectedTaskType);
+    }
+
+    const target = e.currentTarget;
+    const start = target.selectionStart ?? notes.length;
+    const end = target.selectionEnd ?? notes.length;
+    const before = notes.slice(0, start);
+    const after = notes.slice(end);
+    const insertion = parsed.remainingNotes;
+
+    let nextNotes: string;
+    if (!before.trim() && !after.trim()) {
+      nextNotes = insertion;
+    } else {
+      const leftNeedsBreak = before.length > 0 && !/[\s\n]$/.test(before) && insertion.length > 0;
+      const rightNeedsBreak = after.length > 0 && !/^[\s\n]/.test(after) && insertion.length > 0;
+      nextNotes = `${before}${leftNeedsBreak ? '\n' : ''}${insertion}${rightNeedsBreak ? '\n' : ''}${after}`.trim();
+    }
+
+    setNotes(nextNotes);
+    setError(null);
+
+    if (extractedItems.length > 0) {
+      setPasteFeedback(`تم قص وتوزيع: ${extractedItems.join(' • ')}`);
+      if (pasteTimerRef.current) window.clearTimeout(pasteTimerRef.current);
+      pasteTimerRef.current = window.setTimeout(() => setPasteFeedback(null), 4000);
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -69,7 +141,7 @@ export const DispatchPage: React.FC<Props> = ({
       : (technicians.find((t) => t.id === assignedTechId) || technicians[0]);
 
     if (!isTaskBoard && !assignedTech) {
-      setError('لا يوجد فنيين مسجلين حالياً. يرجى إضافة فني من الإعدادات ← الفنيين أو اختيار إرسال المهمة للكل أو رفعها للوحة المهام.');
+      setError('لا يوجد فنيين مسجلين حالياً. يرجى إضافة فني من الإعدادات أو اختيار الإرسال للكل أو لوحة المهام.');
       return;
     }
 
@@ -92,14 +164,16 @@ export const DispatchPage: React.FC<Props> = ({
       setPhone('');
       setNotes('');
       setCollectionAmount('');
+      setPasteFeedback(null);
       setSuccessToast(
         isTaskBoard
-          ? 'تم رفع المهمة إلى لوحة المهام الجاهزة بنجاح! يمكنك الآن الدخول إلى «لوحة المهام» لتحديد الفني وإرسالها.'
+          ? 'تم رفع المهمة إلى لوحة المهام الجاهزة بنجاح.'
           : isAssignedToAll
-          ? 'تم إرسال المهمة للكل بنجاح! سيصل إشعار فوري لكافة الفنيين ويمكن لأي فني قبولها ونسبها لنفسه.'
-          : `تم إرسال المهمة وتكليف الفني (${assignedTech.fullName}) وتوجيه إشعار فوري لحسابه بنجاح!`
+          ? 'تم إرسال المهمة للكل بنجاح وإشعار كافة الفنيين.'
+          : `تم إرسال المهمة وتكليف الفني (${assignedTech.fullName}) بنجاح.`
       );
-      setTimeout(() => setSuccessToast(null), 5000);
+      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = window.setTimeout(() => setSuccessToast(null), 4500);
     } catch (err) {
       const msg =
         err instanceof Error && err.message
@@ -115,72 +189,100 @@ export const DispatchPage: React.FC<Props> = ({
   const getTaskIcon = (type: AllowedTaskType) => {
     switch (type) {
       case 'صيانة':
-        return <Wrench className="w-5 h-5 text-blue-600 dark:text-blue-400" />;
+        return <Wrench className="w-4 h-4 text-blue-600 dark:text-blue-400" />;
       case 'تنصيب':
-        return <PlusCircle className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />;
+        return <PlusCircle className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />;
       case 'ضعف':
-        return <Activity className="w-5 h-5 text-amber-600 dark:text-amber-400" />;
+        return <Activity className="w-4 h-4 text-amber-600 dark:text-amber-400" />;
+      case 'دلفري':
+        return <Truck className="w-4 h-4 text-cyan-600 dark:text-cyan-400" />;
       case 'مشاكل اخرى':
-        return <HelpCircle className="w-5 h-5 text-purple-600 dark:text-purple-400" />;
+        return <HelpCircle className="w-4 h-4 text-purple-600 dark:text-purple-400" />;
     }
   };
 
+  const getTaskActiveStyle = (type: AllowedTaskType) => {
+    switch (type) {
+      case 'صيانة':
+        return 'bg-blue-50 dark:bg-blue-600/20 border-blue-500 text-blue-950 dark:text-white ring-1 ring-blue-500/40';
+      case 'تنصيب':
+        return 'bg-emerald-50 dark:bg-emerald-600/20 border-emerald-500 text-emerald-950 dark:text-white ring-1 ring-emerald-500/40';
+      case 'ضعف':
+        return 'bg-amber-50 dark:bg-amber-600/20 border-amber-500 text-amber-950 dark:text-white ring-1 ring-amber-500/40';
+      case 'دلفري':
+        return 'bg-cyan-50 dark:bg-cyan-600/20 border-cyan-500 text-cyan-950 dark:text-white ring-1 ring-cyan-500/40';
+      case 'مشاكل اخرى':
+        return 'bg-purple-50 dark:bg-purple-600/20 border-purple-500 text-purple-950 dark:text-white ring-1 ring-purple-500/40';
+    }
+  };
+
+  const getTaskDotStyle = (type: AllowedTaskType) => {
+    switch (type) {
+      case 'صيانة':
+        return 'border-blue-500 bg-blue-600';
+      case 'تنصيب':
+        return 'border-emerald-500 bg-emerald-600';
+      case 'ضعف':
+        return 'border-amber-500 bg-amber-500';
+      case 'دلفري':
+        return 'border-cyan-500 bg-cyan-600';
+      case 'مشاكل اخرى':
+        return 'border-purple-500 bg-purple-600';
+    }
+  };
+
+  const numericCollection = Math.max(0, Math.round(Number(collectionAmount) || 0));
+
   return (
-    <div className="max-w-4xl mx-auto space-y-6" dir="rtl">
-      {/* Main Dispatch Card */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-8 shadow-sm dark:shadow-2xl transition-colors">
+    <div className="max-w-5xl mx-auto" dir="rtl">
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-3.5 sm:p-5 shadow-sm dark:shadow-2xl transition-colors">
         {successToast && (
-          <div className="mb-6 p-3.5 sm:p-4 bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/20 rounded-xl text-xs sm:text-sm text-emerald-800 dark:text-emerald-300 font-bold flex items-center gap-2.5 animate-in fade-in">
-            <CheckCircle2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+          <div className="mb-3 px-3 py-2 bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/20 rounded-xl text-xs text-emerald-800 dark:text-emerald-300 font-bold flex items-center gap-2 animate-in fade-in">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
             <span>{successToast}</span>
           </div>
         )}
 
         {error && (
-          <div className="mb-6 p-3.5 sm:p-4 bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/20 rounded-xl text-xs sm:text-sm text-rose-700 dark:text-rose-300 font-medium">
+          <div className="mb-3 px-3 py-2 bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/20 rounded-xl text-xs text-rose-700 dark:text-rose-300 font-medium">
             {error}
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="space-y-5 sm:space-y-6">
-          {/* بطاقة ارسال المهمه: نوع المهمه فقط صيانة او تنصيب او ضعف او مشاكل اخرى */}
+        <form onSubmit={handleSubmit} className="space-y-3.5">
+          {/* Row 1: نوع المهمة (5 بطاقات مدمجة بصف واحد) */}
           <div>
-            <label className="block text-xs sm:text-sm font-bold text-slate-800 dark:text-slate-200 mb-2">
+            <label className="block text-xs font-bold text-slate-800 dark:text-slate-200 mb-1.5">
               نوع المهمة <span className="text-red-500 dark:text-red-400">*</span>
-              <span className="text-xs font-normal text-slate-500 dark:text-slate-400 mr-2">
-                (اختر واحداً من الأنواع الأربعة المعتمدة):
-              </span>
             </label>
 
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-3">
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
               {TASK_TYPES.map((t) => {
                 const isSelected = selectedTaskType === t.id;
                 return (
                   <button
                     key={t.id}
                     type="button"
+                    title={t.description}
                     onClick={() => setSelectedTaskType(t.id)}
-                    className={`p-3 sm:p-4 rounded-xl border text-right transition-all flex flex-col justify-between ${
+                    className={`px-2.5 py-2 rounded-xl border text-right transition-all flex items-center justify-between gap-2 ${
                       isSelected
-                        ? 'bg-blue-50 dark:bg-blue-600/20 border-blue-500 text-blue-950 dark:text-white shadow-sm dark:shadow-md dark:shadow-blue-900/30 ring-2 ring-blue-500/30'
+                        ? `${getTaskActiveStyle(t.id)} shadow-sm`
                         : 'bg-slate-50 dark:bg-slate-950/60 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
                     }`}
                   >
-                    <div className="flex items-center justify-between mb-2">
-                      <div className="p-1.5 sm:p-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <div className="p-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shrink-0">
                         {getTaskIcon(t.id)}
                       </div>
-                      <div className={`w-4 h-4 rounded-full border flex items-center justify-center ${
-                        isSelected ? 'border-blue-500 bg-blue-600' : 'border-slate-400 dark:border-slate-600'
-                      }`}>
-                        {isSelected && <div className="w-1.5 h-1.5 rounded-full bg-white" />}
-                      </div>
+                      <span className="font-bold text-xs sm:text-[13px] truncate">{t.label}</span>
                     </div>
-                    <div>
-                      <div className="font-bold text-xs sm:text-sm">{t.label}</div>
-                      <div className="text-[10px] sm:text-[11px] text-slate-500 dark:text-slate-400 line-clamp-2 mt-0.5">
-                        {t.description}
-                      </div>
+                    <div
+                      className={`w-3.5 h-3.5 rounded-full border flex items-center justify-center shrink-0 ${
+                        isSelected ? getTaskDotStyle(t.id) : 'border-slate-400 dark:border-slate-600'
+                      }`}
+                    >
+                      {isSelected && <div className="w-1.5 h-1.5 rounded-full bg-white" />}
                     </div>
                   </button>
                 );
@@ -188,14 +290,15 @@ export const DispatchPage: React.FC<Props> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          {/* Row 2: بيانات المشترك ومبلغ التحصيل في صف واحد */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
             {/* اسم المشترك */}
             <div>
-              <label className="block text-xs font-bold text-slate-800 dark:text-slate-200 mb-1.5">
+              <label className="block text-xs font-bold text-slate-800 dark:text-slate-200 mb-1">
                 اسم المشترك <span className="text-red-500 dark:text-red-400">*</span>
               </label>
               <div className="relative">
-                <div className="absolute inset-y-0 right-0 pr-3.5 flex items-center pointer-events-none text-slate-400 dark:text-slate-500">
+                <div className="absolute inset-y-0 right-0 pr-3 flex items-center pointer-events-none text-slate-400 dark:text-slate-500">
                   <UserIcon className="w-4 h-4" />
                 </div>
                 <input
@@ -203,18 +306,18 @@ export const DispatchPage: React.FC<Props> = ({
                   value={subscriberName}
                   onChange={(e) => setSubscriberName(e.target.value)}
                   placeholder="مثال: حيدر كريم الأسدي"
-                  className="w-full pr-10 pl-4 py-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-blue-500"
+                  className="w-full pr-9 pl-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-blue-500"
                 />
               </div>
             </div>
 
             {/* رقم الهاتف */}
             <div>
-              <label className="block text-xs font-bold text-slate-800 dark:text-slate-200 mb-1.5">
+              <label className="block text-xs font-bold text-slate-800 dark:text-slate-200 mb-1">
                 رقم الهاتف <span className="text-red-500 dark:text-red-400">*</span>
               </label>
               <div className="relative">
-                <div className="absolute inset-y-0 right-0 pr-3.5 flex items-center pointer-events-none text-slate-400 dark:text-slate-500">
+                <div className="absolute inset-y-0 right-0 pr-3 flex items-center pointer-events-none text-slate-400 dark:text-slate-500">
                   <Phone className="w-4 h-4" />
                 </div>
                 <input
@@ -223,37 +326,70 @@ export const DispatchPage: React.FC<Props> = ({
                   onChange={(e) => setPhone(e.target.value)}
                   placeholder="07XXXXXXXXX"
                   dir="ltr"
-                  className="w-full pr-10 pl-4 py-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl text-sm text-slate-900 dark:text-slate-100 text-right font-mono placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-blue-500"
+                  className="w-full pr-9 pl-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl text-sm text-slate-900 dark:text-slate-100 text-right font-mono placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-blue-500"
+                />
+              </div>
+            </div>
+
+            {/* مبلغ التحصيل (اختياري) */}
+            <div>
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <label className="text-xs font-bold text-emerald-800 dark:text-emerald-300 truncate">
+                  مبلغ التحصيل (د.ع) — اختياري
+                </label>
+                {numericCollection > 0 && (
+                  <span
+                    className="px-1.5 py-0.5 rounded-md bg-emerald-600 text-white text-[10px] font-bold tabular-nums shrink-0"
+                    dir="ltr"
+                  >
+                    {formatIQD(numericCollection)}
+                  </span>
+                )}
+              </div>
+              <div className="relative">
+                <div className="absolute inset-y-0 right-0 pr-3 flex items-center pointer-events-none text-emerald-600 dark:text-emerald-400">
+                  <Coins className="w-4 h-4" />
+                </div>
+                <input
+                  type="number"
+                  min="0"
+                  step="250"
+                  value={collectionAmount}
+                  onChange={(e) => setCollectionAmount(e.target.value)}
+                  dir="ltr"
+                  placeholder="0 (بدون تحصيل)"
+                  className="w-full pr-9 pl-3 py-2 bg-emerald-50/50 dark:bg-emerald-950/20 border border-emerald-300 dark:border-emerald-500/40 rounded-xl text-sm font-mono font-bold text-emerald-800 dark:text-emerald-300 text-right placeholder:text-right placeholder:font-sans placeholder:font-normal placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-emerald-500"
                 />
               </div>
             </div>
           </div>
 
-          {/* خيار إرسال المهمة للكل بحيث يمكن لأي فني نسبها لنفسه أو تحديد فني أو رفعها للوحة المهام */}
-          <div className="space-y-3">
-            <label className="block text-xs font-bold text-slate-800 dark:text-slate-200">
+          {/* Row 3: توجيه المهمة والتكليف (بطاقات مدمجة) */}
+          <div>
+            <label className="block text-xs font-bold text-slate-800 dark:text-slate-200 mb-1.5">
               توجيه المهمة والتكليف <span className="text-red-500 dark:text-red-400">*</span>
             </label>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               <button
                 type="button"
                 onClick={() => setDispatchTarget('all')}
-                className={`p-3.5 rounded-xl border text-right transition-all flex items-start gap-3 ${
+                className={`px-3 py-2 rounded-xl border text-right transition-all flex items-center gap-2.5 ${
                   dispatchTarget === 'all'
-                    ? 'bg-emerald-50 dark:bg-emerald-600/20 border-emerald-500 text-emerald-950 dark:text-white shadow-sm dark:shadow-md ring-2 ring-emerald-500/30'
+                    ? 'bg-emerald-50 dark:bg-emerald-600/20 border-emerald-500 text-emerald-950 dark:text-white shadow-sm ring-1 ring-emerald-500/40'
                     : 'bg-slate-50 dark:bg-slate-950/60 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
                 }`}
               >
-                <div className="w-5 h-5 rounded-full border border-emerald-500 dark:border-emerald-400 flex items-center justify-center shrink-0 mt-0.5">
-                  {dispatchTarget === 'all' && <div className="w-2.5 h-2.5 rounded-full bg-emerald-500 dark:bg-emerald-400" />}
+                <div className="w-4 h-4 rounded-full border border-emerald-500 dark:border-emerald-400 flex items-center justify-center shrink-0">
+                  {dispatchTarget === 'all' && <div className="w-2 h-2 rounded-full bg-emerald-500 dark:bg-emerald-400" />}
                 </div>
-                <div>
+                <div className="min-w-0">
                   <div className="text-xs font-bold text-emerald-700 dark:text-emerald-300 flex items-center gap-1.5">
-                    <span>📢 إرسال المهمة للكل</span>
+                    <Megaphone className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">إرسال المهمة للكل</span>
                   </div>
-                  <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-1 leading-normal">
-                    تظهر فوراً لجميع الفنيين ويمكن لأي فني قبولها ونسبها لنفسه.
+                  <p className="text-[10px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                    متاحة لجميع الفنيين لقبولها فوراً
                   </p>
                 </div>
               </button>
@@ -261,21 +397,22 @@ export const DispatchPage: React.FC<Props> = ({
               <button
                 type="button"
                 onClick={() => setDispatchTarget('specific')}
-                className={`p-3.5 rounded-xl border text-right transition-all flex items-start gap-3 ${
+                className={`px-3 py-2 rounded-xl border text-right transition-all flex items-center gap-2.5 ${
                   dispatchTarget === 'specific'
-                    ? 'bg-blue-50 dark:bg-blue-600/20 border-blue-500 text-blue-950 dark:text-white shadow-sm dark:shadow-md ring-2 ring-blue-500/30'
+                    ? 'bg-blue-50 dark:bg-blue-600/20 border-blue-500 text-blue-950 dark:text-white shadow-sm ring-1 ring-blue-500/40'
                     : 'bg-slate-50 dark:bg-slate-950/60 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
                 }`}
               >
-                <div className="w-5 h-5 rounded-full border border-blue-500 dark:border-blue-400 flex items-center justify-center shrink-0 mt-0.5">
-                  {dispatchTarget === 'specific' && <div className="w-2.5 h-2.5 rounded-full bg-blue-500 dark:bg-blue-400" />}
+                <div className="w-4 h-4 rounded-full border border-blue-500 dark:border-blue-400 flex items-center justify-center shrink-0">
+                  {dispatchTarget === 'specific' && <div className="w-2 h-2 rounded-full bg-blue-500 dark:bg-blue-400" />}
                 </div>
-                <div>
+                <div className="min-w-0">
                   <div className="text-xs font-bold text-blue-700 dark:text-blue-300 flex items-center gap-1.5">
-                    <span>👤 تحديد فني معين</span>
+                    <UserCheck className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">تحديد فني معين</span>
                   </div>
-                  <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-1 leading-normal">
-                    إرسال المهمة حصراً لفني محدد بالاسم وتكليفه بالمهمة مباشرة.
+                  <p className="text-[10px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                    إرسال المهمة وتكليف فني محدد مباشرة
                   </p>
                 </div>
               </button>
@@ -283,41 +420,38 @@ export const DispatchPage: React.FC<Props> = ({
               <button
                 type="button"
                 onClick={() => setDispatchTarget('task_board')}
-                className={`p-3.5 rounded-xl border text-right transition-all flex items-start gap-3 ${
+                className={`px-3 py-2 rounded-xl border text-right transition-all flex items-center gap-2.5 ${
                   dispatchTarget === 'task_board'
-                    ? 'bg-indigo-50 dark:bg-indigo-600/20 border-indigo-500 text-indigo-950 dark:text-white shadow-sm dark:shadow-md ring-2 ring-indigo-500/30'
+                    ? 'bg-indigo-50 dark:bg-indigo-600/20 border-indigo-500 text-indigo-950 dark:text-white shadow-sm ring-1 ring-indigo-500/40'
                     : 'bg-slate-50 dark:bg-slate-950/60 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
                 }`}
               >
-                <div className="w-5 h-5 rounded-full border border-indigo-500 dark:border-indigo-400 flex items-center justify-center shrink-0 mt-0.5">
-                  {dispatchTarget === 'task_board' && <div className="w-2.5 h-2.5 rounded-full bg-indigo-500 dark:bg-indigo-400" />}
+                <div className="w-4 h-4 rounded-full border border-indigo-500 dark:border-indigo-400 flex items-center justify-center shrink-0">
+                  {dispatchTarget === 'task_board' && <div className="w-2 h-2 rounded-full bg-indigo-500 dark:bg-indigo-400" />}
                 </div>
-                <div>
+                <div className="min-w-0">
                   <div className="text-xs font-bold text-indigo-700 dark:text-indigo-300 flex items-center gap-1.5">
-                    <span>📋 لوحة المهام (المهام الجاهزة)</span>
+                    <ClipboardList className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">لوحة المهام (الجاهزة)</span>
                   </div>
-                  <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-1 leading-normal">
-                    حفظ المهمة كمهمة جاهزة في صفحة لوحة المهام ليتم تحديد الفني وإرسالها لاحقاً.
+                  <p className="text-[10px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                    حفظها بلوحة المهام لإرسالها لاحقاً
                   </p>
                 </div>
               </button>
             </div>
 
-            {/* Dropdown if specific technician selected */}
             {dispatchTarget === 'specific' && (
               <div className="mt-2 animate-in fade-in">
-                <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  اختر الفني المكلف من القائمة:
-                </label>
                 {technicians.length === 0 ? (
-                  <div className="p-3 bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 rounded-xl text-xs text-amber-800 dark:text-amber-300 font-semibold">
+                  <div className="px-3 py-2 bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 rounded-xl text-xs text-amber-800 dark:text-amber-300 font-semibold">
                     لا يوجد فنيين مضافين حالياً. يمكنك إضافة فنيين من قائمة «الإعدادات ← الفنيين» أو اختيار الإرسال للكل.
                   </div>
                 ) : (
                   <select
                     value={assignedTechId}
                     onChange={(e) => setAssignedTechId(e.target.value)}
-                    className="w-full p-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl text-xs sm:text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:border-blue-500"
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl text-xs sm:text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:border-blue-500"
                   >
                     {technicians.map((t) => (
                       <option key={t.id} value={t.id}>
@@ -328,75 +462,50 @@ export const DispatchPage: React.FC<Props> = ({
                 )}
               </div>
             )}
-
-            {dispatchTarget === 'task_board' && (
-              <div className="mt-2 p-3 bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-500/30 rounded-xl text-xs text-indigo-800 dark:text-indigo-200 flex items-center gap-2 animate-in fade-in">
-                <ClipboardList className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
-                <span>
-                  لن يصل أي إشعار للفنيين الآن؛ سيتم حفظ المهمة في صفحة <strong>لوحة المهام</strong> لتحديد الفني وإرسالها بضغطة واحدة.
-                </span>
-              </div>
-            )}
           </div>
 
-          {/* المبلغ المطلوب تحصيله من المشترك (اختياري) */}
-          <div className="p-3.5 sm:p-4 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-500/30 space-y-2">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <label className="text-xs sm:text-sm font-bold text-emerald-900 dark:text-emerald-200 flex items-center gap-1.5">
-                <Coins className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                <span>المبلغ المطلوب تحصيله من المشترك (د.ع) — اختياري</span>
-              </label>
-              {(Number(collectionAmount) || 0) > 0 && (
-                <span className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-xs font-black tabular-nums" dir="ltr">
-                  {formatIQD(Math.round(Number(collectionAmount) || 0))}
+          {/* Row 4: ملاحظات فقط (مع القص الذكي عند اللصق فقط) */}
+          <div>
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="text-xs font-bold text-slate-800 dark:text-slate-200">
+                  ملاحظات فقط
+                </label>
+                <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                  (عند لصق النص هنا يتم قص الاسم والهاتف وتحديد نوع المهمة تلقائياً)
+                </span>
+              </div>
+              {pasteFeedback && (
+                <span className="text-[11px] font-bold text-emerald-600 dark:text-emerald-400 flex items-center gap-1 animate-in fade-in">
+                  <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                  <span>{pasteFeedback}</span>
                 </span>
               )}
             </div>
             <div className="relative">
-              <input
-                type="number"
-                min="0"
-                step="250"
-                value={collectionAmount}
-                onChange={(e) => setCollectionAmount(e.target.value)}
-                dir="ltr"
-                placeholder="0 (اتركه فارغاً أو 0 إذا كانت المهمة بدون تحصيل)"
-                className="w-full px-4 py-2.5 bg-white dark:bg-slate-950 border border-emerald-300 dark:border-emerald-500/40 rounded-xl text-sm font-mono font-bold text-emerald-800 dark:text-emerald-300 text-right placeholder:text-right placeholder:font-sans placeholder:font-normal placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-emerald-500"
-              />
-            </div>
-            <p className="text-[11px] text-emerald-800/80 dark:text-emerald-300/80 leading-relaxed">
-              مثال: عند إسناد مهمة <strong>تنصيب</strong> أو صيانة مأجورة، حدد المبلغ هنا ليظهر للفني لتحصيله من المشترك ويبقى بذمة الفني لحين تصفيره من قبل المدير.
-            </p>
-          </div>
-
-          {/* ملاحظات فقط */}
-          <div>
-            <label className="block text-xs font-bold text-slate-800 dark:text-slate-200 mb-1.5">
-              ملاحظات فقط
-            </label>
-            <div className="relative">
-              <div className="absolute top-3 right-3 text-slate-400 dark:text-slate-500">
+              <div className="absolute top-2.5 right-3 text-slate-400 dark:text-slate-500 pointer-events-none">
                 <FileText className="w-4 h-4" />
               </div>
               <textarea
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
+                onPaste={handleNotesPaste}
                 rows={3}
-                placeholder="اكتب هنا تفاصيل العطل أو العنوان الدقيق أو أي ملاحظة خاصة بالمشترك..."
-                className="w-full pr-10 pl-4 py-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-blue-500 resize-none"
+                placeholder="الصق تفاصيل المهمة هنا أو اكتب تفاصيل العطل والعنوان الدقيق..."
+                className="w-full pr-9 pl-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-blue-500 resize-none min-h-[76px]"
               />
             </div>
           </div>
 
-          {/* Submit Action */}
-          <div className="pt-2">
+          {/* Row 5: Submit Action */}
+          <div className="pt-0.5">
             <button
               type="submit"
               disabled={isSubmitting}
-              className={`w-full py-3.5 px-6 text-white font-bold text-sm rounded-xl transition-all shadow-xl flex items-center justify-center gap-2 disabled:opacity-50 ${
+              className={`w-full py-2.5 px-5 text-white font-bold text-sm rounded-xl transition-all shadow-lg flex items-center justify-center gap-2 disabled:opacity-50 ${
                 dispatchTarget === 'task_board'
-                  ? 'bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 shadow-indigo-600/25'
-                  : 'bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 shadow-blue-600/25'
+                  ? 'bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 shadow-indigo-600/20'
+                  : 'bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 shadow-blue-600/20'
               }`}
             >
               {dispatchTarget === 'task_board' ? (

@@ -231,6 +231,8 @@ export const MonitoringPage: React.FC<Props> = ({
         return 'bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-200 dark:border-emerald-500/20';
       case 'ضعف':
         return 'bg-amber-50 dark:bg-amber-500/10 text-amber-700 dark:text-amber-400 border-amber-200 dark:border-amber-500/20';
+      case 'دلفري':
+        return 'bg-cyan-50 dark:bg-cyan-500/10 text-cyan-700 dark:text-cyan-400 border-cyan-200 dark:border-cyan-500/20';
       case 'مشاكل اخرى':
       default:
         return 'bg-purple-50 dark:bg-purple-500/10 text-purple-700 dark:text-purple-400 border-purple-200 dark:border-purple-500/20';
@@ -467,6 +469,7 @@ export const MonitoringPage: React.FC<Props> = ({
                 <option value="صيانة">صيانة</option>
                 <option value="تنصيب">تنصيب</option>
                 <option value="ضعف">ضعف</option>
+                <option value="دلفري">دلفري</option>
                 <option value="مشاكل اخرى">مشاكل اخرى</option>
               </select>
             </div>

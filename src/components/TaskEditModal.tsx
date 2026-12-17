@@ -311,7 +311,7 @@ export const TaskEditModal: React.FC<Props> = ({
             <label className="block text-xs font-bold text-slate-800 dark:text-slate-200 mb-1.5">
               نوع المهمة:
             </label>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
               {TASK_TYPES.map((t) => {
                 const selected = taskType === t.id;
                 return (
