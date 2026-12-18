@@ -1,4 +1,4 @@
-import { DeductionSettings, MaintenanceTask, User } from '../types';
+import { DeductionSettings, MaintenanceTask, User, WeeklyWinnerRecord } from '../types';
 import { DEFAULT_DEDUCTION_SETTINGS, getActiveTaskWorkingSeconds } from './deductions';
 import { calculateDurationSeconds, formatDurationArabic } from './time';
 
@@ -290,3 +290,89 @@ export function evaluateSingleTechnician(
   const single = evaluateAllTechnicians([technician], tasks, settings, referenceDate)[0];
   return { evaluation: single, totalTechnicians: Math.max(1, allEvaluations.length) };
 }
+
+/**
+ * يرجع معرّف أسبوع التقييم الثابت بصيغة week_YYYY-MM-DD اعتماداً على تاريخ يوم الأحد بالتوقيت المحلي.
+ */
+export function getEvaluationWeekId(date: Date): string {
+  const win = getCurrentEvaluationWeekWindow(date);
+  const y = win.weekStart.getFullYear();
+  const m = String(win.weekStart.getMonth() + 1).padStart(2, '0');
+  const d = String(win.weekStart.getDate()).padStart(2, '0');
+  return `week_${y}-${m}-${d}`;
+}
+
+/**
+ * يرجع حدود الأسبوع التقييمي السابق المنتهي (الأحد الماضي إلى السبت الماضي).
+ */
+export function getPreviousEvaluationWeekWindow(
+  referenceDate: Date = new Date()
+): EvaluationWeekWindow {
+  const current = getCurrentEvaluationWeekWindow(referenceDate);
+  const prevRef = new Date(current.weekStart);
+  prevRef.setDate(prevRef.getDate() - 1); // Saturday of the previous week
+  return getCurrentEvaluationWeekWindow(prevRef);
+}
+
+/**
+ * يجمع كل الأسابيع المنتهية (التي انتهى يوم سبتها ودخل الأحد الذي يليه) من قائمة المهام
+ * بالإضافة إلى الأسبوع الماضي مباشرةً، مرتبة من الأقدم للأحدث لتسجيل الفائز بالمركز الأول.
+ */
+export function getCompletedWeeksFromTasks(
+  tasks: MaintenanceTask[],
+  referenceDate: Date = new Date()
+): EvaluationWeekWindow[] {
+  const currentWindow = getCurrentEvaluationWeekWindow(referenceDate);
+  const currentStartMs = currentWindow.weekStart.getTime();
+  const weekMap = new Map<string, EvaluationWeekWindow>();
+
+  // تضمين الأسبوع الماضي دائماً لفحصه
+  const prevWeek = getPreviousEvaluationWeekWindow(referenceDate);
+  weekMap.set(getEvaluationWeekId(prevWeek.weekStart), prevWeek);
+
+  for (const task of tasks) {
+    if (task.status !== 'completed' && !task.completedAt) continue;
+    if (!task.completedAt) continue;
+    const completedDate = new Date(task.completedAt);
+    if (isNaN(completedDate.getTime())) continue;
+    if (completedDate.getTime() >= currentStartMs) continue;
+
+    const win = getCurrentEvaluationWeekWindow(completedDate);
+    if (win.weekEndExclusive.getTime() <= currentStartMs) {
+      const id = getEvaluationWeekId(win.weekStart);
+      if (!weekMap.has(id)) {
+        weekMap.set(id, win);
+      }
+    }
+  }
+
+  return Array.from(weekMap.values()).sort(
+    (a, b) => a.weekStart.getTime() - b.weekStart.getTime()
+  );
+}
+
+export interface TechnicianFirstPlaceSummary {
+  count: number;
+  weeks: WeeklyWinnerRecord[];
+}
+
+/**
+ * يحسب مجموع الأسابيع التي فاز بها كل فني بالمركز الأول وقائمة تلك الأسابيع مرتبة من الأحدث للأقدم.
+ */
+export function getFirstPlaceWinsByTechnician(
+  winners: WeeklyWinnerRecord[]
+): Record<string, TechnicianFirstPlaceSummary> {
+  const sorted = [...winners].sort((a, b) => b.weekStartIso.localeCompare(a.weekStartIso));
+  const map: Record<string, TechnicianFirstPlaceSummary> = {};
+
+  for (const record of sorted) {
+    if (!map[record.technicianId]) {
+      map[record.technicianId] = { count: 0, weeks: [] };
+    }
+    map[record.technicianId].count += 1;
+    map[record.technicianId].weeks.push(record);
+  }
+
+  return map;
+}
+

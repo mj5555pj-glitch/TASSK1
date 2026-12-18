@@ -316,3 +316,18 @@ export interface QuizAttempt {
   durationSeconds: number;
   completedAt: string;
 }
+
+export interface WeeklyWinnerRecord {
+  id: string; // Deterministic: week_YYYY-MM-DD (Sunday start)
+  weekStartIso: string;
+  weekEndIso: string;
+  weekLabel: string;
+  technicianId: string;
+  technicianName: string;
+  totalScore: number;
+  stars: number;
+  completedCount: number;
+  avgCompletionFormatted: string;
+  recordedAt: string;
+}
+

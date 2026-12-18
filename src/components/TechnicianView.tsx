@@ -13,6 +13,7 @@ import {
   TechnicianSubPage,
   QuizAttempt,
   QuizCategoryId,
+  WeeklyWinnerRecord,
 } from '../types';
 import { 
   formatArabicDateTime, 
@@ -118,6 +119,7 @@ interface Props {
   }) => Promise<QuizAttempt>;
   activeSubPage?: TechnicianSubPage;
   onSubPageChange?: (subPage: TechnicianSubPage) => void;
+  weeklyWinners?: WeeklyWinnerRecord[];
 }
 
 export const TechnicianView: React.FC<Props> = ({
@@ -144,6 +146,7 @@ export const TechnicianView: React.FC<Props> = ({
   onSubmitQuizAttempt,
   activeSubPage,
   onSubPageChange,
+  weeklyWinners = [],
 }) => {
   const [internalSubPage, setInternalSubPage] = useState<TechnicianSubPage>('home');
   const currentSubPage: TechnicianSubPage = activeSubPage ?? internalSubPage;
@@ -196,6 +199,14 @@ export const TechnicianView: React.FC<Props> = ({
   const ownPerformance = useMemo(
     () => evaluateSingleTechnician(technician, allTechnicians, tasks, deductionSettings),
     [technician, allTechnicians, tasks, deductionSettings]
+  );
+
+  const myWonWeeks = useMemo(
+    () =>
+      weeklyWinners
+        .filter((w) => w.technicianId === technician.id)
+        .sort((a, b) => b.weekStartIso.localeCompare(a.weekStartIso)),
+    [weeklyWinners, technician.id]
   );
 
   const myQuizSummary = useMemo(() => {
@@ -1188,6 +1199,7 @@ export const TechnicianView: React.FC<Props> = ({
                   </div>
                   <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
                     التقييم الحالي: {ownPerformance.evaluation.totalScore} / 100 · {ownPerformance.evaluation.ratingLabel}
+                    {myWonWeeks.length > 0 && ` · المركز الأول: ${myWonWeeks.length} أسبوع`}
                   </div>
                 </div>
               </div>
@@ -1265,6 +1277,8 @@ export const TechnicianView: React.FC<Props> = ({
         <TechnicianOwnEvaluationCard
           evaluation={ownPerformance.evaluation}
           totalTechnicians={ownPerformance.totalTechnicians}
+          firstPlaceWeeksCount={myWonWeeks.length}
+          wonWeeks={myWonWeeks}
         />
       )}
 

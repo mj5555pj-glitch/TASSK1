@@ -281,6 +281,25 @@
         "completedAt": { "type": "string", "maxLength": 50 }
       },
       "required": ["id", "technicianId", "technicianName", "category", "categoryLabel", "totalQuestions", "correctCount", "wrongCount", "points", "maxPoints", "percentage", "durationSeconds", "completedAt"]
+    },
+    "WeeklyWinner": {
+      "title": "WeeklyWinner",
+      "description": "Recorded 1st-place technician champion for each completed evaluation week (Sunday to Saturday)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64 },
+        "weekStartIso": { "type": "string", "maxLength": 50 },
+        "weekEndIso": { "type": "string", "maxLength": 50 },
+        "weekLabel": { "type": "string", "maxLength": 120 },
+        "technicianId": { "type": "string", "maxLength": 128 },
+        "technicianName": { "type": "string", "maxLength": 120 },
+        "totalScore": { "type": "number" },
+        "stars": { "type": "number" },
+        "completedCount": { "type": "number" },
+        "avgCompletionFormatted": { "type": "string", "maxLength": 80 },
+        "recordedAt": { "type": "string", "maxLength": 50 }
+      },
+      "required": ["id", "weekStartIso", "weekEndIso", "weekLabel", "technicianId", "technicianName", "totalScore", "stars", "completedCount", "avgCompletionFormatted", "recordedAt"]
     }
   },
   "firestore": {
@@ -327,6 +346,10 @@
     "/quiz_attempts/{attemptId}": {
       "schema": "QuizAttempt",
       "description": "Technician ISP troubleshooting quiz attempts and points for supervisor and manager leaderboard"
+    },
+    "/weekly_winners/{weekId}": {
+      "schema": "WeeklyWinner",
+      "description": "Permanent record of 1st-place technician winners for completed evaluation weeks"
     }
   }
 }

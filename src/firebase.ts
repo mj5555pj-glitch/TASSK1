@@ -36,6 +36,7 @@ import {
   TechnicianLocationLog,
   QuizAttempt,
   QuizCategoryId,
+  WeeklyWinnerRecord,
 } from './types';
 import { SEVEN_DAYS_MS, isTaskOlderThanOneWeek, calculateDurationSeconds, formatDurationArabic } from './utils/time';
 import { DEFAULT_DEDUCTION_SETTINGS } from './utils/deductions';
@@ -2378,6 +2379,96 @@ export async function deleteQuizAttemptFromFirebase(attemptId: string): Promise<
     throw error;
   }
 }
+
+// ============================================================================
+// Weekly Evaluation 1st-Place Champions Record
+// ============================================================================
+
+const WEEKLY_WINNERS_COLLECTION = 'weekly_winners';
+
+export function subscribeToWeeklyWinners(
+  onUpdate: (winners: WeeklyWinnerRecord[]) => void,
+  onLoaded?: () => void
+): Unsubscribe {
+  const winnersRef = collection(db, WEEKLY_WINNERS_COLLECTION);
+  const q = query(winnersRef, orderBy('weekStartIso', 'desc'), limit(260));
+
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list: WeeklyWinnerRecord[] = [];
+      snapshot.forEach((docSnap) => {
+        const data = docSnap.data() as WeeklyWinnerRecord;
+        list.push({ ...data, id: docSnap.id });
+      });
+      onUpdate(list);
+      if (onLoaded) onLoaded();
+    },
+    (error) => {
+      console.error('Firestore weekly_winners onSnapshot error:', error);
+      handleFirestoreError(error, OperationType.LIST, WEEKLY_WINNERS_COLLECTION);
+      if (onLoaded) onLoaded();
+    }
+  );
+}
+
+export async function recordWeeklyWinnerTransaction(params: {
+  weekId: string;
+  weekStartIso: string;
+  weekEndIso: string;
+  weekLabel: string;
+  technicianId: string;
+  technicianName: string;
+  totalScore: number;
+  stars: number;
+  completedCount: number;
+  avgCompletionFormatted: string;
+}): Promise<boolean> {
+  const safeId = params.weekId.trim().slice(0, 64);
+  const winnerRef = doc(db, WEEKLY_WINNERS_COLLECTION, safeId);
+
+  const safeScore = Math.max(0, Math.min(100, Math.round(params.totalScore)));
+  const safeStars = Math.max(0, Math.min(5, Math.round(params.stars * 10) / 10));
+  const safeCompleted = Math.max(1, Math.min(10000, Math.round(params.completedCount)));
+
+  const record: WeeklyWinnerRecord = {
+    id: safeId,
+    weekStartIso: params.weekStartIso.trim().slice(0, 50),
+    weekEndIso: params.weekEndIso.trim().slice(0, 50),
+    weekLabel: params.weekLabel.trim().slice(0, 120),
+    technicianId: params.technicianId.trim().slice(0, 128),
+    technicianName: params.technicianName.trim().slice(0, 120),
+    totalScore: safeScore,
+    stars: safeStars,
+    completedCount: safeCompleted,
+    avgCompletionFormatted: (params.avgCompletionFormatted || '—').trim().slice(0, 80),
+    recordedAt: new Date().toISOString(),
+  };
+
+  try {
+    return await runTransaction(db, async (transaction) => {
+      const existing = await transaction.get(winnerRef);
+      if (existing.exists()) {
+        return false;
+      }
+      transaction.set(winnerRef, record);
+      return true;
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `${WEEKLY_WINNERS_COLLECTION}/${safeId}`);
+    throw error;
+  }
+}
+
+export async function deleteWeeklyWinnerFromFirebase(weekId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, WEEKLY_WINNERS_COLLECTION, weekId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `${WEEKLY_WINNERS_COLLECTION}/${weekId}`);
+    throw error;
+  }
+}
+
 
 
 

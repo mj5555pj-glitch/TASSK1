@@ -142,6 +142,40 @@ service cloud.firestore {
       allow delete: if isValidRequestId(attemptId);
     }
 
+    function isValidWeeklyWinner(data) {
+      return data.keys().hasAll([
+          'id', 'weekStartIso', 'weekEndIso', 'weekLabel',
+          'technicianId', 'technicianName', 'totalScore', 'stars',
+          'completedCount', 'avgCompletionFormatted', 'recordedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'weekStartIso', 'weekEndIso', 'weekLabel',
+          'technicianId', 'technicianName', 'totalScore', 'stars',
+          'completedCount', 'avgCompletionFormatted', 'recordedAt'
+        ])
+        && data.id is string && data.id.size() >= 1 && data.id.size() <= 64
+        && data.weekStartIso is string && data.weekStartIso.size() >= 1 && data.weekStartIso.size() <= 50
+        && data.weekEndIso is string && data.weekEndIso.size() >= 1 && data.weekEndIso.size() <= 50
+        && data.weekLabel is string && data.weekLabel.size() >= 1 && data.weekLabel.size() <= 120
+        && data.technicianId is string && data.technicianId.size() >= 1 && data.technicianId.size() <= 128
+        && data.technicianName is string && data.technicianName.size() >= 1 && data.technicianName.size() <= 120
+        && data.totalScore is number && data.totalScore >= 0 && data.totalScore <= 100
+        && data.stars is number && data.stars >= 0 && data.stars <= 5
+        && data.completedCount is number && data.completedCount >= 1 && data.completedCount <= 10000
+        && data.avgCompletionFormatted is string && data.avgCompletionFormatted.size() >= 1 && data.avgCompletionFormatted.size() <= 80
+        && data.recordedAt is string && data.recordedAt.size() >= 1 && data.recordedAt.size() <= 50;
+    }
+
+    // Completed evaluation week 1st-place technician winners (deterministic ID prevents duplicates)
+    match /weekly_winners/{weekId} {
+      allow read: if true;
+      allow create: if isValidRequestId(weekId)
+        && isValidWeeklyWinner(request.resource.data)
+        && request.resource.data.id == weekId;
+      allow update: if false;
+      allow delete: if isValidRequestId(weekId);
+    }
+
     match /{document=**} {
       allow read, write: if false;
     }

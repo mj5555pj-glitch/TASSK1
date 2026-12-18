@@ -16,6 +16,7 @@ import {
   TechnicianSubPage,
   QuizAttempt,
   QuizCategoryId,
+  WeeklyWinnerRecord,
 } from './types';
 import { getUsers, getCurrentUser, setCurrentUser, saveUsersCache } from './utils/storage';
 import { 
@@ -69,6 +70,9 @@ import {
   subscribeToQuizAttempts,
   saveQuizAttemptToFirebase,
   deleteQuizAttemptFromFirebase,
+  subscribeToWeeklyWinners,
+  recordWeeklyWinnerTransaction,
+  deleteWeeklyWinnerFromFirebase,
 } from './firebase';
 import {
   inferTaskDispatchedFromBoard,
@@ -90,6 +94,11 @@ import {
   canAccessPage,
   getFirstAllowedPage,
 } from './utils/permissions';
+import {
+  evaluateAllTechnicians,
+  getCompletedWeeksFromTasks,
+  getEvaluationWeekId,
+} from './utils/evaluation';
 import { LoginScreen } from './components/LoginScreen';
 import { Navbar } from './components/Navbar';
 import { DispatchPage } from './components/DispatchPage';
@@ -139,6 +148,9 @@ export default function App() {
   const [materialTransfers, setMaterialTransfers] = useState<MaterialTransferRecord[]>([]);
   const [materialRequests, setMaterialRequests] = useState<WarehouseMaterialRequest[]>([]);
   const [quizAttempts, setQuizAttempts] = useState<QuizAttempt[]>([]);
+  const [weeklyWinners, setWeeklyWinners] = useState<WeeklyWinnerRecord[]>([]);
+  const [weeklyWinnersLoaded, setWeeklyWinnersLoaded] = useState<boolean>(false);
+  const [weekCheckTick, setWeekCheckTick] = useState<number>(0);
   const [openWarehouseRequestsSignal, setOpenWarehouseRequestsSignal] = useState<number>(0);
   const [techSubPage, setTechSubPage] = useState<TechnicianSubPage>('home');
   const [dismissedOverdueTaskIds, setDismissedOverdueTaskIds] = useState<Set<string>>(new Set());
@@ -156,6 +168,7 @@ export default function App() {
   const lastTechPresenceAtRef = useRef<number>(0);
   const presenceSyncInFlightRef = useRef<boolean>(false);
   const backfilledTaskIdsRef = useRef<Set<string>>(new Set());
+  const recordedWeekIdsRef = useRef<Set<string>>(new Set());
 
   // Keep ref synced for async callback
   useEffect(() => {
@@ -402,6 +415,15 @@ export default function App() {
       setQuizAttempts(list);
     });
 
+    const unsubWeeklyWinners = subscribeToWeeklyWinners(
+      (list) => {
+        setWeeklyWinners(list);
+      },
+      () => {
+        setWeeklyWinnersLoaded(true);
+      }
+    );
+
     return () => {
       unsubUsers();
       unsubTasks();
@@ -414,8 +436,62 @@ export default function App() {
       unsubMaterialTransfers();
       unsubMaterialRequests();
       unsubQuizAttempts();
+      unsubWeeklyWinners();
     };
   }, []);
+
+  // Periodic tick to detect Sunday 00:00 week rollover even while the tab stays open
+  useEffect(() => {
+    const interval = setInterval(() => {
+      setWeekCheckTick((prev) => prev + 1);
+    }, 60 * 1000);
+    return () => clearInterval(interval);
+  }, []);
+
+  // Automatically record the 1st-place technician winner for any completed evaluation week
+  useEffect(() => {
+    const active = currentUserRef.current || currentUser;
+    if (!isLoaded || !active || !weeklyWinnersLoaded) return;
+
+    const techList = users.filter((u) => u.role === 'technician');
+    if (techList.length === 0 || tasks.length === 0) return;
+
+    const existingWeekIds = new Set(weeklyWinners.map((w) => w.id));
+    const completedWeeks = getCompletedWeeksFromTasks(tasks, new Date());
+
+    for (const weekWin of completedWeeks) {
+      const weekId = getEvaluationWeekId(weekWin.weekStart);
+      if (existingWeekIds.has(weekId) || recordedWeekIdsRef.current.has(weekId)) {
+        continue;
+      }
+
+      const weekEvaluations = evaluateAllTechnicians(
+        techList,
+        tasks,
+        deductionSettings,
+        weekWin.weekStart
+      );
+      const winner = weekEvaluations.find((e) => e.rank === 1 && e.completedCount > 0);
+      if (!winner) continue;
+
+      recordedWeekIdsRef.current.add(weekId);
+      void recordWeeklyWinnerTransaction({
+        weekId,
+        weekStartIso: weekWin.weekStart.toISOString(),
+        weekEndIso: weekWin.weekEndDisplay.toISOString(),
+        weekLabel: weekWin.weekLabel,
+        technicianId: winner.technicianId,
+        technicianName: winner.technicianName,
+        totalScore: winner.totalScore,
+        stars: winner.stars,
+        completedCount: winner.completedCount,
+        avgCompletionFormatted: winner.avgCompletionFormatted,
+      }).catch((err) => {
+        console.error('Failed to record weekly winner:', weekId, err);
+        recordedWeekIdsRef.current.delete(weekId);
+      });
+    }
+  }, [isLoaded, currentUser, weeklyWinnersLoaded, weeklyWinners, users, tasks, deductionSettings, weekCheckTick]);
 
   // One-time idempotent backfill for existing tasks that have supervisor dispatchLocation or inferred board origin
   useEffect(() => {
@@ -1357,6 +1433,14 @@ export default function App() {
     playSuccessSound();
   };
 
+  const handleDeleteWeeklyWinner = async (weekId: string): Promise<void> => {
+    const active = currentUserRef.current || currentUser;
+    if (!active || active.role !== 'manager') return;
+    recordedWeekIdsRef.current.add(weekId);
+    await deleteWeeklyWinnerFromFirebase(weekId);
+    playSuccessSound();
+  };
+
   if (!isLoaded) {
     return (
       <LocationRequiredGate
@@ -1531,6 +1615,7 @@ export default function App() {
             onSubmitQuizAttempt={handleSubmitQuizAttempt}
             activeSubPage={techSubPage}
             onSubPageChange={setTechSubPage}
+            weeklyWinners={weeklyWinners}
           />
         ) : !firstAllowedPage ? (
           <div className="max-w-lg mx-auto mt-10 bg-white dark:bg-slate-900 border border-rose-200 dark:border-rose-500/30 rounded-2xl p-8 text-center space-y-3 shadow-sm">
@@ -1628,6 +1713,11 @@ export default function App() {
                 tasks={tasks}
                 technicians={technicians}
                 deductionSettings={deductionSettings}
+                weeklyWinners={weeklyWinners}
+                isManager={currentUser.role === 'manager'}
+                onDeleteWeeklyWinner={
+                  currentUser.role === 'manager' ? handleDeleteWeeklyWinner : undefined
+                }
               />
             )}
 
