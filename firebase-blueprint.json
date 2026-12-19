@@ -176,6 +176,7 @@
         "isSettled": { "type": "boolean" },
         "settledAt": { "type": "string" },
         "settledBy": { "type": "string" },
+        "returnedQuantity": { "type": "number" },
         "note": { "type": "string", "maxLength": 300 },
         "createdAt": { "type": "string" }
       },
@@ -238,6 +239,22 @@
         "unit": { "type": "string", "maxLength": 50 },
         "quantity": { "type": "number" },
         "disbursementPrice": { "type": "number" },
+        "items": {
+          "type": "array",
+          "maxItems": 30,
+          "description": "List of requested warehouse items in a single multi-item request",
+          "items": {
+            "type": "object",
+            "properties": {
+              "materialId": { "type": "string", "maxLength": 128 },
+              "materialName": { "type": "string", "maxLength": 150 },
+              "unit": { "type": "string", "maxLength": 50 },
+              "quantity": { "type": "number" },
+              "disbursementPrice": { "type": "number" }
+            },
+            "required": ["materialName", "unit", "quantity", "disbursementPrice"]
+          }
+        },
         "note": { "type": "string", "maxLength": 400 },
         "status": {
           "type": "string",

@@ -225,6 +225,7 @@ export interface MaterialUsageRecord {
   isSettled: boolean;
   settledAt?: string | null;
   settledBy?: string;
+  returnedQuantity?: number;
   note?: string;
   createdAt: string;
 }
@@ -253,6 +254,14 @@ export type MaterialRequestStatus =
   | 'rejected_supervisor'
   | 'rejected_manager';
 
+export interface MaterialRequestItem {
+  materialId?: string;
+  materialName: string;
+  unit: string;
+  quantity: number;
+  disbursementPrice: number; // سعر الصرف الإجمالي لهذا البند بالدينار العراقي (IQD)
+}
+
 export interface WarehouseMaterialRequest {
   id: string;
   taskId: string;
@@ -264,7 +273,8 @@ export interface WarehouseMaterialRequest {
   materialName: string;
   unit: string;
   quantity: number;
-  disbursementPrice: number; // سعر الصرف بالدينار العراقي (IQD)
+  disbursementPrice: number; // سعر الصرف الإجمالي بالدينار العراقي (IQD)
+  items?: MaterialRequestItem[]; // قائمة الأغراض عند طلب أكثر من غرض بنفس الطلب
   note?: string;
   status: MaterialRequestStatus;
   createdAt: string;

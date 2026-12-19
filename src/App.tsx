@@ -13,6 +13,7 @@ import {
   MaterialTransferRecord,
   GeoPointRecord,
   WarehouseMaterialRequest,
+  MaterialRequestItem,
   TechnicianSubPage,
   QuizAttempt,
   QuizCategoryId,
@@ -56,10 +57,13 @@ import {
   subscribeToMaterialUsages,
   subscribeToMaterialTransfers,
   consumeMaterialOnTaskTransaction,
+  returnUnusedMaterialUsageTransaction,
   settleTechnicianMaterialDebtTransaction,
   settleSingleMaterialUsageTransaction,
   settleTaskCollectionInFirebase,
   settleTechnicianCollectionsTransaction,
+  MaterialDebtReturnInput,
+  SettleDebtResult,
   updateUserLastLocationInFirebase,
   backfillTaskDispatchSourcesInFirebase,
   subscribeToMaterialRequests,
@@ -1292,16 +1296,28 @@ export default function App() {
     playSuccessSound();
   };
 
+  const handleReturnUnusedMaterialUsage = async (params: {
+    usageId: string;
+    returnQuantity: number;
+    performedBy: string;
+    note?: string;
+  }) => {
+    const res = await returnUnusedMaterialUsageTransaction(params);
+    playSuccessSound();
+    return res;
+  };
+
   const handleSettleTechnicianDebt = async (params: {
     technicianId: string;
     technicianName: string;
     unsettledUsageIds: string[];
+    returns?: MaterialDebtReturnInput[];
     performedBy: string;
     note?: string;
-  }) => {
-    const cleared = await settleTechnicianMaterialDebtTransaction(params);
+  }): Promise<SettleDebtResult> => {
+    const result = await settleTechnicianMaterialDebtTransaction(params);
     playSuccessSound();
-    return cleared;
+    return result;
   };
 
   const handleSettleSingleUsage = async (params: {
@@ -1336,17 +1352,15 @@ export default function App() {
   // Warehouse Material Request Workflow Handlers (Technician -> Supervisor -> Manager -> Technician Debt)
   const handleCreateMaterialRequest = async (params: {
     task: MaintenanceTask;
-    materialId?: string;
-    materialName: string;
-    unit: string;
-    quantity: number;
-    disbursementPrice: number;
+    items: MaterialRequestItem[];
     note?: string;
   }) => {
     const active = currentUserRef.current || currentUser;
     if (!active) return;
     await createMaterialRequestInFirebase({
-      ...params,
+      task: params.task,
+      items: params.items,
+      note: params.note,
       technician: {
         id: active.id,
         fullName: active.fullName,
@@ -1746,6 +1760,7 @@ export default function App() {
                 onDeleteMaterial={handleDeleteMaterial}
                 onIssueMaterial={handleIssueMaterial}
                 onReturnMaterial={handleReturnMaterial}
+                onReturnUnusedUsage={handleReturnUnusedMaterialUsage}
                 onSettleTechnicianDebt={handleSettleTechnicianDebt}
                 onSettleSingleUsage={handleSettleSingleUsage}
                 onSettleTaskCollection={handleSettleTaskCollection}

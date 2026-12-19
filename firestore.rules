@@ -57,7 +57,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'taskId', 'taskNumber', 'subscriberName', 'technicianId', 'technicianName',
-          'materialId', 'materialName', 'unit', 'quantity', 'disbursementPrice', 'note',
+          'materialId', 'materialName', 'unit', 'quantity', 'disbursementPrice', 'items', 'note',
           'status', 'createdAt', 'updatedAt',
           'supervisorReviewedById', 'supervisorReviewedBy', 'supervisorReviewedAt', 'supervisorNote',
           'managerReviewedById', 'managerReviewedBy', 'managerReviewedAt', 'managerNote',
@@ -74,6 +74,7 @@ service cloud.firestore {
         && data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 50
         && data.quantity is number && data.quantity > 0
         && data.disbursementPrice is number && data.disbursementPrice >= 0
+        && (!('items' in data) || (data.items is list && data.items.size() >= 1 && data.items.size() <= 30))
         && (!('note' in data) || (data.note is string && data.note.size() <= 400))
         && data.status in ['pending_supervisor', 'pending_manager', 'approved', 'rejected_supervisor', 'rejected_manager']
         && data.createdAt is string && data.createdAt.size() <= 50

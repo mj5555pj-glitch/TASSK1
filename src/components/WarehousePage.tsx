@@ -8,8 +8,9 @@ import {
   User,
   WarehouseMaterialRequest,
 } from '../types';
-import { formatIQD, formatQuantity } from '../utils/warehouse';
+import { formatIQD, formatQuantity, calculateUsageReturnAmounts } from '../utils/warehouse';
 import { formatArabicDateTime } from '../utils/time';
+import { MaterialDebtReturnInput, SettleDebtResult } from '../firebase';
 import { MaterialRequestsPanel } from './MaterialRequestsPanel';
 import {
   Package,
@@ -68,13 +69,28 @@ interface Props {
     performedBy: string;
     note?: string;
   }) => Promise<void>;
+  onReturnUnusedUsage?: (params: {
+    usageId: string;
+    returnQuantity: number;
+    performedBy: string;
+    note?: string;
+  }) => Promise<{
+    refundAmount: number;
+    returnedQty: number;
+    remainingQty: number;
+    remainingAmount: number;
+    isFullReturn: boolean;
+    materialName: string;
+    unit: string;
+  }>;
   onSettleTechnicianDebt: (params: {
     technicianId: string;
     technicianName: string;
     unsettledUsageIds: string[];
+    returns?: MaterialDebtReturnInput[];
     performedBy: string;
     note?: string;
-  }) => Promise<number>;
+  }) => Promise<SettleDebtResult>;
   onSettleSingleUsage: (params: {
     usageId: string;
     performedBy: string;
@@ -122,6 +138,7 @@ export const WarehousePage: React.FC<Props> = ({
   onDeleteMaterial,
   onIssueMaterial,
   onReturnMaterial,
+  onReturnUnusedUsage,
   onSettleTechnicianDebt,
   onSettleSingleUsage,
   onSettleTaskCollection,
@@ -170,8 +187,11 @@ export const WarehousePage: React.FC<Props> = ({
   const [returningStockId, setReturningStockId] = useState<string | null>(null);
   const [returnQty, setReturnQty] = useState('1');
 
-  // Debt settlement confirmation & usage filters
+  // Debt settlement confirmation, unused material return & usage filters
   const [confirmSettleTechId, setConfirmSettleTechId] = useState<string | null>(null);
+  const [settleReturnDraft, setSettleReturnDraft] = useState<Record<string, string>>({});
+  const [returningUsageId, setReturningUsageId] = useState<string | null>(null);
+  const [returningUsageQty, setReturningUsageQty] = useState<string>('1');
   const [usageFilter, setUsageFilter] = useState<UsageFilter>('all');
   const [usageTechFilter, setUsageTechFilter] = useState<string>('all');
 
@@ -391,27 +411,83 @@ export const WarehousePage: React.FC<Props> = ({
     }
   };
 
+  const handleConfirmReturnUnusedUsage = async (usage: MaterialUsageRecord) => {
+    if (!onReturnUnusedUsage) return;
+    setError(null);
+    const qtyNum = Number(returningUsageQty);
+    if (isNaN(qtyNum) || qtyNum <= 0 || qtyNum > (Number(usage.quantity) || 0) + 0.0005) {
+      setError(`يرجى إدخال كمية إرجاع صحيحة (حتى ${formatQuantity(usage.quantity)} ${usage.unit}).`);
+      return;
+    }
+    try {
+      setBusyKey(`ret_use_${usage.id}`);
+      const res = await onReturnUnusedUsage({
+        usageId: usage.id,
+        returnQuantity: qtyNum,
+        performedBy: manager.fullName,
+      });
+      setReturningUsageId(null);
+      setReturningUsageQty('1');
+      showSuccessToast(
+        res.isFullReturn
+          ? `تم إرجاع كامل كمية "${res.materialName}" (${formatQuantity(res.returnedQty)} ${res.unit}) للمخزن وخصم ${formatIQD(res.refundAmount)} من الذمة.`
+          : `تم إرجاع ${formatQuantity(res.returnedQty)} ${res.unit} من "${res.materialName}" للمخزن وخصم ${formatIQD(res.refundAmount)} من الذمة (المتبقي: ${formatIQD(res.remainingAmount)}).`
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'تعذر إرجاع المادة غير المستخدمة للمخزن.');
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
   const handleConfirmSettleTech = async (tech: User) => {
     setError(null);
     const unsettled = getTechUnsettledUsages(tech.id);
     const unsettledCollections = getTechUnsettledCollections(tech.id);
     const matDebt = getTechMaterialDebtAmount(tech);
 
+    const returnsToProcess: MaterialDebtReturnInput[] = [];
+    for (const u of unsettled) {
+      const rawVal = (settleReturnDraft[u.id] || '').trim();
+      if (!rawVal) continue;
+      const numVal = Number(rawVal);
+      if (isNaN(numVal) || numVal < 0) {
+        setError(`كمية الإرجاع للمادة "${u.materialName}" غير صالحة.`);
+        return;
+      }
+      if (numVal > (Number(u.quantity) || 0) + 0.0005) {
+        setError(`كمية الإرجاع للمادة "${u.materialName}" أكبر من المسجل (${formatQuantity(u.quantity)} ${u.unit}).`);
+        return;
+      }
+      if (numVal > 0) {
+        returnsToProcess.push({
+          usageId: u.id,
+          returnQuantity: numVal,
+        });
+      }
+    }
+
     try {
       setBusyKey(`settle_${tech.id}`);
-      let clearedTotal = 0;
+      let clearedCashTotal = 0;
+      let returnedValueTotal = 0;
+      let returnedCount = 0;
 
       if (matDebt > 0 || unsettled.length > 0) {
-        clearedTotal += await onSettleTechnicianDebt({
+        const res = await onSettleTechnicianDebt({
           technicianId: tech.id,
           technicianName: tech.fullName,
           unsettledUsageIds: unsettled.map((u) => u.id),
+          returns: returnsToProcess,
           performedBy: manager.fullName,
         });
+        clearedCashTotal += res.clearedCashAmount;
+        returnedValueTotal += res.returnedValueAmount;
+        returnedCount += res.returnedItemsCount;
       }
 
       if (unsettledCollections.length > 0 && onSettleTechnicianCollections) {
-        clearedTotal += await onSettleTechnicianCollections({
+        clearedCashTotal += await onSettleTechnicianCollections({
           technicianId: tech.id,
           technicianName: tech.fullName,
           taskIds: unsettledCollections.map((t) => t.id),
@@ -420,7 +496,12 @@ export const WarehousePage: React.FC<Props> = ({
       }
 
       setConfirmSettleTechId(null);
-      showSuccessToast(`تم تصفير ذمة الفني ${tech.fullName} بمبلغ ${formatIQD(clearedTotal)} بنجاح.`);
+      setSettleReturnDraft({});
+      showSuccessToast(
+        returnedCount > 0
+          ? `تم إرجاع (${returnedCount}) مواد غير مستخدمة بقيمة ${formatIQD(returnedValueTotal)} للمخزن وتصفير الصافي ${formatIQD(clearedCashTotal)} للفني ${tech.fullName}.`
+          : `تم تصفير ذمة الفني ${tech.fullName} بمبلغ ${formatIQD(clearedCashTotal)} بنجاح.`
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'تعذر تصفير ذمة الفني.');
     } finally {
@@ -1327,44 +1408,132 @@ export const WarehousePage: React.FC<Props> = ({
                       )}
 
                       {unsettledList.length > 0 && (
-                        <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
+                        <div className="space-y-1.5 max-h-72 overflow-y-auto pr-1">
                           {unsettledCollections.length > 0 && (
                             <div className="text-[11px] font-bold text-indigo-800 dark:text-indigo-300 flex items-center gap-1 pt-1">
                               <Package className="w-3.5 h-3.5" />
                               <span>المواد المصروفة بالذمة ({unsettledList.length}):</span>
                             </div>
                           )}
-                          {unsettledList.map((u) => (
-                            <div
-                              key={u.id}
-                              className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 text-xs"
-                            >
-                              <div className="min-w-0">
-                                <div className="font-bold text-slate-900 dark:text-white truncate">
-                                  {u.materialName} ({formatQuantity(u.quantity)} {u.unit})
+                          {unsettledList.map((u) => {
+                            const isReturningThis = returningUsageId === u.id;
+                            const retCalc = isReturningThis
+                              ? calculateUsageReturnAmounts(u, Number(returningUsageQty) || 0)
+                              : null;
+                            const isLinked = !!u.materialId && u.materialId !== 'custom_request';
+
+                            return (
+                              <div
+                                key={u.id}
+                                className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2 text-xs"
+                              >
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <div className="min-w-0">
+                                    <div className="font-bold text-slate-900 dark:text-white truncate">
+                                      {u.materialName} ({formatQuantity(u.quantity)} {u.unit})
+                                    </div>
+                                    <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                                      المهمة {u.taskNumber} · {u.subscriberName} · {formatArabicDateTime(u.createdAt)}
+                                    </div>
+                                  </div>
+                                  <div className="flex items-center gap-1.5 shrink-0">
+                                    <span className="font-mono font-black text-rose-700 dark:text-rose-400 tabular-nums" dir="ltr">
+                                      {formatIQD(u.totalAmount)}
+                                    </span>
+                                    {canSettleDebts && onReturnUnusedUsage && (
+                                      <button
+                                        type="button"
+                                        disabled={busyKey === `ret_use_${u.id}`}
+                                        onClick={() => {
+                                          if (isReturningThis) {
+                                            setReturningUsageId(null);
+                                          } else {
+                                            setReturningUsageId(u.id);
+                                            setReturningUsageQty(String(u.quantity));
+                                            setError(null);
+                                          }
+                                        }}
+                                        className="px-2 py-1 rounded-lg bg-amber-50 hover:bg-amber-600 dark:bg-amber-500/15 dark:hover:bg-amber-600 text-amber-800 dark:text-amber-300 hover:text-white border border-amber-300 dark:border-amber-500/35 text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                                        title="إرجاع كمية غير مستخدمة للمخزن وخصم قيمتها من الذمة"
+                                      >
+                                        <Undo2 className="w-3 h-3" />
+                                        <span>إرجاع</span>
+                                      </button>
+                                    )}
+                                    {canSettleDebts && (
+                                      <button
+                                        type="button"
+                                        disabled={busyKey === `settle_use_${u.id}`}
+                                        onClick={() => handleSettleSingle(u)}
+                                        className="px-2 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-600 dark:bg-emerald-500/15 dark:hover:bg-emerald-600 text-emerald-700 dark:text-emerald-300 hover:text-white border border-emerald-200 dark:border-emerald-500/30 text-[10px] font-bold cursor-pointer"
+                                        title="تصفير هذا المبلغ فقط"
+                                      >
+                                        تصفير
+                                      </button>
+                                    )}
+                                  </div>
                                 </div>
-                                <div className="text-[10px] text-slate-500 dark:text-slate-400">
-                                  المهمة {u.taskNumber} · {u.subscriberName} · {formatArabicDateTime(u.createdAt)}
-                                </div>
-                              </div>
-                              <div className="flex items-center gap-2 shrink-0">
-                                <span className="font-mono font-black text-rose-700 dark:text-rose-400" dir="ltr">
-                                  {formatIQD(u.totalAmount)}
-                                </span>
-                                {canSettleDebts && (
-                                  <button
-                                    type="button"
-                                    disabled={busyKey === `settle_use_${u.id}`}
-                                    onClick={() => handleSettleSingle(u)}
-                                    className="px-2 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-600 dark:bg-emerald-500/15 dark:hover:bg-emerald-600 text-emerald-700 dark:text-emerald-300 hover:text-white border border-emerald-200 dark:border-emerald-500/30 text-[10px] font-bold cursor-pointer"
-                                    title="تصفير هذا المبلغ فقط"
-                                  >
-                                    تصفير
-                                  </button>
+
+                                {isReturningThis && retCalc && (
+                                  <div className="p-2.5 rounded-lg bg-amber-50 dark:bg-amber-950/35 border border-amber-200 dark:border-amber-500/35 space-y-2">
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                      <label className="text-[11px] font-bold text-amber-900 dark:text-amber-200">
+                                        الكمية غير المستخدمة المراد إرجاعها ({u.unit}):
+                                      </label>
+                                      <div className="flex items-center gap-1.5">
+                                        <input
+                                          type="number"
+                                          min="0.01"
+                                          max={u.quantity}
+                                          step="any"
+                                          value={returningUsageQty}
+                                          onChange={(e) => setReturningUsageQty(e.target.value)}
+                                          dir="ltr"
+                                          className="w-20 p-1.5 rounded-lg bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-500/40 text-xs font-mono font-bold text-slate-900 dark:text-white"
+                                        />
+                                        <button
+                                          type="button"
+                                          onClick={() => setReturningUsageQty(String(u.quantity))}
+                                          className="px-2 py-1 rounded-md bg-amber-200/70 dark:bg-amber-500/25 text-amber-900 dark:text-amber-200 text-[10px] font-bold cursor-pointer"
+                                        >
+                                          الكل
+                                        </button>
+                                      </div>
+                                    </div>
+
+                                    <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-amber-900 dark:text-amber-200 tabular-nums">
+                                      <span>
+                                        يُخصم من الذمة: <strong>{formatIQD(retCalc.refundAmount)}</strong>
+                                        {isLinked ? ' · يُضاف لرصيد المخزن' : ' · غرض يدوي'}
+                                      </span>
+                                      <span>
+                                        المتبقي بذمة الفني: <strong>{formatQuantity(retCalc.remainingQty)} {u.unit} ({formatIQD(retCalc.remainingAmount)})</strong>
+                                      </span>
+                                    </div>
+
+                                    <div className="flex items-center gap-1.5">
+                                      <button
+                                        type="button"
+                                        disabled={busyKey === `ret_use_${u.id}`}
+                                        onClick={() => handleConfirmReturnUnusedUsage(u)}
+                                        className="flex-1 py-1.5 px-2.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-[11px] font-bold flex items-center justify-center gap-1 cursor-pointer disabled:opacity-50"
+                                      >
+                                        <Undo2 className="w-3.5 h-3.5" />
+                                        <span>{busyKey === `ret_use_${u.id}` ? 'جاري الإرجاع...' : 'تأكيد الإرجاع للمخزن'}</span>
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => setReturningUsageId(null)}
+                                        className="px-2.5 py-1.5 rounded-lg bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-[11px] font-bold cursor-pointer"
+                                      >
+                                        إلغاء
+                                      </button>
+                                    </div>
+                                  </div>
                                 )}
                               </div>
-                            </div>
-                          ))}
+                            );
+                          })}
                         </div>
                       )}
 
@@ -1379,38 +1548,153 @@ export const WarehousePage: React.FC<Props> = ({
                             <Ban className="w-3.5 h-3.5 shrink-0" />
                             <span>تصفير الذمم المالية مخصص للمدير أو الحسابات المخولة فقط</span>
                           </div>
-                        ) : confirmSettleTechId === tech.id ? (
-                          <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-500/40 space-y-2">
-                            <p className="text-xs font-bold text-amber-900 dark:text-amber-200">
-                              هل تم استلام مبلغ {formatIQD(debtAmount)} من الفني {tech.fullName} وتريد تصفير ذمته بالكامل؟
-                            </p>
-                            <div className="flex items-center gap-2">
-                              <button
-                                type="button"
-                                disabled={busyKey === `settle_${tech.id}`}
-                                onClick={() => handleConfirmSettleTech(tech)}
-                                className="flex-1 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
-                              >
-                                <Check className="w-4 h-4" />
-                                <span>{busyKey === `settle_${tech.id}` ? 'جاري التصفير...' : 'نعم، تصفير الذمة الآن'}</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setConfirmSettleTechId(null)}
-                                className="px-3 py-2 rounded-xl bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-xs font-bold cursor-pointer"
-                              >
-                                إلغاء
-                              </button>
+                        ) : confirmSettleTechId === tech.id ? (() => {
+                          let draftReturnedValue = 0;
+                          let draftReturnedCount = 0;
+                          unsettledList.forEach((u) => {
+                            const val = Number((settleReturnDraft[u.id] || '').trim());
+                            if (!isNaN(val) && val > 0) {
+                              const calc = calculateUsageReturnAmounts(u, val);
+                              draftReturnedValue += calc.refundAmount;
+                              if (calc.validReturnQty > 0) draftReturnedCount += 1;
+                            }
+                          });
+                          const netCashDue = Math.max(0, Math.round(debtAmount - draftReturnedValue));
+
+                          return (
+                            <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-500/40 space-y-2.5">
+                              <div className="space-y-0.5">
+                                <p className="text-xs font-extrabold text-amber-900 dark:text-amber-200">
+                                  تصفية ذمة الفني {tech.fullName} وإرجاع المواد غير المستخدمة
+                                </p>
+                                {unsettledList.length > 0 && (
+                                  <p className="text-[11px] text-amber-800/85 dark:text-amber-300/85">
+                                    أدخل الكمية غير المستخدمة لكل مادة لإرجاعها للمخزن وخصم قيمتها من الذمة قبل التصفير (اتركها 0 إذا استُخدمت بالكامل).
+                                  </p>
+                                )}
+                              </div>
+
+                              {unsettledList.length > 0 && (
+                                <div className="space-y-1.5 max-h-56 overflow-y-auto">
+                                  {unsettledList.map((u) => {
+                                    const enteredStr = settleReturnDraft[u.id] || '';
+                                    const enteredNum = Number(enteredStr);
+                                    const calc =
+                                      enteredStr.trim() !== '' && !isNaN(enteredNum) && enteredNum > 0
+                                        ? calculateUsageReturnAmounts(u, enteredNum)
+                                        : null;
+
+                                    return (
+                                      <div
+                                        key={`settle_row_${u.id}`}
+                                        className="p-2 rounded-lg bg-white dark:bg-slate-900 border border-amber-200/80 dark:border-amber-500/25 flex flex-wrap items-center justify-between gap-2 text-[11px]"
+                                      >
+                                        <div className="min-w-0">
+                                          <div className="font-bold text-slate-900 dark:text-white truncate">
+                                            {u.materialName} ({formatQuantity(u.quantity)} {u.unit})
+                                          </div>
+                                          <div className="text-[10px] text-slate-500 dark:text-slate-400 tabular-nums">
+                                            {formatIQD(u.totalAmount)}
+                                            {calc && (
+                                              <span className="text-amber-700 dark:text-amber-400 font-bold mr-1.5">
+                                                ← يُخصم {formatIQD(calc.refundAmount)} (مُرجَع للمخزن)
+                                              </span>
+                                            )}
+                                          </div>
+                                        </div>
+
+                                        <div className="flex items-center gap-1 shrink-0">
+                                          <span className="text-[10px] text-slate-500">مُرجَع:</span>
+                                          <input
+                                            type="number"
+                                            min="0"
+                                            max={u.quantity}
+                                            step="any"
+                                            value={enteredStr}
+                                            placeholder="0"
+                                            onChange={(e) =>
+                                              setSettleReturnDraft((prev) => ({
+                                                ...prev,
+                                                [u.id]: e.target.value,
+                                              }))
+                                            }
+                                            dir="ltr"
+                                            className="w-16 p-1 rounded-md bg-slate-50 dark:bg-slate-950 border border-amber-300 dark:border-amber-500/40 text-[11px] font-mono font-bold text-slate-900 dark:text-white"
+                                          />
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              setSettleReturnDraft((prev) => ({
+                                                ...prev,
+                                                [u.id]: String(u.quantity),
+                                              }))
+                                            }
+                                            className="px-1.5 py-1 rounded bg-amber-100 dark:bg-amber-500/20 text-amber-800 dark:text-amber-200 text-[10px] font-bold cursor-pointer"
+                                          >
+                                            الكل
+                                          </button>
+                                        </div>
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              )}
+
+                              <div className="p-2.5 rounded-lg bg-white/80 dark:bg-slate-900/80 border border-amber-200 dark:border-amber-500/30 flex flex-wrap items-center justify-between gap-2 text-xs tabular-nums">
+                                <span className="text-amber-900 dark:text-amber-300 font-bold">
+                                  مواد مُرجَعة ({draftReturnedCount}): {formatIQD(draftReturnedValue)}
+                                </span>
+                                <span className="text-emerald-700 dark:text-emerald-400 font-black">
+                                  صافي التحصيل والتصفير: {formatIQD(netCashDue)}
+                                </span>
+                              </div>
+
+                              <div className="flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  disabled={busyKey === `settle_${tech.id}`}
+                                  onClick={() => handleConfirmSettleTech(tech)}
+                                  className="flex-1 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                                >
+                                  <Check className="w-4 h-4" />
+                                  <span>
+                                    {busyKey === `settle_${tech.id}`
+                                      ? 'جاري التنفيذ...'
+                                      : draftReturnedCount > 0
+                                        ? `إرجاع غير المستخدم وتصفير (${formatIQD(netCashDue)})`
+                                        : 'نعم، تصفير الذمة الآن'}
+                                  </span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setConfirmSettleTechId(null);
+                                    setSettleReturnDraft({});
+                                  }}
+                                  className="px-3 py-2 rounded-xl bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-xs font-bold cursor-pointer"
+                                >
+                                  إلغاء
+                                </button>
+                              </div>
                             </div>
-                          </div>
-                        ) : (
+                          );
+                        })() : (
                           <button
                             type="button"
-                            onClick={() => setConfirmSettleTechId(tech.id)}
+                            onClick={() => {
+                              setConfirmSettleTechId(tech.id);
+                              setSettleReturnDraft({});
+                              setReturningUsageId(null);
+                              setError(null);
+                            }}
                             className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white text-xs sm:text-sm font-bold flex items-center justify-center gap-2 shadow-md cursor-pointer"
                           >
                             <RotateCcw className="w-4 h-4" />
-                            <span>تصفير ذمة الفني بالكامل ({formatIQD(debtAmount)})</span>
+                            <span>
+                              {unsettledList.length > 0
+                                ? `تصفير الذمة / إرجاع غير المستخدم (${formatIQD(debtAmount)})`
+                                : `تصفير ذمة الفني بالكامل (${formatIQD(debtAmount)})`}
+                            </span>
                           </button>
                         )}
                       </div>
@@ -1510,6 +1794,11 @@ export const WarehousePage: React.FC<Props> = ({
                       {u.note && (
                         <div className="text-[11px] text-slate-500 dark:text-slate-400">ملاحظة: {u.note}</div>
                       )}
+                      {u.returnedQuantity && u.returnedQuantity > 0 && (
+                        <div className="text-[10px] text-amber-800 dark:text-amber-300 font-bold">
+                          تم إرجاع {formatQuantity(u.returnedQuantity)} {u.unit} غير مستخدمة للمخزن
+                        </div>
+                      )}
                       {u.isSettled && u.billingType === 'paid' && u.settledAt && (
                         <div className="text-[10px] text-emerald-700 dark:text-emerald-400 font-bold">
                           تم التصفير بواسطة {u.settledBy || 'المدير'} بتاريخ {formatArabicDateTime(u.settledAt)}
@@ -1599,9 +1888,16 @@ export const WarehousePage: React.FC<Props> = ({
                           · {tr.materialName} ({formatQuantity(tr.quantity)} {tr.unit || ''})
                         </span>
                       )}
-                      {typeof tr.amountCleared === 'number' && tr.type === 'debt_settlement' && (
-                        <span className="font-mono font-black text-emerald-700 dark:text-emerald-400" dir="ltr">
-                          {formatIQD(tr.amountCleared)}
+                      {typeof tr.amountCleared === 'number' && tr.amountCleared > 0 && (
+                        <span
+                          className={`font-mono font-black ${
+                            tr.type === 'return_to_warehouse'
+                              ? 'text-amber-700 dark:text-amber-400'
+                              : 'text-emerald-700 dark:text-emerald-400'
+                          }`}
+                          dir="ltr"
+                        >
+                          {tr.type === 'return_to_warehouse' ? `خصم ${formatIQD(tr.amountCleared)}` : formatIQD(tr.amountCleared)}
                         </span>
                       )}
                     </div>

@@ -5,7 +5,7 @@ import {
   WarehouseMaterialRequest,
   MaterialRequestStatus,
 } from '../types';
-import { formatIQD, formatQuantity } from '../utils/warehouse';
+import { formatIQD, formatQuantity, getRequestItems } from '../utils/warehouse';
 import { formatArabicDateTime } from '../utils/time';
 import {
   PackagePlus,
@@ -109,8 +109,10 @@ export const MaterialRequestsPanel: React.FC<Props> = ({
 
       if (!matchesFilter) return false;
       if (!q) return true;
+      const itemNames = getRequestItems(req).map((it) => it.materialName.toLowerCase()).join(' ');
       return (
         req.materialName.toLowerCase().includes(q) ||
+        itemNames.includes(q) ||
         req.technicianName.toLowerCase().includes(q) ||
         req.subscriberName.toLowerCase().includes(q) ||
         req.taskNumber.toLowerCase().includes(q) ||
@@ -379,11 +381,28 @@ export const MaterialRequestsPanel: React.FC<Props> = ({
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
           {filteredRequests.map((req) => {
             const statusMeta = getStatusMeta(req.status);
-            const linkedMat = req.materialId
-              ? materials.find((m) => m.id === req.materialId)
-              : undefined;
-            const stockInsufficient =
-              linkedMat !== undefined && (Number(linkedMat.stockQuantity) || 0) < (Number(req.quantity) || 0);
+            const items = getRequestItems(req);
+            const isMultiItem = items.length > 1;
+
+            // Aggregate requested quantities per linked materialId for accurate stock checking
+            const requestedByMatId = new Map<string, number>();
+            items.forEach((it) => {
+              if (it.materialId && it.materialId !== 'custom_request') {
+                requestedByMatId.set(
+                  it.materialId,
+                  Number(((requestedByMatId.get(it.materialId) || 0) + (Number(it.quantity) || 0)).toFixed(3))
+                );
+              }
+            });
+
+            const shortageNames: string[] = [];
+            requestedByMatId.forEach((neededQty, matId) => {
+              const linked = materials.find((m) => m.id === matId);
+              if (linked && (Number(linked.stockQuantity) || 0) < neededQty) {
+                shortageNames.push(linked.name);
+              }
+            });
+            const stockInsufficient = shortageNames.length > 0;
             const canSupervisorAct = isSupervisor && req.status === 'pending_supervisor' && !!onSupervisorReview;
             const canManagerAct = isManager && req.status === 'pending_manager' && !!onManagerApprove;
             const isBusy = busyId === req.id;
@@ -399,11 +418,17 @@ export const MaterialRequestsPanel: React.FC<Props> = ({
                     <div className="min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
                         <h4 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
-                          {req.materialName}
+                          {isMultiItem ? `طلب ${items.length} أغراض من المخزن` : items[0].materialName}
                         </h4>
-                        <span className="text-xs font-bold text-indigo-700 dark:text-indigo-300 tabular-nums">
-                          × {formatQuantity(req.quantity)} {req.unit}
-                        </span>
+                        {isMultiItem ? (
+                          <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-500/30 tabular-nums">
+                            {items.length} بنود
+                          </span>
+                        ) : (
+                          <span className="text-xs font-bold text-indigo-700 dark:text-indigo-300 tabular-nums">
+                            × {formatQuantity(items[0].quantity)} {items[0].unit}
+                          </span>
+                        )}
                       </div>
                       <div className="flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400 mt-1 flex-wrap">
                         <span className="font-mono font-bold text-blue-600 dark:text-blue-400" dir="ltr">
@@ -428,12 +453,12 @@ export const MaterialRequestsPanel: React.FC<Props> = ({
                         <span>{req.disbursementPrice > 0 ? formatIQD(req.disbursementPrice) : 'مجاني (0 د.ع)'}</span>
                       </div>
                       <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5 text-right">
-                        سعر الصرف
+                        {isMultiItem ? 'إجمالي سعر الصرف' : 'سعر الصرف'}
                       </div>
                     </div>
                   </div>
 
-                  {/* Status + Stock info */}
+                  {/* Status + Timestamp */}
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                     <span className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold ${statusMeta.className}`}>
                       {statusMeta.label}
@@ -445,20 +470,58 @@ export const MaterialRequestsPanel: React.FC<Props> = ({
                     </div>
                   </div>
 
-                  {linkedMat && (
-                    <div
-                      className={`px-3 py-2 rounded-xl border text-xs flex items-center justify-between gap-2 ${
-                        stockInsufficient
-                          ? 'bg-rose-50 dark:bg-rose-950/30 border-rose-200 dark:border-rose-500/40 text-rose-700 dark:text-rose-300'
-                          : 'bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300'
-                      }`}
-                    >
-                      <span>المتوفر بالمخزن حالياً:</span>
-                      <span className="font-bold tabular-nums">
-                        {formatQuantity(linkedMat.stockQuantity)} {linkedMat.unit} (سعر المخزن: {formatIQD(linkedMat.unitPrice)})
-                      </span>
-                    </div>
-                  )}
+                  {/* Requested items breakdown + stock check */}
+                  <div className="space-y-1.5">
+                    {items.map((it, idx) => {
+                      const linkedMat =
+                        it.materialId && it.materialId !== 'custom_request'
+                          ? materials.find((m) => m.id === it.materialId)
+                          : undefined;
+                      const neededTotal =
+                        it.materialId && it.materialId !== 'custom_request'
+                          ? requestedByMatId.get(it.materialId) || it.quantity
+                          : it.quantity;
+                      const rowShort =
+                        linkedMat !== undefined && (Number(linkedMat.stockQuantity) || 0) < neededTotal;
+
+                      return (
+                        <div
+                          key={`${req.id}_item_${idx}`}
+                          className={`px-3 py-2 rounded-xl border text-xs flex flex-wrap items-center justify-between gap-2 ${
+                            rowShort
+                              ? 'bg-rose-50 dark:bg-rose-950/30 border-rose-200 dark:border-rose-500/40'
+                              : 'bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-800'
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <div className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5 flex-wrap">
+                              <span>{it.materialName}</span>
+                              <span className="text-indigo-700 dark:text-indigo-300 tabular-nums">
+                                × {formatQuantity(it.quantity)} {it.unit}
+                              </span>
+                            </div>
+                            {linkedMat && (
+                              <div
+                                className={`text-[10px] mt-0.5 tabular-nums ${
+                                  rowShort
+                                    ? 'text-rose-700 dark:text-rose-300 font-bold'
+                                    : 'text-slate-500 dark:text-slate-400'
+                                }`}
+                              >
+                                المتوفر بالمخزن: {formatQuantity(linkedMat.stockQuantity)} {linkedMat.unit} · سعر المخزن: {formatIQD(linkedMat.unitPrice)}
+                              </div>
+                            )}
+                          </div>
+                          <span
+                            className="font-mono font-black text-emerald-700 dark:text-emerald-400 tabular-nums shrink-0"
+                            dir="ltr"
+                          >
+                            {it.disbursementPrice > 0 ? formatIQD(it.disbursementPrice) : 'مجاني'}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
 
                   {req.note && req.note.trim().length > 0 && (
                     <div className="px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-700 dark:text-slate-300">
@@ -568,7 +631,7 @@ export const MaterialRequestsPanel: React.FC<Props> = ({
                     />
                     {stockInsufficient && (
                       <p className="text-[11px] font-bold text-rose-600 dark:text-rose-400">
-                        الكمية بالمخزن غير كافية حالياً — يرجى زيادة كمية المادة بالمخزن قبل الموافقة.
+                        الكمية بالمخزن غير كافية للمادة ({shortageNames.join('، ')}) — يرجى زيادة كميتها بالمخزن قبل الموافقة.
                       </p>
                     )}
                     <div className="flex items-center gap-2">
