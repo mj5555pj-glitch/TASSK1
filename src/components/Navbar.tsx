@@ -23,6 +23,7 @@ import {
   MapPin,
   Users,
   GraduationCap,
+  ClipboardCheck,
 } from 'lucide-react';
 import { PWAInstallButton } from './PWAInstallButton';
 import { ThemeToggleButton } from './ThemeToggleButton';
@@ -39,6 +40,7 @@ interface Props {
   readyTasksCount?: number;
   pendingCount?: number;
   inProgressCount?: number;
+  followUpPendingCount?: number;
   pendingMaterialRequestsCount?: number;
   techSubPage?: TechnicianSubPage;
   onTechSubPageChange?: (subPage: TechnicianSubPage) => void;
@@ -47,6 +49,7 @@ interface Props {
   techDeductionUnitLabel?: string;
   onOpenTechManagement?: () => void;
   onOpenSupervisorsManagement?: () => void;
+  onOpenFollowUpAccounts?: () => void;
   onOpenManagerAccount?: () => void;
   onOpenWhatsAppTemplate?: () => void;
   onOpenDeductions?: () => void;
@@ -62,6 +65,7 @@ const MOBILE_GRID_COLS: Record<number, string> = {
   7: 'grid-cols-4',
   8: 'grid-cols-4',
   9: 'grid-cols-5',
+  10: 'grid-cols-5',
 };
 
 export const Navbar: React.FC<Props> = ({
@@ -74,6 +78,7 @@ export const Navbar: React.FC<Props> = ({
   readyTasksCount = 0,
   pendingCount = 0,
   inProgressCount = 0,
+  followUpPendingCount = 0,
   pendingMaterialRequestsCount = 0,
   techSubPage = 'home',
   onTechSubPageChange,
@@ -82,26 +87,30 @@ export const Navbar: React.FC<Props> = ({
   techDeductionUnitLabel = 'د.ع',
   onOpenTechManagement,
   onOpenSupervisorsManagement,
+  onOpenFollowUpAccounts,
   onOpenManagerAccount,
   onOpenWhatsAppTemplate,
   onOpenDeductions,
 }) => {
   const isManager = currentUser.role === 'manager';
   const isSupervisor = currentUser.role === 'supervisor';
+  const isFollowUp = currentUser.role === 'follow_up';
   const isTechnician = currentUser.role === 'technician';
   const isStaff = isManager || isSupervisor;
+  const isDesktopNavUser = isStaff || isFollowUp;
   const perms = getEffectivePermissions(currentUser);
 
   const [settingsOpen, setSettingsOpen] = useState(false);
   const headerRef = useRef<HTMLElement | null>(null);
 
   const canShowSupervisors = isManager && !!onOpenSupervisorsManagement;
+  const canShowFollowUpAccounts = isManager && !!onOpenFollowUpAccounts;
   const canShowTechs = (isManager || perms.canManageTechnicians) && !!onOpenTechManagement;
   const canShowWhatsApp = (isManager || perms.canEditWhatsAppTemplate) && !!onOpenWhatsAppTemplate;
   const canShowDeductions = (isManager || perms.canManageDeductions) && !!onOpenDeductions;
 
   const hasSettingsItems =
-    canShowSupervisors || canShowTechs || canShowWhatsApp || canShowDeductions;
+    canShowSupervisors || canShowFollowUpAccounts || canShowTechs || canShowWhatsApp || canShowDeductions;
 
   const showStandaloneRequestsTab = isSupervisor && !perms.canAccessWarehouse;
 
@@ -109,6 +118,7 @@ export const Navbar: React.FC<Props> = ({
     (perms.canDispatchTasks ? 1 : 0) +
     (perms.canUseTaskBoard ? 1 : 0) +
     (perms.canMonitorTasks ? 1 : 0) +
+    (perms.canViewFollowUp ? 1 : 0) +
     (perms.canViewEvaluation ? 1 : 0) +
     (isStaff ? 1 : 0) +
     (perms.canAccessWarehouse ? 1 : 0) +
@@ -118,7 +128,7 @@ export const Navbar: React.FC<Props> = ({
     (hasSettingsItems ? 1 : 0);
 
   const mobileGridClass =
-    MOBILE_GRID_COLS[Math.max(1, Math.min(9, visibleTabsCount))] || 'grid-cols-5';
+    MOBILE_GRID_COLS[Math.max(1, Math.min(10, visibleTabsCount))] || 'grid-cols-5';
 
   useEffect(() => {
     if (!settingsOpen) return;
@@ -185,6 +195,32 @@ export const Navbar: React.FC<Props> = ({
         </button>
       )}
 
+      {canShowFollowUpAccounts && (
+        <button
+          type="button"
+          onClick={() => {
+            setSettingsOpen(false);
+            onOpenFollowUpAccounts?.();
+          }}
+          className="w-full flex items-center justify-between gap-2.5 p-2.5 rounded-xl bg-slate-50 hover:bg-sky-50 dark:bg-slate-950/60 dark:hover:bg-sky-500/10 border border-slate-200/80 dark:border-slate-800 hover:border-sky-300 dark:hover:border-sky-500/30 transition-all text-right cursor-pointer group"
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 rounded-lg bg-sky-100 dark:bg-sky-500/15 text-sky-700 dark:text-sky-400 border border-sky-200 dark:border-sky-500/30 flex items-center justify-center shrink-0">
+              <ClipboardCheck className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <div className="text-xs font-bold text-slate-900 dark:text-white group-hover:text-sky-700 dark:group-hover:text-sky-300">
+                قسم المتابعة
+              </div>
+              <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                إدارة حساب قسم المتابعة وتصديق المهام
+              </div>
+            </div>
+          </div>
+          <ChevronLeft className="w-4 h-4 text-slate-400 group-hover:text-sky-600 dark:group-hover:text-sky-400 shrink-0" />
+        </button>
+      )}
+
       {canShowTechs && (
         <button
           type="button"
@@ -229,7 +265,7 @@ export const Navbar: React.FC<Props> = ({
                 الواتساب
               </div>
               <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
-                تعديل رسالة الواتساب المرسلة للمشترك
+                رسالة الفني ورسالة قسم المتابعة عبر الواتساب
               </div>
             </div>
           </div>
@@ -337,6 +373,38 @@ export const Navbar: React.FC<Props> = ({
           {(pendingCount > 0 || inProgressCount > 0) && (
             <span className="px-1 rounded-full text-[10px] bg-amber-500 text-slate-950 font-black tabular-nums leading-none py-0.5">
               {pendingCount + inProgressCount}
+            </span>
+          )}
+        </button>
+      )}
+
+      {perms.canViewFollowUp && (
+        <button
+          type="button"
+          onClick={() => handleSelectPage('follow_up')}
+          className={`flex items-center gap-1 px-2 py-1 rounded-lg text-[12px] font-bold transition-all whitespace-nowrap cursor-pointer leading-tight ${
+            currentPage === 'follow_up'
+              ? 'bg-sky-600 text-white shadow-xs'
+              : 'text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800/80'
+          }`}
+        >
+          <ClipboardCheck
+            className={`w-3 h-3 shrink-0 ${
+              currentPage === 'follow_up'
+                ? 'text-white'
+                : 'text-sky-600 dark:text-sky-400'
+            }`}
+          />
+          <span>قسم المتابعة</span>
+          {followUpPendingCount > 0 && (
+            <span
+              className={`px-1 rounded-full text-[10px] font-black tabular-nums leading-none py-0.5 ${
+                currentPage === 'follow_up'
+                  ? 'bg-white text-sky-700'
+                  : 'bg-sky-600 text-white'
+              }`}
+            >
+              {followUpPendingCount}
             </span>
           )}
         </button>
@@ -564,7 +632,7 @@ export const Navbar: React.FC<Props> = ({
           </div>
 
           {/* Inline Navigation for Computer Screens (lg: 1024px+) */}
-          {isStaff && visibleTabsCount > 0 && (
+          {isDesktopNavUser && visibleTabsCount > 0 && (
             <nav
               aria-label="التنقل الرئيسي"
               className="hidden lg:flex items-center justify-center flex-wrap gap-0.5 xl:gap-1 min-w-0 flex-1"
@@ -708,6 +776,16 @@ export const Navbar: React.FC<Props> = ({
                   مسؤول الصيانات
                 </span>
               </div>
+            ) : isFollowUp ? (
+              <div
+                className="flex items-center gap-1 px-2 py-1 rounded-lg bg-sky-50 dark:bg-sky-500/15 border border-sky-200 dark:border-sky-500/30 text-[12px] leading-tight"
+                title={currentUser.fullName}
+              >
+                <ClipboardCheck className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400 shrink-0" />
+                <span className="text-sky-800 dark:text-sky-300 font-bold shrink-0">
+                  قسم المتابعة
+                </span>
+              </div>
             ) : (
               <div className="hidden sm:flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-800/80 border border-slate-300 dark:border-slate-700/70 text-[12px] leading-tight">
                 <Wrench className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
@@ -734,7 +812,7 @@ export const Navbar: React.FC<Props> = ({
         </div>
 
         {/* Tablet / Narrow Desktop Navigation Strip (sm to <lg only: 640px-1023px) */}
-        {isStaff && visibleTabsCount > 0 && (
+        {isDesktopNavUser && visibleTabsCount > 0 && (
           <nav
             aria-label="التنقل"
             className="hidden sm:flex lg:hidden items-center flex-wrap gap-1 border-t border-slate-200/80 dark:border-slate-800/80 py-1 min-w-0"
@@ -744,7 +822,7 @@ export const Navbar: React.FC<Props> = ({
         )}
 
         {/* Mobile Sub-Navigation Grid */}
-        {isStaff && visibleTabsCount > 0 && (
+        {isDesktopNavUser && visibleTabsCount > 0 && (
           <div
             className={`grid ${mobileGridClass} gap-0.5 sm:hidden border-t border-slate-200 dark:border-slate-800/80 py-1.5 text-[10px] w-full`}
           >
@@ -798,6 +876,26 @@ export const Navbar: React.FC<Props> = ({
                 {(pendingCount > 0 || inProgressCount > 0) && (
                   <span className="absolute top-0.5 right-0.5 px-1 rounded-full text-[8px] bg-amber-500 text-slate-950 font-black tabular-nums">
                     {pendingCount + inProgressCount}
+                  </span>
+                )}
+              </button>
+            )}
+
+            {perms.canViewFollowUp && (
+              <button
+                type="button"
+                onClick={() => handleSelectPage('follow_up')}
+                className={`flex flex-col items-center justify-center py-1 px-0.5 rounded-lg transition-all relative ${
+                  currentPage === 'follow_up'
+                    ? 'bg-sky-600 text-white font-bold'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                <ClipboardCheck className="w-3.5 h-3.5 mb-0.5" />
+                <span className="truncate w-full text-center">التصديق</span>
+                {followUpPendingCount > 0 && (
+                  <span className="absolute top-0.5 right-0.5 px-1 rounded-full text-[8px] bg-sky-600 text-white font-black tabular-nums">
+                    {followUpPendingCount}
                   </span>
                 )}
               </button>

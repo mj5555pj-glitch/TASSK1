@@ -1,4 +1,4 @@
-export type UserRole = 'manager' | 'supervisor' | 'technician';
+export type UserRole = 'manager' | 'supervisor' | 'follow_up' | 'technician';
 
 export interface SupervisorPermissions {
   canDispatchTasks: boolean;
@@ -12,6 +12,7 @@ export interface SupervisorPermissions {
   canEditWhatsAppTemplate: boolean;
   canSettleDebts: boolean;
   canViewLocations: boolean;
+  canViewFollowUp: boolean;
 }
 
 export interface User {
@@ -93,7 +94,17 @@ export interface MaintenanceTask {
   dispatchLocation?: GeoPointRecord | null;
   acceptLocation?: GeoPointRecord | null;
   completeLocation?: GeoPointRecord | null;
+  followUpStatus?: FollowUpReviewStatus;
+  followUpReviewedById?: string;
+  followUpReviewedBy?: string;
+  followUpReviewedAt?: string | null;
+  followUpNote?: string;
+  followUpActionSnapshot?: TaskStatus;
+  followUpWhatsAppSentAt?: string | null;
+  followUpWhatsAppSentBy?: string;
 }
+
+export type FollowUpReviewStatus = 'pending_review' | 'approved' | 'rejected';
 
 export type LocationEventType = 'dispatch' | 'accept' | 'complete' | 'login' | 'periodic' | 'live';
 
@@ -126,7 +137,7 @@ export interface TechnicianLocationLog {
   subscriberName?: string;
 }
 
-export type PageView = 'dispatch' | 'task_board' | 'monitoring' | 'evaluation' | 'quiz_results' | 'warehouse' | 'material_requests' | 'technician_locations' | 'technician_queue' | 'archive';
+export type PageView = 'dispatch' | 'task_board' | 'monitoring' | 'follow_up' | 'evaluation' | 'quiz_results' | 'warehouse' | 'material_requests' | 'technician_locations' | 'technician_queue' | 'archive';
 
 export type TechnicianSubPage =
   | 'home'

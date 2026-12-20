@@ -1,7 +1,9 @@
 import React, { useState, useRef } from 'react';
 import {
   DEFAULT_WHATSAPP_TEMPLATE,
+  DEFAULT_FOLLOW_UP_WHATSAPP_TEMPLATE,
   WHATSAPP_TEMPLATE_PLACEHOLDERS,
+  FOLLOW_UP_WHATSAPP_PLACEHOLDERS,
   buildWhatsAppMessage,
 } from '../utils/whatsapp';
 import {
@@ -13,42 +15,71 @@ import {
   Plus,
   CheckCircle2,
   Sparkles,
+  Wrench,
+  ClipboardCheck,
 } from 'lucide-react';
 
 interface Props {
   currentTemplate: string;
+  currentFollowUpTemplate?: string;
+  initialTab?: 'technician' | 'follow_up';
   managerName: string;
   onSave: (newTemplate: string) => Promise<void>;
+  onSaveFollowUp?: (newTemplate: string) => Promise<void>;
   onClose: () => void;
 }
 
 export const WhatsAppTemplateModal: React.FC<Props> = ({
   currentTemplate,
+  currentFollowUpTemplate,
+  initialTab = 'technician',
   onSave,
+  onSaveFollowUp,
   onClose,
 }) => {
-  const [templateText, setTemplateText] = useState(
+  const [activeTab, setActiveTab] = useState<'technician' | 'follow_up'>(
+    initialTab === 'follow_up' && onSaveFollowUp ? 'follow_up' : 'technician'
+  );
+  const [techTemplateText, setTechTemplateText] = useState(
     currentTemplate && currentTemplate.trim().length > 0
       ? currentTemplate
       : DEFAULT_WHATSAPP_TEMPLATE
   );
+  const [followUpTemplateText, setFollowUpTemplateText] = useState(
+    currentFollowUpTemplate && currentFollowUpTemplate.trim().length > 0
+      ? currentFollowUpTemplate
+      : DEFAULT_FOLLOW_UP_WHATSAPP_TEMPLATE
+  );
   const [saving, setSaving] = useState(false);
-  const [savedSuccess, setSavedSuccess] = useState(false);
+  const [savedSuccess, setSavedSuccess] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const isFollowUpTab = activeTab === 'follow_up' && !!onSaveFollowUp;
+  const activeText = isFollowUpTab ? followUpTemplateText : techTemplateText;
+  const setActiveText = (value: string) => {
+    if (isFollowUpTab) {
+      setFollowUpTemplateText(value);
+    } else {
+      setTechTemplateText(value);
+    }
+  };
+
+  const activePlaceholders = isFollowUpTab
+    ? FOLLOW_UP_WHATSAPP_PLACEHOLDERS
+    : WHATSAPP_TEMPLATE_PLACEHOLDERS;
 
   const handleInsertToken = (token: string) => {
     const textarea = textareaRef.current;
     if (!textarea) {
-      setTemplateText((prev) => `${prev} ${token}`);
+      setActiveText(`${activeText} ${token}`);
       return;
     }
 
-    const start = textarea.selectionStart ?? templateText.length;
-    const end = textarea.selectionEnd ?? templateText.length;
-    const updated =
-      templateText.slice(0, start) + token + templateText.slice(end);
-    setTemplateText(updated);
+    const start = textarea.selectionStart ?? activeText.length;
+    const end = textarea.selectionEnd ?? activeText.length;
+    const updated = activeText.slice(0, start) + token + activeText.slice(end);
+    setActiveText(updated);
 
     requestAnimationFrame(() => {
       textarea.focus();
@@ -58,7 +89,7 @@ export const WhatsAppTemplateModal: React.FC<Props> = ({
   };
 
   const handleResetDefault = () => {
-    setTemplateText(DEFAULT_WHATSAPP_TEMPLATE);
+    setActiveText(isFollowUpTab ? DEFAULT_FOLLOW_UP_WHATSAPP_TEMPLATE : DEFAULT_WHATSAPP_TEMPLATE);
     setError(null);
   };
 
@@ -66,22 +97,27 @@ export const WhatsAppTemplateModal: React.FC<Props> = ({
     e.preventDefault();
     setError(null);
 
-    if (!templateText.trim()) {
+    if (!activeText.trim()) {
       setError('لا يمكن حفظ رسالة فارغة، يرجى كتابة نص رسالة الواتساب.');
       return;
     }
 
-    if (templateText.length > 3500) {
+    if (activeText.length > 3500) {
       setError('نص الرسالة طويل جداً، يرجى اختصاره لأقل من 3500 حرف.');
       return;
     }
 
     try {
       setSaving(true);
-      await onSave(templateText);
-      setSavedSuccess(true);
+      if (isFollowUpTab && onSaveFollowUp) {
+        await onSaveFollowUp(followUpTemplateText);
+        setSavedSuccess('تم حفظ رسالة واتساب قسم المتابعة وتعميمها بنجاح!');
+      } else {
+        await onSave(techTemplateText);
+        setSavedSuccess('تم حفظ قالب رسالة الفني وتعميمه على كافة الحسابات بنجاح!');
+      }
       setTimeout(() => {
-        setSavedSuccess(false);
+        setSavedSuccess(null);
         onClose();
       }, 900);
     } catch (err) {
@@ -97,8 +133,9 @@ export const WhatsAppTemplateModal: React.FC<Props> = ({
     'علي حسن',
     'صيانة',
     'الراوتر لا يعطي إشارة إنترنت',
-    templateText,
-    '#TSK-4821'
+    activeText,
+    '#TSK-4821',
+    isFollowUpTab ? 'مكتملة' : undefined
   );
 
   return (
@@ -110,15 +147,25 @@ export const WhatsAppTemplateModal: React.FC<Props> = ({
         {/* Header */}
         <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-slate-800">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-10 h-10 rounded-xl bg-emerald-50 dark:bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-500/30 flex items-center justify-center shrink-0">
+            <div
+              className={`w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 ${
+                isFollowUpTab
+                  ? 'bg-sky-50 dark:bg-sky-500/15 text-sky-600 dark:text-sky-400 border-sky-200 dark:border-sky-500/30'
+                  : 'bg-emerald-50 dark:bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-200 dark:border-emerald-500/30'
+              }`}
+            >
               <MessageSquare className="w-5 h-5" />
             </div>
             <div className="min-w-0">
               <h3 className="text-sm sm:text-lg font-bold text-slate-900 dark:text-white truncate">
-                تعديل رسالة الواتساب المرسلة للمشترك
+                {isFollowUpTab
+                  ? 'تعديل رسالة الواتساب لقسم المتابعة'
+                  : 'تعديل رسالة الواتساب المرسلة للمشترك'}
               </h3>
               <p className="text-[11px] sm:text-xs text-slate-600 dark:text-slate-400">
-                يُعتمد هذا القالب تلقائياً لجميع الفنيين عند إرسال رسالة واتساب لأي مشترك
+                {isFollowUpTab
+                  ? 'يُستخدم هذا النص عند إرسال قسم المتابعة رسالة واتساب للمشترك بعد مراجعة المهمة'
+                  : 'يُعتمد هذا القالب تلقائياً لجميع الفنيين عند إرسال رسالة واتساب لأي مشترك'}
               </p>
             </div>
           </div>
@@ -133,6 +180,42 @@ export const WhatsAppTemplateModal: React.FC<Props> = ({
           </button>
         </div>
 
+        {/* Dual Template Tabs */}
+        {onSaveFollowUp && (
+          <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('technician');
+                setError(null);
+              }}
+              className={`flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                !isFollowUpTab
+                  ? 'bg-emerald-600 text-white shadow-sm'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              <Wrench className="w-3.5 h-3.5 shrink-0" />
+              <span>رسالة الفني للمشترك</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('follow_up');
+                setError(null);
+              }}
+              className={`flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                isFollowUpTab
+                  ? 'bg-sky-600 text-white shadow-sm'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              <ClipboardCheck className="w-3.5 h-3.5 shrink-0" />
+              <span>رسالة قسم المتابعة</span>
+            </button>
+          </div>
+        )}
+
         {error && (
           <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/30 text-xs text-rose-700 dark:text-rose-300 font-medium">
             {error}
@@ -142,7 +225,7 @@ export const WhatsAppTemplateModal: React.FC<Props> = ({
         {savedSuccess && (
           <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-500/15 border border-emerald-200 dark:border-emerald-500/30 text-xs text-emerald-700 dark:text-emerald-300 font-bold flex items-center gap-2">
             <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-            <span>تم حفظ قالب رسالة الواتساب وتعميمه على كافة الحسابات بنجاح!</span>
+            <span>{savedSuccess}</span>
           </div>
         )}
 
@@ -157,7 +240,7 @@ export const WhatsAppTemplateModal: React.FC<Props> = ({
               <button
                 type="button"
                 onClick={handleResetDefault}
-                className="text-[11px] text-amber-700 dark:text-amber-400 hover:text-amber-600 dark:hover:text-amber-300 flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/20 transition-colors font-semibold"
+                className="text-[11px] text-amber-700 dark:text-amber-400 hover:text-amber-600 dark:hover:text-amber-300 flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/20 transition-colors font-semibold cursor-pointer"
               >
                 <RotateCcw className="w-3 h-3" />
                 <span>استعادة النص الافتراضي</span>
@@ -165,7 +248,7 @@ export const WhatsAppTemplateModal: React.FC<Props> = ({
             </div>
 
             <div className="flex flex-wrap gap-1.5">
-              {WHATSAPP_TEMPLATE_PLACEHOLDERS.map((item) => (
+              {activePlaceholders.map((item) => (
                 <button
                   key={item.token}
                   type="button"
@@ -185,25 +268,43 @@ export const WhatsAppTemplateModal: React.FC<Props> = ({
           {/* Template Textarea */}
           <div>
             <label className="block text-xs font-bold text-slate-800 dark:text-slate-200 mb-1.5">
-              نص الرسالة القابل للتعديل (أضف التفاصيل أو التعليمات التي تريدها):
+              {isFollowUpTab
+                ? 'نص رسالة قسم المتابعة المرسلة للمشترك:'
+                : 'نص الرسالة القابل للتعديل (أضف التفاصيل أو التعليمات التي تريدها):'}
             </label>
             <textarea
               ref={textareaRef}
-              value={templateText}
-              onChange={(e) => setTemplateText(e.target.value)}
+              value={activeText}
+              onChange={(e) => setActiveText(e.target.value)}
               rows={7}
               className="w-full p-3.5 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl text-xs sm:text-sm text-slate-900 dark:text-slate-100 leading-relaxed focus:outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 font-sans"
-              placeholder="اكتب قالب رسالة الواتساب هنا..."
+              placeholder={
+                isFollowUpTab
+                  ? 'اكتب رسالة قسم المتابعة عبر الواتساب هنا...'
+                  : 'اكتب قالب رسالة الواتساب هنا...'
+              }
             />
           </div>
 
           {/* Live Preview */}
-          <div className="p-3.5 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-500/25 space-y-2">
-            <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-700 dark:text-emerald-300">
+          <div
+            className={`p-3.5 rounded-xl border space-y-2 ${
+              isFollowUpTab
+                ? 'bg-sky-50/70 dark:bg-sky-950/20 border-sky-200 dark:border-sky-500/25'
+                : 'bg-emerald-50/70 dark:bg-emerald-950/20 border-emerald-200 dark:border-emerald-500/25'
+            }`}
+          >
+            <div
+              className={`flex items-center gap-1.5 text-xs font-bold ${
+                isFollowUpTab
+                  ? 'text-sky-700 dark:text-sky-300'
+                  : 'text-emerald-700 dark:text-emerald-300'
+              }`}
+            >
               <Eye className="w-3.5 h-3.5" />
               <span>معاينة حية لشكل الرسالة التي ستصل للمشترك:</span>
             </div>
-            <div className="p-3 rounded-lg bg-white dark:bg-slate-950/90 border border-emerald-200 dark:border-slate-800 text-xs text-slate-800 dark:text-slate-200 whitespace-pre-line leading-relaxed">
+            <div className="p-3 rounded-lg bg-white dark:bg-slate-950/90 border border-slate-200 dark:border-slate-800 text-xs text-slate-800 dark:text-slate-200 whitespace-pre-line leading-relaxed">
               {livePreview}
             </div>
           </div>
@@ -220,10 +321,20 @@ export const WhatsAppTemplateModal: React.FC<Props> = ({
             <button
               type="submit"
               disabled={saving}
-              className="flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:bg-emerald-700 disabled:opacity-50 text-white text-xs font-bold transition-all shadow-lg shadow-emerald-500/20 dark:shadow-emerald-950/40"
+              className={`flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl disabled:opacity-50 text-white text-xs font-bold transition-all shadow-lg cursor-pointer ${
+                isFollowUpTab
+                  ? 'bg-sky-600 hover:bg-sky-500 active:bg-sky-700 shadow-sky-500/20 dark:shadow-sky-950/40'
+                  : 'bg-emerald-600 hover:bg-emerald-500 active:bg-emerald-700 shadow-emerald-500/20 dark:shadow-emerald-950/40'
+              }`}
             >
               <Save className="w-4 h-4" />
-              <span>{saving ? 'جاري الحفظ والتعميم...' : 'حفظ الرسالة وتعميمها للفنيين'}</span>
+              <span>
+                {saving
+                  ? 'جاري الحفظ والتعميم...'
+                  : isFollowUpTab
+                  ? 'حفظ رسالة قسم المتابعة'
+                  : 'حفظ الرسالة وتعميمها للفنيين'}
+              </span>
             </button>
           </div>
         </form>

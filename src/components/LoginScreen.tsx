@@ -113,7 +113,7 @@ export const LoginScreen: React.FC<Props> = ({ users, onLogin, theme, onToggleTh
             متابعه التاسكات (هشام)
           </h1>
           <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400">
-            بوابة تسجيل الدخول الموحدة للمديرين وفنيي الصيانة الميدانيين
+            بوابة تسجيل الدخول الموحدة للمديرين وقسم المتابعة وفنيي الصيانة الميدانيين
           </p>
         </div>
 

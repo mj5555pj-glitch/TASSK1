@@ -38,6 +38,8 @@ import {
   QuizAttempt,
   QuizCategoryId,
   WeeklyWinnerRecord,
+  FollowUpReviewStatus,
+  TaskStatus,
 } from './types';
 import { SEVEN_DAYS_MS, isTaskOlderThanOneWeek, calculateDurationSeconds, formatDurationArabic } from './utils/time';
 import { DEFAULT_DEDUCTION_SETTINGS } from './utils/deductions';
@@ -501,6 +503,7 @@ export async function acceptTaskInFirebase(
     const updatePayload: Record<string, unknown> = {
       acceptedAt: nowIso,
       status: 'in_progress',
+      followUpStatus: 'pending_review',
     };
     if (technician) {
       updatePayload.assignedToId = technician.id;
@@ -557,6 +560,7 @@ export async function pauseTaskInFirebase(
       pausedAt: nowIso,
       pauseReason: pauseReason?.trim() || '',
       accumulatedSeconds: totalAccumulated,
+      followUpStatus: 'pending_review',
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `${TASKS_COLLECTION}/${task.id}`);
@@ -582,6 +586,7 @@ export async function suspendTaskInFirebase(
       suspendedAt: nowIso,
       suspendReason: suspendReason?.trim() || '',
       accumulatedSeconds: totalAccumulated,
+      followUpStatus: 'pending_review',
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `${TASKS_COLLECTION}/${task.id}`);
@@ -635,6 +640,7 @@ export async function rejectTaskInFirebase(
       rejectedById: technician.id,
       rejectedByName: technician.fullName,
       accumulatedSeconds: totalAccumulated,
+      followUpStatus: 'pending_review',
     };
     if (!task.assignedToId || task.assignedToId === 'all') {
       updatePayload.assignedToId = technician.id;
@@ -673,6 +679,7 @@ export async function completeTaskInFirebase(
       durationFormatted: formattedDuration,
       completionNotes: completionNotes?.trim() || '',
       status: 'completed',
+      followUpStatus: 'pending_review',
     };
     if (completeLocation) {
       updatePayload.completeLocation = completeLocation;
@@ -680,6 +687,51 @@ export async function completeTaskInFirebase(
     await updateDoc(taskDocRef, updatePayload);
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `${TASKS_COLLECTION}/${task.id}`);
+  }
+}
+
+/**
+ * Follow-Up Department reviews and certifies (or flags/rejects) a completed or technician-acted task
+ */
+export async function reviewTaskByFollowUpInFirebase(params: {
+  taskId: string;
+  status: Exclude<FollowUpReviewStatus, 'pending_review'>;
+  actionSnapshot: TaskStatus;
+  reviewer: { id: string; fullName: string };
+  note?: string;
+}): Promise<void> {
+  const nowIso = new Date().toISOString();
+  try {
+    const taskDocRef = doc(db, TASKS_COLLECTION, params.taskId);
+    await updateDoc(taskDocRef, {
+      followUpStatus: params.status,
+      followUpActionSnapshot: params.actionSnapshot,
+      followUpReviewedById: params.reviewer.id,
+      followUpReviewedBy: params.reviewer.fullName,
+      followUpReviewedAt: nowIso,
+      followUpNote: (params.note || '').trim().slice(0, 500),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `${TASKS_COLLECTION}/${params.taskId}`);
+    throw error;
+  }
+}
+
+/**
+ * Records that the Follow-Up Department sent a WhatsApp follow-up message for this task
+ */
+export async function markFollowUpWhatsAppSentInFirebase(
+  taskId: string,
+  senderName: string
+): Promise<void> {
+  try {
+    const taskDocRef = doc(db, TASKS_COLLECTION, taskId);
+    await updateDoc(taskDocRef, {
+      followUpWhatsAppSentAt: new Date().toISOString(),
+      followUpWhatsAppSentBy: senderName.trim().slice(0, 120),
+    });
+  } catch (error) {
+    console.warn('Could not mark follow-up WhatsApp sent:', error);
   }
 }
 
@@ -899,6 +951,66 @@ export async function saveWhatsAppTemplateToFirebase(
     await setDoc(doc(db, SETTINGS_COLLECTION, WHATSAPP_TEMPLATE_DOC_ID), settings, { merge: true });
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `${SETTINGS_COLLECTION}/${WHATSAPP_TEMPLATE_DOC_ID}`);
+    throw error;
+  }
+}
+
+const FOLLOW_UP_WHATSAPP_TEMPLATE_DOC_ID = 'whatsapp_follow_up';
+const FOLLOW_UP_WHATSAPP_TEMPLATE_LOCAL_KEY = 'isp_follow_up_whatsapp_template_v1';
+
+/**
+ * Subscribe to the manager-configured Follow-Up Department WhatsApp message template in Firestore
+ */
+export function subscribeToFollowUpWhatsAppTemplate(
+  onUpdate: (template: string) => void
+): Unsubscribe {
+  try {
+    const cached = localStorage.getItem(FOLLOW_UP_WHATSAPP_TEMPLATE_LOCAL_KEY);
+    if (cached && cached.trim().length > 0) {
+      onUpdate(cached);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+
+  const docRef = doc(db, SETTINGS_COLLECTION, FOLLOW_UP_WHATSAPP_TEMPLATE_DOC_ID);
+  return onSnapshot(
+    docRef,
+    (snapshot) => {
+      if (snapshot.exists()) {
+        const data = snapshot.data() as import('./types').WhatsAppTemplateSettings;
+        if (typeof data.template === 'string' && data.template.trim().length > 0) {
+          try {
+            localStorage.setItem(FOLLOW_UP_WHATSAPP_TEMPLATE_LOCAL_KEY, data.template);
+          } catch {
+            // Ignore
+          }
+          onUpdate(data.template);
+        }
+      }
+    },
+    (error) => {
+      console.warn('Could not subscribe to follow-up WhatsApp template settings:', error);
+    }
+  );
+}
+
+/**
+ * Save manager-edited Follow-Up Department WhatsApp message template to Firestore
+ */
+export async function saveFollowUpWhatsAppTemplateToFirebase(
+  settings: import('./types').WhatsAppTemplateSettings
+): Promise<void> {
+  try {
+    localStorage.setItem(FOLLOW_UP_WHATSAPP_TEMPLATE_LOCAL_KEY, settings.template);
+  } catch {
+    // Ignore
+  }
+
+  try {
+    await setDoc(doc(db, SETTINGS_COLLECTION, FOLLOW_UP_WHATSAPP_TEMPLATE_DOC_ID), settings, { merge: true });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `${SETTINGS_COLLECTION}/${FOLLOW_UP_WHATSAPP_TEMPLATE_DOC_ID}`);
     throw error;
   }
 }

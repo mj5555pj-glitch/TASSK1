@@ -73,11 +73,28 @@ export const DEFAULT_WHATSAPP_TEMPLATE =
   `{الملاحظات}\n` +
   `أنا متوجه إليكم حالياً، أرجو تأكيد تواجدكم بالعنوان أو إرسال الموقع الدقيق عبر الواتساب لتسريع الوصول وإنجاز الصيانة. شكراً لكم!`;
 
+export const DEFAULT_FOLLOW_UP_WHATSAPP_TEMPLATE =
+  `السلام عليكم ورحمة الله أخي {اسم_المشترك}،\n` +
+  `معك قسم المتابعة في مكتب المستقل الرقمي.\n\n` +
+  `بخصوص المهمة رقم ({رقم_المهمة}) من نوع [{نوع_المهمة}] وحالتها الحالية: ({حالة_المهمة})، والتي باشر بها الفني ({اسم_الفني}).\n` +
+  `نرجو منكم تأكيد جودة الخدمة، وهل تم إنجاز الطلب بالشكل المطلوب؟\n` +
+  `{الملاحظات}\n` +
+  `شاكرين تعاونكم معنا ونسعد بخدمتكم دائماً!`;
+
 export const WHATSAPP_TEMPLATE_PLACEHOLDERS = [
   { token: '{اسم_المشترك}', label: 'اسم المشترك' },
   { token: '{اسم_الفني}', label: 'اسم الفني' },
   { token: '{نوع_المهمة}', label: 'نوع المهمة' },
   { token: '{رقم_المهمة}', label: 'رقم المهمة' },
+  { token: '{الملاحظات}', label: 'الملاحظات' },
+];
+
+export const FOLLOW_UP_WHATSAPP_PLACEHOLDERS = [
+  { token: '{اسم_المشترك}', label: 'اسم المشترك' },
+  { token: '{اسم_الفني}', label: 'اسم الفني' },
+  { token: '{نوع_المهمة}', label: 'نوع المهمة' },
+  { token: '{رقم_المهمة}', label: 'رقم المهمة' },
+  { token: '{حالة_المهمة}', label: 'حالة المهمة' },
   { token: '{الملاحظات}', label: 'الملاحظات' },
 ];
 
@@ -91,7 +108,8 @@ export function buildWhatsAppMessage(
   taskType: string,
   notes?: string,
   customTemplate?: string,
-  taskNumber?: string
+  taskNumber?: string,
+  taskStatusLabel?: string
 ): string {
   const rawTemplate =
     customTemplate && customTemplate.trim().length > 0
@@ -106,6 +124,7 @@ export function buildWhatsAppMessage(
     .replace(/\{اسم_الفني\}/g, technicianName.trim())
     .replace(/\{نوع_المهمة\}/g, taskType.trim())
     .replace(/\{رقم_المهمة\}/g, (taskNumber || '').trim())
+    .replace(/\{حالة_المهمة\}/g, (taskStatusLabel || '').trim())
     .replace(/\{الملاحظات\}/g, notesReplacement);
 
   // Clean up any leftover blank lines if {الملاحظات} was empty
@@ -135,10 +154,19 @@ export function getWhatsAppUrl(
   notes?: string,
   dialCode: string = '964',
   customTemplate?: string,
-  taskNumber?: string
+  taskNumber?: string,
+  taskStatusLabel?: string
 ): string {
   const cleanNumber = normalizePhoneForWhatsApp(phone, dialCode);
-  const text = buildWhatsAppMessage(subscriberName, technicianName, taskType, notes, customTemplate, taskNumber);
+  const text = buildWhatsAppMessage(
+    subscriberName,
+    technicianName,
+    taskType,
+    notes,
+    customTemplate,
+    taskNumber,
+    taskStatusLabel
+  );
   const encodedText = encodeURIComponent(text);
 
   if (cleanNumber.length > 0) {

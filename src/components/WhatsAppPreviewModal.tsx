@@ -25,6 +25,9 @@ interface Props {
   task: MaintenanceTask;
   technicianName: string;
   customTemplate?: string;
+  mode?: 'technician' | 'follow_up';
+  taskStatusLabel?: string;
+  onMessageSent?: () => void;
   onEditGlobalTemplate?: () => void;
   onClose: () => void;
 }
@@ -33,6 +36,9 @@ export const WhatsAppPreviewModal: React.FC<Props> = ({
   task,
   technicianName,
   customTemplate,
+  mode = 'technician',
+  taskStatusLabel,
+  onMessageSent,
   onEditGlobalTemplate,
   onClose,
 }) => {
@@ -48,7 +54,8 @@ export const WhatsAppPreviewModal: React.FC<Props> = ({
     task.taskType,
     task.notes,
     customTemplate,
-    task.taskNumber
+    task.taskNumber,
+    taskStatusLabel
   );
   const [customMessage, setCustomMessage] = useState(defaultMessage);
 
@@ -70,6 +77,7 @@ export const WhatsAppPreviewModal: React.FC<Props> = ({
     const encoded = encodeURIComponent(customMessage);
     const url = `https://wa.me/${cleanPhone}?text=${encoded}`;
     window.open(url, '_blank', 'noopener,noreferrer');
+    onMessageSent?.();
     onClose();
   };
 
@@ -101,7 +109,9 @@ export const WhatsAppPreviewModal: React.FC<Props> = ({
             </div>
             <div className="min-w-0">
               <h3 className="text-sm sm:text-lg font-bold text-slate-900 dark:text-white flex items-center gap-1.5 sm:gap-2 flex-wrap">
-                <span>خيارات الواتساب للمشترك</span>
+                <span>
+                  {mode === 'follow_up' ? 'رسالة واتساب قسم المتابعة للمشترك' : 'خيارات الواتساب للمشترك'}
+                </span>
                 <span className="text-[10px] sm:text-xs font-normal text-emerald-700 dark:text-emerald-400 font-mono bg-emerald-50 dark:bg-emerald-500/10 px-1.5 py-0.2 rounded-full border border-emerald-200 dark:border-emerald-500/20">
                   {task.taskNumber}
                 </span>

@@ -10,6 +10,7 @@ import {
 import { getTelUrl } from '../utils/whatsapp';
 import { formatIQD, formatQuantity } from '../utils/warehouse';
 import { getTaskDispatchSourceInfo } from '../utils/taskSource';
+import { getEffectiveFollowUpStatus } from '../utils/followUp';
 import { WhatsAppPreviewModal } from './WhatsAppPreviewModal';
 import { TaskEditModal, TaskModalMode, TaskEditPayload } from './TaskEditModal';
 import { LegacyBoardAttributionBanner } from './LegacyBoardAttributionBanner';
@@ -35,6 +36,7 @@ import {
   Coins,
   Shield,
   ShieldCheck,
+  BadgeCheck,
 } from 'lucide-react';
 
 type MonitoringStatusFilter =
@@ -1584,9 +1586,23 @@ export const MonitoringPage: React.FC<Props> = ({
                           </span>
                         </div>
 
-                        <div className="flex items-center gap-1.5 bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-500/30 px-2.5 py-1 rounded-lg text-xs font-bold shrink-0">
-                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                          <span>تم الإنجاز اليوم</span>
+                        <div className="flex items-center gap-1.5 flex-wrap justify-end shrink-0">
+                          <div className="flex items-center gap-1.5 bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-500/30 px-2.5 py-1 rounded-lg text-xs font-bold">
+                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                            <span>تم الإنجاز اليوم</span>
+                          </div>
+                          {getEffectiveFollowUpStatus(task) === 'approved' && (
+                            <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold bg-sky-50 dark:bg-sky-500/15 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-sky-500/30">
+                              <BadgeCheck className="w-3.5 h-3.5" />
+                              <span>مصدّقة</span>
+                            </span>
+                          )}
+                          {getEffectiveFollowUpStatus(task) === 'rejected' && (
+                            <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold bg-rose-50 dark:bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-500/30">
+                              <XCircle className="w-3.5 h-3.5" />
+                              <span>ملاحظة متابعة</span>
+                            </span>
+                          )}
                         </div>
                       </div>
 

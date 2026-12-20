@@ -18,6 +18,8 @@ import {
   QuizAttempt,
   QuizCategoryId,
   WeeklyWinnerRecord,
+  FollowUpReviewStatus,
+  TaskStatus,
 } from './types';
 import { getUsers, getCurrentUser, setCurrentUser, saveUsersCache } from './utils/storage';
 import { 
@@ -42,6 +44,10 @@ import {
   purgeAllDemoTechnicians,
   subscribeToWhatsAppTemplate,
   saveWhatsAppTemplateToFirebase,
+  subscribeToFollowUpWhatsAppTemplate,
+  saveFollowUpWhatsAppTemplateToFirebase,
+  reviewTaskByFollowUpInFirebase,
+  markFollowUpWhatsAppSentInFirebase,
   subscribeToDeductionSettings,
   saveDeductionSettingsToFirebase,
   subscribeToDeductions,
@@ -86,7 +92,8 @@ import {
 import { captureCurrentGeolocation } from './utils/geolocation';
 import { playNewTaskAlertSound, playSuccessSound } from './utils/audio';
 import { sendDevicePushNotification, sendManagerOverdueNotification } from './utils/notifications';
-import { DEFAULT_WHATSAPP_TEMPLATE } from './utils/whatsapp';
+import { DEFAULT_WHATSAPP_TEMPLATE, DEFAULT_FOLLOW_UP_WHATSAPP_TEMPLATE } from './utils/whatsapp';
+import { getFollowUpPendingCount } from './utils/followUp';
 import { isTaskUnacceptedOverdue, getElapsedMinutes } from './utils/time';
 import { 
   DEFAULT_DEDUCTION_SETTINGS, 
@@ -126,6 +133,8 @@ import { OfflineAlertCard } from './components/OfflineAlertCard';
 import { LocationRequiredGate } from './components/LocationRequiredGate';
 import { TechnicianLocationsPage } from './components/TechnicianLocationsPage';
 import { MaterialRequestsPanel } from './components/MaterialRequestsPanel';
+import { FollowUpPage } from './components/FollowUpPage';
+import { FollowUpAccountsModal } from './components/FollowUpAccountsModal';
 import { AppTheme, getStoredTheme, applyThemeToDocument } from './utils/theme';
 import { ShieldAlert, PackagePlus } from 'lucide-react';
 
@@ -140,10 +149,13 @@ export default function App() {
   const [whatsAppModalTask, setWhatsAppModalTask] = useState<MaintenanceTask | null>(null);
   const [showTechManagementModal, setShowTechManagementModal] = useState(false);
   const [showSupervisorsModal, setShowSupervisorsModal] = useState(false);
+  const [showFollowUpAccountsModal, setShowFollowUpAccountsModal] = useState(false);
   const [showManagerAccountModal, setShowManagerAccountModal] = useState(false);
   const [showWhatsAppTemplateModal, setShowWhatsAppTemplateModal] = useState(false);
+  const [whatsAppTemplateInitialTab, setWhatsAppTemplateInitialTab] = useState<'technician' | 'follow_up'>('technician');
   const [showDeductionsModal, setShowDeductionsModal] = useState(false);
   const [whatsappTemplate, setWhatsappTemplate] = useState<string>(DEFAULT_WHATSAPP_TEMPLATE);
+  const [followUpWhatsAppTemplate, setFollowUpWhatsAppTemplate] = useState<string>(DEFAULT_FOLLOW_UP_WHATSAPP_TEMPLATE);
   const [deductionSettings, setDeductionSettings] = useState<DeductionSettings>(DEFAULT_DEDUCTION_SETTINGS);
   const [deductionRecords, setDeductionRecords] = useState<DeductionRecord[]>([]);
   const [materials, setMaterials] = useState<MaterialItem[]>([]);
@@ -363,9 +375,12 @@ export default function App() {
       }
     });
 
-    // Subscribe to global customizable WhatsApp message template
+    // Subscribe to global customizable WhatsApp message templates
     const unsubWhatsAppTemplate = subscribeToWhatsAppTemplate((tmpl) => {
       setWhatsappTemplate(tmpl);
+    });
+    const unsubFollowUpWhatsAppTemplate = subscribeToFollowUpWhatsAppTemplate((tmpl) => {
+      setFollowUpWhatsAppTemplate(tmpl);
     });
 
     // Subscribe to manager deduction settings & deduction records ledger
@@ -432,6 +447,7 @@ export default function App() {
       unsubUsers();
       unsubTasks();
       unsubWhatsAppTemplate();
+      unsubFollowUpWhatsAppTemplate();
       unsubDeductionSettings();
       unsubDeductions();
       unsubMaterials();
@@ -1036,7 +1052,7 @@ export default function App() {
     playSuccessSound();
   };
 
-  // Manager updates global WhatsApp template
+  // Manager updates global WhatsApp templates
   const handleSaveWhatsAppTemplate = async (newTemplate: string) => {
     await saveWhatsAppTemplateToFirebase({
       template: newTemplate,
@@ -1045,6 +1061,42 @@ export default function App() {
     });
     setWhatsappTemplate(newTemplate);
     playSuccessSound();
+  };
+
+  const handleSaveFollowUpWhatsAppTemplate = async (newTemplate: string) => {
+    await saveFollowUpWhatsAppTemplateToFirebase({
+      template: newTemplate,
+      updatedAt: new Date().toISOString(),
+      updatedBy: currentUser?.fullName || 'المدير',
+    });
+    setFollowUpWhatsAppTemplate(newTemplate);
+    playSuccessSound();
+  };
+
+  const handleReviewTaskByFollowUp = async (params: {
+    taskId: string;
+    status: Exclude<FollowUpReviewStatus, 'pending_review'>;
+    actionSnapshot: TaskStatus;
+    note?: string;
+  }) => {
+    const active = currentUserRef.current || currentUser;
+    if (!active) return;
+    await reviewTaskByFollowUpInFirebase({
+      taskId: params.taskId,
+      status: params.status,
+      actionSnapshot: params.actionSnapshot,
+      reviewer: {
+        id: active.id,
+        fullName: active.fullName,
+      },
+      note: params.note,
+    });
+    playSuccessSound();
+  };
+
+  const handleMarkFollowUpWhatsAppSent = async (taskId: string) => {
+    const active = currentUserRef.current || currentUser;
+    await markFollowUpWhatsAppSentInFirebase(taskId, active?.fullName || 'قسم المتابعة');
   };
 
   // Manager or supervisor edits task info or switches assigned technician
@@ -1458,7 +1510,7 @@ export default function App() {
   if (!isLoaded) {
     return (
       <LocationRequiredGate
-        enabled={!!currentUser && currentUser.role !== 'manager'}
+        enabled={!!currentUser && isTrackedFieldRole(currentUser.role)}
         onLocationVerified={handleLocationVerified}
       >
         <OfflineAlertCard />
@@ -1482,7 +1534,9 @@ export default function App() {
 
   const technicians = users.filter((u) => u.role === 'technician');
   const supervisors = users.filter((u) => u.role === 'supervisor');
+  const followUpUsers = users.filter((u) => u.role === 'follow_up');
   const effectivePerms = getEffectivePermissions(currentUser);
+  const followUpPendingCount = effectivePerms.canViewFollowUp ? getFollowUpPendingCount(tasks) : 0;
   const readyTasksCount = tasks.filter((t) => t.status === 'ready').length;
   const pendingCount = tasks.filter(
     (t) =>
@@ -1549,7 +1603,7 @@ export default function App() {
 
   return (
     <LocationRequiredGate
-      enabled={currentUser.role !== 'manager'}
+      enabled={isTrackedFieldRole(currentUser.role)}
       onLocationVerified={handleLocationVerified}
     >
       <div className="min-h-screen w-full max-w-full overflow-x-clip bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col font-sans selection:bg-blue-600 selection:text-white transition-colors duration-200" dir="rtl">
@@ -1569,6 +1623,7 @@ export default function App() {
         readyTasksCount={readyTasksCount}
         pendingCount={pendingCount}
         inProgressCount={inProgressCount}
+        followUpPendingCount={followUpPendingCount}
         pendingMaterialRequestsCount={actionableMaterialRequestsCount}
         techSubPage={techSubPage}
         onTechSubPageChange={setTechSubPage}
@@ -1585,6 +1640,11 @@ export default function App() {
             ? () => setShowSupervisorsModal(true)
             : undefined
         }
+        onOpenFollowUpAccounts={
+          currentUser.role === 'manager'
+            ? () => setShowFollowUpAccountsModal(true)
+            : undefined
+        }
         onOpenManagerAccount={
           currentUser.role === 'manager'
             ? () => setShowManagerAccountModal(true)
@@ -1592,7 +1652,10 @@ export default function App() {
         }
         onOpenWhatsAppTemplate={
           effectivePerms.canEditWhatsAppTemplate
-            ? () => setShowWhatsAppTemplateModal(true)
+            ? () => {
+                setWhatsAppTemplateInitialTab('technician');
+                setShowWhatsAppTemplateModal(true);
+              }
             : undefined
         }
         onOpenDeductions={
@@ -1718,6 +1781,25 @@ export default function App() {
                 onReassignToAll={handleReassignToAll}
                 onAttributeLegacyBoardTasks={
                   supervisors.length > 0 ? handleAttributeLegacyBoardTasks : undefined
+                }
+              />
+            )}
+
+            {currentPage === 'follow_up' && effectivePerms.canViewFollowUp && (
+              <FollowUpPage
+                currentUser={currentUser}
+                tasks={tasks}
+                technicians={technicians}
+                followUpWhatsAppTemplate={followUpWhatsAppTemplate}
+                onReviewTask={handleReviewTaskByFollowUp}
+                onMarkWhatsAppSent={handleMarkFollowUpWhatsAppSent}
+                onOpenFollowUpTemplate={
+                  effectivePerms.canEditWhatsAppTemplate
+                    ? () => {
+                        setWhatsAppTemplateInitialTab('follow_up');
+                        setShowWhatsAppTemplateModal(true);
+                      }
+                    : undefined
                 }
               />
             )}
@@ -1897,6 +1979,17 @@ export default function App() {
         />
       )}
 
+      {/* Manager Follow-Up Accounts Management Modal */}
+      {showFollowUpAccountsModal && currentUser.role === 'manager' && (
+        <FollowUpAccountsModal
+          followUpUsers={followUpUsers}
+          allUsers={users}
+          onSaveUser={handleSaveTechnician}
+          onDeleteUser={handleDeleteTechnician}
+          onClose={() => setShowFollowUpAccountsModal(false)}
+        />
+      )}
+
       {/* Manager Self Account Management Modal (includes Deduction Settings) */}
       {showManagerAccountModal && currentUser.role === 'manager' && (
         <ManagerAccountModal
@@ -1910,12 +2003,15 @@ export default function App() {
         />
       )}
 
-      {/* WhatsApp Message Template Editor Modal */}
+      {/* WhatsApp Message Template Editor Modal (Technician + Follow-Up) */}
       {showWhatsAppTemplateModal && effectivePerms.canEditWhatsAppTemplate && (
         <WhatsAppTemplateModal
           currentTemplate={whatsappTemplate}
+          currentFollowUpTemplate={followUpWhatsAppTemplate}
+          initialTab={whatsAppTemplateInitialTab}
           managerName={currentUser.fullName}
           onSave={handleSaveWhatsAppTemplate}
+          onSaveFollowUp={handleSaveFollowUpWhatsAppTemplate}
           onClose={() => setShowWhatsAppTemplateModal(false)}
         />
       )}

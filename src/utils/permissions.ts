@@ -12,6 +12,7 @@ export const FULL_MANAGER_PERMISSIONS: SupervisorPermissions = {
   canEditWhatsAppTemplate: true,
   canSettleDebts: true,
   canViewLocations: true,
+  canViewFollowUp: true,
 };
 
 export const DEFAULT_SUPERVISOR_PERMISSIONS: SupervisorPermissions = {
@@ -26,6 +27,7 @@ export const DEFAULT_SUPERVISOR_PERMISSIONS: SupervisorPermissions = {
   canEditWhatsAppTemplate: false,
   canSettleDebts: false,
   canViewLocations: true,
+  canViewFollowUp: false,
 };
 
 export const OPERATIONS_ONLY_PERMISSIONS: SupervisorPermissions = {
@@ -40,6 +42,7 @@ export const OPERATIONS_ONLY_PERMISSIONS: SupervisorPermissions = {
   canEditWhatsAppTemplate: false,
   canSettleDebts: false,
   canViewLocations: true,
+  canViewFollowUp: false,
 };
 
 export interface PermissionItemMeta {
@@ -66,6 +69,12 @@ export const SUPERVISOR_PERMISSION_ITEMS: PermissionItemMeta[] = [
     key: 'canMonitorTasks',
     label: 'متابعة المهام',
     description: 'مراقبة المهام الجارية والمعلقة والمغلقة وإعادة توجيهها أو إنهائها',
+    category: 'pages',
+  },
+  {
+    key: 'canViewFollowUp',
+    label: 'قسم المتابعة والتصديق',
+    description: 'مراجعة وتصديق المهام المكتملة أو التي اتخذ الفني إجراءً عليها وإرسال رسائل المتابعة',
     category: 'pages',
   },
   {
@@ -132,11 +141,29 @@ export function getEffectivePermissions(user: User | null | undefined): Supervis
       canEditWhatsAppTemplate: false,
       canSettleDebts: false,
       canViewLocations: false,
+      canViewFollowUp: false,
     };
   }
 
   if (user.role === 'manager') {
     return { ...FULL_MANAGER_PERMISSIONS };
+  }
+
+  if (user.role === 'follow_up') {
+    return {
+      canDispatchTasks: false,
+      canUseTaskBoard: false,
+      canMonitorTasks: false,
+      canViewEvaluation: false,
+      canAccessWarehouse: false,
+      canViewArchive: false,
+      canManageTechnicians: false,
+      canManageDeductions: false,
+      canEditWhatsAppTemplate: false,
+      canSettleDebts: false,
+      canViewLocations: false,
+      canViewFollowUp: true,
+    };
   }
 
   if (user.role === 'supervisor') {
@@ -158,12 +185,14 @@ export function getEffectivePermissions(user: User | null | undefined): Supervis
     canEditWhatsAppTemplate: false,
     canSettleDebts: false,
     canViewLocations: false,
+    canViewFollowUp: false,
   };
 }
 
 export function canAccessPage(user: User | null | undefined, page: PageView): boolean {
   if (!user) return false;
   if (user.role === 'technician') return page === 'technician_queue';
+  if (user.role === 'follow_up') return page === 'follow_up';
   if (user.role === 'manager') return page !== 'technician_queue';
 
   const perms = getEffectivePermissions(user);
@@ -174,6 +203,8 @@ export function canAccessPage(user: User | null | undefined, page: PageView): bo
       return perms.canUseTaskBoard;
     case 'monitoring':
       return perms.canMonitorTasks;
+    case 'follow_up':
+      return perms.canViewFollowUp;
     case 'evaluation':
       return perms.canViewEvaluation;
     case 'quiz_results':
@@ -194,12 +225,14 @@ export function canAccessPage(user: User | null | undefined, page: PageView): bo
 export function getFirstAllowedPage(user: User | null | undefined): PageView | null {
   if (!user) return null;
   if (user.role === 'technician') return 'technician_queue';
+  if (user.role === 'follow_up') return 'follow_up';
   if (user.role === 'manager') return 'dispatch';
 
   const order: PageView[] = [
     'dispatch',
     'task_board',
     'monitoring',
+    'follow_up',
     'evaluation',
     'quiz_results',
     'warehouse',
