@@ -2,9 +2,13 @@ import React, { useState } from 'react';
 import { MaintenanceTask } from '../types';
 import { 
   buildWhatsAppMessage, 
+  buildWhatsAppDirectUrl,
+  openWhatsAppExternalUrl,
+  isMobileDevice,
   normalizePhoneForWhatsApp, 
   COUNTRY_CODES, 
-  getTelUrl 
+  getTelUrl,
+  WhatsAppOpenMode,
 } from '../utils/whatsapp';
 import { 
   MessageSquare, 
@@ -71,22 +75,22 @@ export const WhatsAppPreviewModal: React.FC<Props> = ({
     setTimeout(() => setCopied(false), 2000);
   };
 
-  // 1. Send pre-filled WhatsApp message
-  const handleSendMessage = () => {
+  const isMobile = isMobileDevice();
+
+  // 1. Send pre-filled WhatsApp message directly into the target chat
+  const handleSendMessage = (mode: WhatsAppOpenMode = 'auto') => {
     if (!cleanPhone) return;
-    const encoded = encodeURIComponent(customMessage);
-    const url = `https://wa.me/${cleanPhone}?text=${encoded}`;
-    window.open(url, '_blank', 'noopener,noreferrer');
+    const url = buildWhatsAppDirectUrl(cleanPhone, customMessage, mode);
+    openWhatsAppExternalUrl(url);
     onMessageSent?.();
     onClose();
   };
 
-  // 2. Open WhatsApp for Voice / Video Call
-  const handleWhatsAppCall = () => {
+  // 2. Open WhatsApp directly into the target chat for Voice / Video Call
+  const handleWhatsAppCall = (mode: WhatsAppOpenMode = 'auto') => {
     if (!cleanPhone) return;
-    // Direct chat link in WhatsApp allows 1-click call from top bar in app
-    const url = `https://wa.me/${cleanPhone}`;
-    window.open(url, '_blank', 'noopener,noreferrer');
+    const url = buildWhatsAppDirectUrl(cleanPhone, undefined, mode);
+    openWhatsAppExternalUrl(url);
     onClose();
   };
 
@@ -246,26 +250,41 @@ export const WhatsAppPreviewModal: React.FC<Props> = ({
             />
 
             <p className="text-[11px] text-slate-600 dark:text-slate-400">
-              * سيتم فتح تطبيق الواتساب مباشرة مع إدراج الرسالة والاسمين ورقم المشترك بمفتاح الدولة الدولي (+{selectedCountryCode}).
+              * {isMobile
+                ? `سيتم فتح تطبيق الواتساب مباشرة داخل محادثة الرقم (+${cleanPhone}) مع إدراج الرسالة.`
+                : `سيتم فتح محادثة واتساب ويب مباشرة مع الرقم (+${cleanPhone}) وإدراج الرسالة دون المرور بصفحة wa.me.`}
             </p>
 
-            <div className="pt-2 flex items-center justify-end gap-2.5">
+            <div className="pt-2 flex flex-wrap items-center justify-end gap-2">
               <button
                 type="button"
                 onClick={onClose}
-                className="px-4 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold transition-colors"
+                className="px-4 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold transition-colors cursor-pointer"
               >
                 إلغاء
               </button>
 
+              {!isMobile && (
+                <button
+                  type="button"
+                  onClick={() => handleSendMessage('app')}
+                  disabled={!isValidNumber}
+                  className="flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-white hover:bg-slate-100 dark:bg-slate-800 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 disabled:opacity-50 disabled:cursor-not-allowed text-slate-800 dark:text-slate-200 text-xs font-bold transition-colors cursor-pointer"
+                  title="فتح عبر تطبيق واتساب المثبت على الجهاز"
+                >
+                  <MessageSquare className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                  <span>فتح بالتطبيق</span>
+                </button>
+              )}
+
               <button
                 type="button"
-                onClick={handleSendMessage}
+                onClick={() => handleSendMessage('auto')}
                 disabled={!isValidNumber}
-                className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-bold transition-all shadow-lg shadow-emerald-500/20 dark:shadow-emerald-950/40"
+                className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-bold transition-all shadow-lg shadow-emerald-500/20 dark:shadow-emerald-950/40 cursor-pointer"
               >
                 <Send className="w-4 h-4" />
-                <span>إرسال الرسالة عبر الواتساب الآن</span>
+                <span>{isMobile ? 'إرسال الرسالة عبر الواتساب الآن' : 'فتح المحادثة في واتساب ويب'}</span>
                 <ExternalLink className="w-3.5 h-3.5 opacity-80" />
               </button>
             </div>
@@ -291,9 +310,9 @@ export const WhatsAppPreviewModal: React.FC<Props> = ({
               <div className="pt-2 flex flex-col sm:flex-row gap-2">
                 <button
                   type="button"
-                  onClick={handleWhatsAppCall}
+                  onClick={() => handleWhatsAppCall('auto')}
                   disabled={!isValidNumber}
-                  className="flex-1 flex items-center justify-center gap-2 py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:bg-emerald-700 disabled:opacity-50 text-white text-xs font-bold transition-all shadow-lg shadow-emerald-500/20 dark:shadow-emerald-950/40"
+                  className="flex-1 flex items-center justify-center gap-2 py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:bg-emerald-700 disabled:opacity-50 text-white text-xs font-bold transition-all shadow-lg shadow-emerald-500/20 dark:shadow-emerald-950/40 cursor-pointer"
                 >
                   <PhoneCall className="w-4 h-4" />
                   <span>فتح الواتساب والاتصال الصوتي</span>

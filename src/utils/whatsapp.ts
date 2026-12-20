@@ -50,20 +50,74 @@ export function normalizePhoneForWhatsApp(phone: string, preferredDialCode: stri
   }
 
   // 3. If it already starts with a valid country dialCode (e.g. 964, 966, 962, 971, etc.)
-  for (const c of COUNTRY_CODES) {
-    if (digits.startsWith(c.dialCode) && digits.length >= c.dialCode.length + 7) {
-      return digits;
+  //    Also strip any accidental leading '0' right after the country code (e.g. +964 0770... -> 964770...)
+  const sortedCodes = [...COUNTRY_CODES].sort((a, b) => b.dialCode.length - a.dialCode.length);
+  for (const c of sortedCodes) {
+    if (digits.startsWith(c.dialCode)) {
+      const rest = digits.slice(c.dialCode.length).replace(/^0+/, '');
+      if (rest.length >= 7) {
+        return `${c.dialCode}${rest}`;
+      }
     }
   }
 
   // 4. If it's a local number starting with '0' (e.g. 0770..., 050..., 010...)
-  if (digits.startsWith('0')) {
-    digits = digits.substring(1);
-  }
+  digits = digits.replace(/^0+/, '');
+  if (!digits) return '';
 
   // 5. Prepend preferred dial code without plus
   const cleanDial = preferredDialCode.replace(/[^0-9]/g, '') || '964';
   return `${cleanDial}${digits}`;
+}
+
+export type WhatsAppOpenMode = 'auto' | 'web' | 'app';
+
+export function isMobileDevice(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  return /Android|iPhone|iPad|iPod|IEMobile|Opera Mini/i.test(navigator.userAgent);
+}
+
+/**
+ * Builds a direct WhatsApp URL that lands immediately inside the target chat
+ * with the phone number and optional pre-filled message.
+ * - Desktop browsers ('web' / 'auto' on desktop): uses https://web.whatsapp.com/send?phone=...
+ *   so it bypasses the wa.me landing page which often drops the phone number.
+ * - Mobile devices ('app' / 'auto' on mobile): uses https://api.whatsapp.com/send?phone=...
+ *   so it opens the native WhatsApp app directly into the exact chat.
+ */
+export function buildWhatsAppDirectUrl(
+  cleanPhone: string,
+  text?: string,
+  mode: WhatsAppOpenMode = 'auto'
+): string {
+  const digits = (cleanPhone || '').replace(/[^0-9]/g, '');
+  const useWeb = mode === 'web' || (mode === 'auto' && !isMobileDevice());
+
+  const params = new URLSearchParams();
+  if (digits.length > 0) {
+    params.set('phone', digits);
+  }
+  if (text && text.length > 0) {
+    params.set('text', text);
+  }
+
+  const query = params.toString();
+  const base = useWeb ? 'https://web.whatsapp.com/send' : 'https://api.whatsapp.com/send';
+  return query ? `${base}?${query}` : useWeb ? 'https://web.whatsapp.com' : 'https://api.whatsapp.com/send';
+}
+
+/**
+ * Opens an external WhatsApp link via synthetic anchor click (more reliable than window.open inside iframes).
+ */
+export function openWhatsAppExternalUrl(url: string): void {
+  if (!url) return;
+  const link = document.createElement('a');
+  link.href = url;
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
 }
 
 export const DEFAULT_WHATSAPP_TEMPLATE =
@@ -155,7 +209,8 @@ export function getWhatsAppUrl(
   dialCode: string = '964',
   customTemplate?: string,
   taskNumber?: string,
-  taskStatusLabel?: string
+  taskStatusLabel?: string,
+  mode: WhatsAppOpenMode = 'auto'
 ): string {
   const cleanNumber = normalizePhoneForWhatsApp(phone, dialCode);
   const text = buildWhatsAppMessage(
@@ -167,23 +222,19 @@ export function getWhatsAppUrl(
     taskNumber,
     taskStatusLabel
   );
-  const encodedText = encodeURIComponent(text);
-
-  if (cleanNumber.length > 0) {
-    return `https://wa.me/${cleanNumber}?text=${encodedText}`;
-  }
-  return `https://wa.me/?text=${encodedText}`;
+  return buildWhatsAppDirectUrl(cleanNumber, text, mode);
 }
 
 /**
  * Generates the direct WhatsApp Call / Contact URL (opens chat directly for voice/video call)
  */
-export function getWhatsAppCallUrl(phone: string, dialCode: string = '964'): string {
+export function getWhatsAppCallUrl(
+  phone: string,
+  dialCode: string = '964',
+  mode: WhatsAppOpenMode = 'auto'
+): string {
   const cleanNumber = normalizePhoneForWhatsApp(phone, dialCode);
-  if (cleanNumber.length > 0) {
-    return `https://wa.me/${cleanNumber}`;
-  }
-  return `https://wa.me/`;
+  return buildWhatsAppDirectUrl(cleanNumber, undefined, mode);
 }
 
 /**

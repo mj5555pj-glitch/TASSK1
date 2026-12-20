@@ -18,7 +18,11 @@ import {
   getLocalDateKey,
   shiftDateKey,
 } from '../utils/activations';
-import { normalizePhoneForWhatsApp } from '../utils/whatsapp';
+import {
+  isMobileDevice,
+  normalizePhoneForWhatsApp,
+  openWhatsAppExternalUrl,
+} from '../utils/whatsapp';
 import {
   Zap,
   MessageSquare,
@@ -121,16 +125,9 @@ export const ActivationsPage: React.FC<Props> = ({
 
   const isManager = currentUser.role === 'manager';
 
+  const isMobile = isMobileDevice();
   // Trigger WhatsApp URL via synthetic anchor click (safe inside iframes)
-  const openWhatsAppLink = (url: string) => {
-    const link = document.createElement('a');
-    link.href = url;
-    link.target = '_blank';
-    link.rel = 'noopener noreferrer';
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-  };
+  const openWhatsAppLink = (url: string) => openWhatsAppExternalUrl(url);
 
   const applySmartPaste = (pastedText: string, replaceWholeNotes: boolean) => {
     const parsed = parsePastedActivationNotes(pastedText);
@@ -988,17 +985,44 @@ export const ActivationsPage: React.FC<Props> = ({
 
             <div className="flex flex-wrap items-center gap-2">
               {hasWhatsAppPhone ? (
-                <a
-                  href={lastActivated.whatsappUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={() => void onMarkWhatsAppSent(lastActivated.record.id)}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition-colors"
-                >
-                  <MessageSquare className="w-3.5 h-3.5" />
-                  <span>فتح واتساب وإرسال الرسالة (+{normalizedTargetPhone})</span>
-                  <ExternalLink className="w-3.5 h-3.5 opacity-80" />
-                </a>
+                <>
+                  <a
+                    href={lastActivated.whatsappUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => void onMarkWhatsAppSent(lastActivated.record.id)}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition-colors"
+                  >
+                    <MessageSquare className="w-3.5 h-3.5" />
+                    <span>
+                      {isMobile
+                        ? `فتح واتساب وإرسال الرسالة (+${normalizedTargetPhone})`
+                        : `فتح المحادثة في واتساب ويب (+${normalizedTargetPhone})`}
+                    </span>
+                    <ExternalLink className="w-3.5 h-3.5 opacity-80" />
+                  </a>
+                  {!isMobile && (
+                    <a
+                      href={getActivationWhatsAppUrl(
+                        activationSettings.whatsappPhone || '',
+                        {
+                          subscriberName: lastActivated.record.subscriberName,
+                          bg: lastActivated.record.bg,
+                          price: lastActivated.record.price,
+                        },
+                        '964',
+                        'app'
+                      )}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={() => void onMarkWhatsAppSent(lastActivated.record.id)}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-emerald-300 dark:border-emerald-500/40 text-emerald-700 dark:text-emerald-300 text-xs font-bold hover:bg-emerald-50 dark:hover:bg-emerald-500/10 transition-colors"
+                    >
+                      <Send className="w-3.5 h-3.5" />
+                      <span>فتح بالتطبيق</span>
+                    </a>
+                  )}
+                </>
               ) : (
                 onOpenWhatsAppSettings && (
                   <button

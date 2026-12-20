@@ -1,6 +1,10 @@
 import * as XLSX from 'xlsx';
 import { ActivationChannel, ActivationRecord } from '../types';
-import { normalizePhoneForWhatsApp } from './whatsapp';
+import {
+  buildWhatsAppDirectUrl,
+  normalizePhoneForWhatsApp,
+  WhatsAppOpenMode,
+} from './whatsapp';
 
 /**
  * Returns local calendar date key YYYY-MM-DD (so day-by-day grouping matches user's local day)
@@ -72,15 +76,12 @@ export function buildActivationWhatsAppMessage(record: {
 export function getActivationWhatsAppUrl(
   targetPhone: string,
   record: { subscriberName: string; bg: string; price: number },
-  dialCode: string = '964'
+  dialCode: string = '964',
+  mode: WhatsAppOpenMode = 'auto'
 ): string {
   const cleanNumber = normalizePhoneForWhatsApp(targetPhone, dialCode);
   const text = buildActivationWhatsAppMessage(record);
-  const encoded = encodeURIComponent(text);
-  if (cleanNumber.length > 0) {
-    return `https://wa.me/${cleanNumber}?text=${encoded}`;
-  }
-  return `https://wa.me/?text=${encoded}`;
+  return buildWhatsAppDirectUrl(cleanNumber, text, mode);
 }
 
 export function getChannelBadgeClasses(channel: ActivationChannel): string {
