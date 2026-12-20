@@ -70,7 +70,7 @@ export function normalizePhoneForWhatsApp(phone: string, preferredDialCode: stri
   return `${cleanDial}${digits}`;
 }
 
-export type WhatsAppOpenMode = 'auto' | 'web' | 'app';
+export type WhatsAppOpenMode = 'auto' | 'web' | 'app' | 'wa_me';
 
 export function isMobileDevice(): boolean {
   if (typeof navigator === 'undefined') return false;
@@ -80,10 +80,8 @@ export function isMobileDevice(): boolean {
 /**
  * Builds a direct WhatsApp URL that lands immediately inside the target chat
  * with the phone number and optional pre-filled message.
- * - Desktop browsers ('web' / 'auto' on desktop): uses https://web.whatsapp.com/send?phone=...
- *   so it bypasses the wa.me landing page which often drops the phone number.
- * - Mobile devices ('app' / 'auto' on mobile): uses https://api.whatsapp.com/send?phone=...
- *   so it opens the native WhatsApp app directly into the exact chat.
+ * Uses strict RFC-3986 encodeURIComponent (%20 for spaces, %0A for newlines — NEVER '+' from URLSearchParams)
+ * because WhatsApp Web's router drops parameters or renders '+' when given form-encoded query strings.
  */
 export function buildWhatsAppDirectUrl(
   cleanPhone: string,
@@ -91,19 +89,35 @@ export function buildWhatsAppDirectUrl(
   mode: WhatsAppOpenMode = 'auto'
 ): string {
   const digits = (cleanPhone || '').replace(/[^0-9]/g, '');
+  const encodedText = text && text.length > 0 ? encodeURIComponent(text) : '';
+
+  if (mode === 'wa_me') {
+    if (digits.length > 0) {
+      return encodedText
+        ? `https://wa.me/${digits}?text=${encodedText}`
+        : `https://wa.me/${digits}`;
+    }
+    return encodedText ? `https://wa.me/?text=${encodedText}` : 'https://wa.me/';
+  }
+
   const useWeb = mode === 'web' || (mode === 'auto' && !isMobileDevice());
-
-  const params = new URLSearchParams();
+  const parts: string[] = [];
   if (digits.length > 0) {
-    params.set('phone', digits);
+    parts.push(`phone=${digits}`);
   }
-  if (text && text.length > 0) {
-    params.set('text', text);
+  if (encodedText) {
+    parts.push(`text=${encodedText}`);
   }
+  parts.push('type=phone_number');
+  parts.push(useWeb ? 'app_absent=1' : 'app_absent=0');
 
-  const query = params.toString();
-  const base = useWeb ? 'https://web.whatsapp.com/send' : 'https://api.whatsapp.com/send';
-  return query ? `${base}?${query}` : useWeb ? 'https://web.whatsapp.com' : 'https://api.whatsapp.com/send';
+  const query = parts.join('&');
+  const base = useWeb ? 'https://web.whatsapp.com/send/' : 'https://api.whatsapp.com/send/';
+  return digits.length > 0 || encodedText
+    ? `${base}?${query}`
+    : useWeb
+      ? 'https://web.whatsapp.com/'
+      : 'https://api.whatsapp.com/send/';
 }
 
 /**

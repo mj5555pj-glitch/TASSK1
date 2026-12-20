@@ -523,16 +523,33 @@ export const ActivationsPage: React.FC<Props> = ({
                   </td>
                   <td className="py-2.5 px-3 whitespace-nowrap">
                     <div className="flex items-center justify-center gap-1">
-                      <a
-                        href={waUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        onClick={() => void onMarkWhatsAppSent(rec.id)}
-                        className="p-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-600 dark:bg-emerald-500/15 dark:hover:bg-emerald-600 text-emerald-700 dark:text-emerald-300 hover:text-white border border-emerald-200 dark:border-emerald-500/30 transition-colors"
-                        title="إرسال رسالة التفعيل عبر الواتساب"
-                      >
-                        <MessageSquare className="w-3.5 h-3.5" />
-                      </a>
+                      {hasWhatsAppPhone ? (
+                        <a
+                          href={waUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={() => void onMarkWhatsAppSent(rec.id)}
+                          className="p-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-600 dark:bg-emerald-500/15 dark:hover:bg-emerald-600 text-emerald-700 dark:text-emerald-300 hover:text-white border border-emerald-200 dark:border-emerald-500/30 transition-colors"
+                          title={`إرسال رسالة التفعيل عبر الواتساب (+${normalizedTargetPhone})`}
+                        >
+                          <MessageSquare className="w-3.5 h-3.5" />
+                        </a>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (onOpenWhatsAppSettings) {
+                              onOpenWhatsAppSettings();
+                            } else {
+                              setFormError('يرجى تحديد رقم واتساب التفعيلات من الإعدادات أولاً.');
+                            }
+                          }}
+                          className="p-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 dark:bg-amber-500/15 dark:hover:bg-amber-500/25 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-500/30 transition-colors cursor-pointer"
+                          title="يرجى تحديد رقم واتساب التفعيلات من الإعدادات أولاً"
+                        >
+                          <MessageSquare className="w-3.5 h-3.5" />
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => handleCopyText(msgText, rec.id)}
@@ -643,16 +660,33 @@ export const ActivationsPage: React.FC<Props> = ({
               )}
 
               <div className="flex items-center gap-1.5 pt-1">
-                <a
-                  href={waUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={() => void onMarkWhatsAppSent(rec.id)}
-                  className="flex-1 flex items-center justify-center gap-1.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition-colors"
-                >
-                  <MessageSquare className="w-3.5 h-3.5" />
-                  <span>إرسال واتساب</span>
-                </a>
+                {hasWhatsAppPhone ? (
+                  <a
+                    href={waUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => void onMarkWhatsAppSent(rec.id)}
+                    className="flex-1 flex items-center justify-center gap-1.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition-colors"
+                  >
+                    <MessageSquare className="w-3.5 h-3.5" />
+                    <span>إرسال واتساب</span>
+                  </a>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (onOpenWhatsAppSettings) {
+                        onOpenWhatsAppSettings();
+                      } else {
+                        setFormError('يرجى تحديد رقم واتساب التفعيلات من الإعدادات أولاً.');
+                      }
+                    }}
+                    className="flex-1 flex items-center justify-center gap-1.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold transition-colors cursor-pointer"
+                  >
+                    <Settings2 className="w-3.5 h-3.5" />
+                    <span>حدد رقم الواتساب</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => handleCopyText(msgText, rec.id)}
@@ -1001,6 +1035,39 @@ export const ActivationsPage: React.FC<Props> = ({
                     </span>
                     <ExternalLink className="w-3.5 h-3.5 opacity-80" />
                   </a>
+                  <a
+                    href={getActivationWhatsAppUrl(
+                      activationSettings.whatsappPhone || '',
+                      {
+                        subscriberName: lastActivated.record.subscriberName,
+                        bg: lastActivated.record.bg,
+                        price: lastActivated.record.price,
+                      },
+                      '964',
+                      'wa_me'
+                    )}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => void onMarkWhatsAppSent(lastActivated.record.id)}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
+                    title="رابط wa.me الرسمي"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                    <span dir="ltr">wa.me</span>
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => handleCopyText(`+${normalizedTargetPhone}`, 'last-phone')}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+                    title="نسخ الرقم للبحث داخل واتساب ويب"
+                  >
+                    {copiedId === 'last-phone' ? (
+                      <Check className="w-3.5 h-3.5 text-emerald-600" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5" />
+                    )}
+                    <span>{copiedId === 'last-phone' ? 'تم نسخ الرقم' : 'نسخ الرقم'}</span>
+                  </button>
                   {!isMobile && (
                     <a
                       href={getActivationWhatsAppUrl(
