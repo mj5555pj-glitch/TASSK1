@@ -15,7 +15,9 @@ import {
   QuizAttempt,
   QuizCategoryId,
   WeeklyWinnerRecord,
+  TechCardOrderKey,
 } from '../types';
+import { normalizeTechCardsOrder } from '../utils/cardOrder';
 import { 
   formatArabicDateTime, 
   formatDigitalTimer, 
@@ -58,6 +60,7 @@ import {
   ChevronUp,
   ChevronLeft,
   ArrowRight,
+  RotateCcw,
   Trophy,
   XCircle,
   Package,
@@ -118,6 +121,7 @@ interface Props {
   activeSubPage?: TechnicianSubPage;
   onSubPageChange?: (subPage: TechnicianSubPage) => void;
   weeklyWinners?: WeeklyWinnerRecord[];
+  techCardsOrder?: TechCardOrderKey[];
 }
 
 export const TechnicianView: React.FC<Props> = ({
@@ -145,6 +149,7 @@ export const TechnicianView: React.FC<Props> = ({
   activeSubPage,
   onSubPageChange,
   weeklyWinners = [],
+  techCardsOrder,
 }) => {
   const [internalSubPage, setInternalSubPage] = useState<TechnicianSubPage>('home');
   const currentSubPage: TechnicianSubPage = activeSubPage ?? internalSubPage;
@@ -754,99 +759,128 @@ export const TechnicianView: React.FC<Props> = ({
                 </div>
               </div>
 
-              {/* البطاقات الـ 7 القابلة للضغط — كل بطاقة توجه إلى صفحتها المخصصة */}
+              {/* البطاقات الـ 7 القابلة للضغط — كل بطاقة توجه إلى صفحتها المخصصة حسب الترتيب المحفوظ */}
               <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-1.5 sm:gap-2 w-full lg:w-auto">
-                <button
-                  type="button"
-                  onClick={() => navigateToSubPage('broadcast')}
-                  className="p-2.5 sm:px-2.5 sm:py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100/90 dark:bg-emerald-500/10 dark:hover:bg-emerald-500/20 border border-emerald-200 dark:border-emerald-500/30 text-center sm:text-right transition-all cursor-pointer hover:shadow-sm active:scale-[0.98]"
-                >
-                  <div className="text-[10px] sm:text-[11px] text-emerald-800 dark:text-emerald-300 font-bold flex items-center justify-center sm:justify-start gap-1">
-                    <Users className="w-3 h-3 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                    <span>مرسلة للكل</span>
-                  </div>
-                  <div className="text-base sm:text-lg font-black text-emerald-700 dark:text-emerald-400 tabular-nums mt-0.5">
-                    {broadcastTasks.length} متاحة
-                  </div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => navigateToSubPage('pending')}
-                  className="p-2.5 sm:px-2.5 sm:py-2 rounded-xl bg-amber-50 hover:bg-amber-100/90 dark:bg-amber-500/10 dark:hover:bg-amber-500/20 border border-amber-200 dark:border-amber-500/25 text-center sm:text-right transition-all cursor-pointer hover:shadow-sm active:scale-[0.98]"
-                >
-                  <div className="text-[10px] sm:text-[11px] text-amber-800 dark:text-amber-300 font-medium">
-                    بانتظار قبولي
-                  </div>
-                  <div className="text-base sm:text-lg font-black text-amber-700 dark:text-amber-400 tabular-nums mt-0.5">
-                    {directPendingTasks.length} طلب
-                  </div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => navigateToSubPage('in_progress')}
-                  className="p-2.5 sm:px-2.5 sm:py-2 rounded-xl bg-blue-50 hover:bg-blue-100/90 dark:bg-blue-500/10 dark:hover:bg-blue-500/20 border border-blue-200 dark:border-blue-500/25 text-center sm:text-right transition-all cursor-pointer hover:shadow-sm active:scale-[0.98]"
-                >
-                  <div className="text-[10px] sm:text-[11px] text-blue-800 dark:text-blue-300 font-medium">
-                    قيد التنفيذ
-                  </div>
-                  <div className="text-base sm:text-lg font-black text-blue-700 dark:text-blue-400 tabular-nums mt-0.5">
-                    {inProgressTasks.length} مهمة
-                  </div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => navigateToSubPage('paused')}
-                  className="p-2.5 sm:px-2.5 sm:py-2 rounded-xl bg-yellow-50 hover:bg-yellow-100/90 dark:bg-yellow-500/10 dark:hover:bg-yellow-500/20 border border-yellow-300 dark:border-yellow-500/30 text-center sm:text-right transition-all cursor-pointer hover:shadow-sm active:scale-[0.98]"
-                >
-                  <div className="text-[10px] sm:text-[11px] text-yellow-800 dark:text-yellow-300 font-medium">
-                    متوقفة مؤقتاً
-                  </div>
-                  <div className="text-base sm:text-lg font-black text-yellow-700 dark:text-yellow-400 tabular-nums mt-0.5">
-                    {pausedTasks.length} مهمة
-                  </div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => navigateToSubPage('suspended')}
-                  className="p-2.5 sm:px-2.5 sm:py-2 rounded-xl bg-orange-50 hover:bg-orange-100/90 dark:bg-orange-500/10 dark:hover:bg-orange-500/20 border border-orange-200 dark:border-orange-500/30 text-center sm:text-right transition-all cursor-pointer hover:shadow-sm active:scale-[0.98]"
-                >
-                  <div className="text-[10px] sm:text-[11px] text-orange-800 dark:text-orange-300 font-medium">
-                    المهام المعلقة
-                  </div>
-                  <div className="text-base sm:text-lg font-black text-orange-700 dark:text-orange-400 tabular-nums mt-0.5">
-                    {suspendedTasks.length} مهمة
-                  </div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => navigateToSubPage('rejected')}
-                  className="p-2.5 sm:px-2.5 sm:py-2 rounded-xl bg-rose-50 hover:bg-rose-100/90 dark:bg-rose-500/10 dark:hover:bg-rose-500/20 border border-rose-200 dark:border-rose-500/30 text-center sm:text-right transition-all cursor-pointer hover:shadow-sm active:scale-[0.98]"
-                >
-                  <div className="text-[10px] sm:text-[11px] text-rose-800 dark:text-rose-300 font-medium">
-                    المغلقة
-                  </div>
-                  <div className="text-base sm:text-lg font-black text-rose-700 dark:text-rose-400 tabular-nums mt-0.5">
-                    {rejectedTasks.length} مغلقة
-                  </div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => navigateToSubPage('completed')}
-                  className="col-span-2 sm:col-span-1 p-2.5 sm:px-2.5 sm:py-2 rounded-xl bg-teal-50 hover:bg-teal-100/90 dark:bg-teal-500/10 dark:hover:bg-teal-500/20 border border-teal-200 dark:border-teal-500/25 text-center sm:text-right transition-all cursor-pointer hover:shadow-sm active:scale-[0.98]"
-                >
-                  <div className="text-[10px] sm:text-[11px] text-teal-800 dark:text-teal-300 font-medium">
-                    المنجزة
-                  </div>
-                  <div className="text-base sm:text-lg font-black text-teal-700 dark:text-teal-400 tabular-nums mt-0.5">
-                    {completedTasks.length} مهمة
-                  </div>
-                </button>
+                {normalizeTechCardsOrder(techCardsOrder).map((key, idx, arr) => {
+                  const spanClass = idx === arr.length - 1 ? 'col-span-2 sm:col-span-1 ' : '';
+                  switch (key) {
+                    case 'broadcast':
+                      return (
+                        <button
+                          key={key}
+                          type="button"
+                          onClick={() => navigateToSubPage('broadcast')}
+                          className={`${spanClass}p-2.5 sm:px-2.5 sm:py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100/90 dark:bg-emerald-500/10 dark:hover:bg-emerald-500/20 border border-emerald-200 dark:border-emerald-500/30 text-center sm:text-right transition-all cursor-pointer hover:shadow-sm active:scale-[0.98]`}
+                        >
+                          <div className="text-[10px] sm:text-[11px] text-emerald-800 dark:text-emerald-300 font-bold flex items-center justify-center sm:justify-start gap-1">
+                            <Users className="w-3 h-3 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                            <span>مرسلة للكل</span>
+                          </div>
+                          <div className="text-base sm:text-lg font-black text-emerald-700 dark:text-emerald-400 tabular-nums mt-0.5">
+                            {broadcastTasks.length} متاحة
+                          </div>
+                        </button>
+                      );
+                    case 'pending':
+                      return (
+                        <button
+                          key={key}
+                          type="button"
+                          onClick={() => navigateToSubPage('pending')}
+                          className={`${spanClass}p-2.5 sm:px-2.5 sm:py-2 rounded-xl bg-amber-50 hover:bg-amber-100/90 dark:bg-amber-500/10 dark:hover:bg-amber-500/20 border border-amber-200 dark:border-amber-500/25 text-center sm:text-right transition-all cursor-pointer hover:shadow-sm active:scale-[0.98]`}
+                        >
+                          <div className="text-[10px] sm:text-[11px] text-amber-800 dark:text-amber-300 font-medium">
+                            بانتظار قبولي
+                          </div>
+                          <div className="text-base sm:text-lg font-black text-amber-700 dark:text-amber-400 tabular-nums mt-0.5">
+                            {directPendingTasks.length} طلب
+                          </div>
+                        </button>
+                      );
+                    case 'in_progress':
+                      return (
+                        <button
+                          key={key}
+                          type="button"
+                          onClick={() => navigateToSubPage('in_progress')}
+                          className={`${spanClass}p-2.5 sm:px-2.5 sm:py-2 rounded-xl bg-blue-50 hover:bg-blue-100/90 dark:bg-blue-500/10 dark:hover:bg-blue-500/20 border border-blue-200 dark:border-blue-500/25 text-center sm:text-right transition-all cursor-pointer hover:shadow-sm active:scale-[0.98]`}
+                        >
+                          <div className="text-[10px] sm:text-[11px] text-blue-800 dark:text-blue-300 font-medium">
+                            قيد التنفيذ
+                          </div>
+                          <div className="text-base sm:text-lg font-black text-blue-700 dark:text-blue-400 tabular-nums mt-0.5">
+                            {inProgressTasks.length} مهمة
+                          </div>
+                        </button>
+                      );
+                    case 'paused':
+                      return (
+                        <button
+                          key={key}
+                          type="button"
+                          onClick={() => navigateToSubPage('paused')}
+                          className={`${spanClass}p-2.5 sm:px-2.5 sm:py-2 rounded-xl bg-yellow-50 hover:bg-yellow-100/90 dark:bg-yellow-500/10 dark:hover:bg-yellow-500/20 border border-yellow-300 dark:border-yellow-500/30 text-center sm:text-right transition-all cursor-pointer hover:shadow-sm active:scale-[0.98]`}
+                        >
+                          <div className="text-[10px] sm:text-[11px] text-yellow-800 dark:text-yellow-300 font-medium">
+                            متوقفة مؤقتاً
+                          </div>
+                          <div className="text-base sm:text-lg font-black text-yellow-700 dark:text-yellow-400 tabular-nums mt-0.5">
+                            {pausedTasks.length} مهمة
+                          </div>
+                        </button>
+                      );
+                    case 'suspended':
+                      return (
+                        <button
+                          key={key}
+                          type="button"
+                          onClick={() => navigateToSubPage('suspended')}
+                          className={`${spanClass}p-2.5 sm:px-2.5 sm:py-2 rounded-xl bg-orange-50 hover:bg-orange-100/90 dark:bg-orange-500/10 dark:hover:bg-orange-500/20 border border-orange-200 dark:border-orange-500/30 text-center sm:text-right transition-all cursor-pointer hover:shadow-sm active:scale-[0.98]`}
+                        >
+                          <div className="text-[10px] sm:text-[11px] text-orange-800 dark:text-orange-300 font-medium">
+                            المهام المعلقة
+                          </div>
+                          <div className="text-base sm:text-lg font-black text-orange-700 dark:text-orange-400 tabular-nums mt-0.5">
+                            {suspendedTasks.length} مهمة
+                          </div>
+                        </button>
+                      );
+                    case 'rejected':
+                      return (
+                        <button
+                          key={key}
+                          type="button"
+                          onClick={() => navigateToSubPage('rejected')}
+                          className={`${spanClass}p-2.5 sm:px-2.5 sm:py-2 rounded-xl bg-rose-50 hover:bg-rose-100/90 dark:bg-rose-500/10 dark:hover:bg-rose-500/20 border border-rose-200 dark:border-rose-500/30 text-center sm:text-right transition-all cursor-pointer hover:shadow-sm active:scale-[0.98]`}
+                        >
+                          <div className="text-[10px] sm:text-[11px] text-rose-800 dark:text-rose-300 font-medium">
+                            المغلقة
+                          </div>
+                          <div className="text-base sm:text-lg font-black text-rose-700 dark:text-rose-400 tabular-nums mt-0.5">
+                            {rejectedTasks.length} مغلقة
+                          </div>
+                        </button>
+                      );
+                    case 'completed':
+                      return (
+                        <button
+                          key={key}
+                          type="button"
+                          onClick={() => navigateToSubPage('completed')}
+                          className={`${spanClass}p-2.5 sm:px-2.5 sm:py-2 rounded-xl bg-teal-50 hover:bg-teal-100/90 dark:bg-teal-500/10 dark:hover:bg-teal-500/20 border border-teal-200 dark:border-teal-500/25 text-center sm:text-right transition-all cursor-pointer hover:shadow-sm active:scale-[0.98]`}
+                        >
+                          <div className="text-[10px] sm:text-[11px] text-teal-800 dark:text-teal-300 font-medium">
+                            المنجزة
+                          </div>
+                          <div className="text-base sm:text-lg font-black text-teal-700 dark:text-teal-400 tabular-nums mt-0.5">
+                            {completedTasks.length} مهمة
+                          </div>
+                        </button>
+                      );
+                    default:
+                      return null;
+                  }
+                })}
               </div>
             </div>
           </div>
@@ -1610,10 +1644,18 @@ export const TechnicianView: React.FC<Props> = ({
                       </span>
                     )}
                     {isInProgress && (
-                      <span className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-blue-50 dark:bg-blue-500/10 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-500/20 flex items-center gap-1.5">
-                        <span className="w-2 h-2 rounded-full bg-blue-500 dark:bg-blue-400 animate-pulse" />
-                        <span>قيد التنفيذ بالموقع</span>
-                      </span>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {task.returnedByFollowUp && (
+                          <span className="px-2.5 py-1 rounded-lg text-[11px] font-black bg-rose-50 dark:bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-300 dark:border-rose-500/40 flex items-center gap-1">
+                            <RotateCcw className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400" />
+                            <span>مُعادة من قسم المتابعة</span>
+                          </span>
+                        )}
+                        <span className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-blue-50 dark:bg-blue-500/10 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-500/20 flex items-center gap-1.5">
+                          <span className="w-2 h-2 rounded-full bg-blue-500 dark:bg-blue-400 animate-pulse" />
+                          <span>قيد التنفيذ بالموقع</span>
+                        </span>
+                      </div>
                     )}
                     {isPaused && (
                       <span className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-yellow-50 dark:bg-yellow-500/15 text-yellow-800 dark:text-yellow-300 border border-yellow-300 dark:border-yellow-500/30 flex items-center gap-1.5">
@@ -1876,10 +1918,53 @@ export const TechnicianView: React.FC<Props> = ({
                     </div>
                   )}
 
+                  {/* تنبيه إعادة المهمة من قسم المتابعة مع الملاحظات السابقة */}
+                  {(task.returnedByFollowUp || (task.followUpRejectionHistory && task.followUpRejectionHistory.length > 0)) && (() => {
+                    const history = task.followUpRejectionHistory || [];
+                    const latestRejection = history.length > 0 ? history[history.length - 1] : null;
+                    const firstNote =
+                      latestRejection?.previousCompletionNotes?.trim() || task.completionNotes?.trim() || '';
+                    return (
+                      <div className="mt-2 p-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-300 dark:border-rose-500/40 text-xs space-y-1.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-black text-rose-800 dark:text-rose-300 flex items-center gap-1.5">
+                            <RotateCcw className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400 shrink-0" />
+                            <span>
+                              {task.returnedByFollowUp
+                                ? 'مُعادة من قسم المتابعة للاستكمال'
+                                : `ملاحظة رفض سابقة من المتابعة (${history.length})`}
+                            </span>
+                          </span>
+                          {(latestRejection?.rejectedAt || task.followUpReviewedAt) && (
+                            <span className="text-[10px] text-rose-700 dark:text-rose-300/80">
+                              {formatArabicDateTime(latestRejection?.rejectedAt || task.followUpReviewedAt || null)}
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-rose-900 dark:text-rose-200">
+                          <span className="font-bold">
+                            سبب رفض المتابعة ({latestRejection?.rejectedBy || task.followUpReviewedBy || 'قسم المتابعة'}):{' '}
+                          </span>
+                          {latestRejection?.followUpNote || task.followUpNote || 'تم رفض المهمة وإعادتها للمراجعة'}
+                        </div>
+                        {firstNote && (
+                          <div className="pt-1.5 border-t border-rose-200/80 dark:border-rose-500/25 text-emerald-900 dark:text-emerald-200">
+                            <span className="font-bold">ملاحظتك الأولى المحفوظة: </span>
+                            {firstNote}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
+
                   {/* ملاحظات الإنجاز إن وجدت */}
-                  {task.completionNotes && (
+                  {task.completionNotes && !task.returnedByFollowUp && (
                     <div className="mt-2 p-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-900/40 text-xs">
-                      <span className="font-semibold text-emerald-700 dark:text-emerald-400 block mb-0.5">ملاحظات الإنجاز:</span>
+                      <span className="font-semibold text-emerald-700 dark:text-emerald-400 block mb-0.5">
+                        {task.followUpRejectionHistory && task.followUpRejectionHistory.length > 0
+                          ? 'ملاحظة الإنجاز الجديدة:'
+                          : 'ملاحظات الإنجاز:'}
+                      </span>
                       <span className="text-slate-700 dark:text-slate-300">{task.completionNotes}</span>
                     </div>
                   )}
@@ -2147,13 +2232,19 @@ export const TechnicianView: React.FC<Props> = ({
                       {completingTaskId === task.id ? (
                         <div className="space-y-2 p-3 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl">
                           <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                            ملاحظة إنجاز الصيانة (اختياري):
+                            {task.returnedByFollowUp
+                              ? 'ملاحظة الإنجاز الجديدة بعد التعديل (تُحفظ الملاحظة الأولى تلقائياً):'
+                              : 'ملاحظة إنجاز الصيانة (اختياري):'}
                           </label>
                           <textarea
                             value={completionNotes}
                             onChange={(e) => setCompletionNotes(e.target.value)}
                             rows={2}
-                            placeholder="مثال: تم فحص الإشارة وضبط الراوتر والتأكد من السرعة..."
+                            placeholder={
+                              task.returnedByFollowUp
+                                ? 'اكتب ما تم إصلاحه رداً على ملاحظة قسم المتابعة...'
+                                : 'مثال: تم فحص الإشارة وضبط الراوتر والتأكد من السرعة...'
+                            }
                             className="w-full p-2 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-xs text-slate-900 dark:text-slate-200 focus:outline-none focus:border-blue-500"
                           />
                           <div className="flex items-center gap-2">

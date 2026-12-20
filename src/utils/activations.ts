@@ -1,0 +1,182 @@
+import * as XLSX from 'xlsx';
+import { ActivationChannel, ActivationRecord } from '../types';
+import { normalizePhoneForWhatsApp } from './whatsapp';
+
+/**
+ * Returns local calendar date key YYYY-MM-DD (so day-by-day grouping matches user's local day)
+ */
+export function getLocalDateKey(input?: Date | string): string {
+  const date = input ? (input instanceof Date ? input : new Date(input)) : new Date();
+  if (Number.isNaN(date.getTime())) {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  }
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function shiftDateKey(dateKey: string, deltaDays: number): string {
+  const [y, m, d] = dateKey.split('-').map(Number);
+  const date = new Date(y, (m || 1) - 1, d || 1);
+  date.setDate(date.getDate() + deltaDays);
+  return getLocalDateKey(date);
+}
+
+export function formatArabicDayHeading(dateKey: string): string {
+  const todayKey = getLocalDateKey(new Date());
+  const yesterdayKey = shiftDateKey(todayKey, -1);
+
+  const [y, m, d] = dateKey.split('-').map(Number);
+  const date = new Date(y, (m || 1) - 1, d || 1);
+  const formatted = new Intl.DateTimeFormat('ar-IQ', {
+    weekday: 'long',
+    year: 'numeric',
+    month: 'long',
+    day: 'numeric',
+  }).format(date);
+
+  if (dateKey === todayKey) return `اليوم — ${formatted}`;
+  if (dateKey === yesterdayKey) return `أمس — ${formatted}`;
+  return formatted;
+}
+
+export function formatTimeOnlyArabic(isoString?: string): string {
+  if (!isoString) return '—';
+  const date = new Date(isoString);
+  if (Number.isNaN(date.getTime())) return '—';
+  return new Intl.DateTimeFormat('ar-IQ', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true,
+  }).format(date);
+}
+
+/**
+ * Builds the strict minimal WhatsApp message for activation containing ONLY:
+ * Name, BG, and Price.
+ */
+export function buildActivationWhatsAppMessage(record: {
+  subscriberName: string;
+  bg: string;
+  price: number;
+}): string {
+  return (
+    `الاسم: ${record.subscriberName.trim()}\n` +
+    `BG: ${record.bg.trim()}\n` +
+    `السعر: ${record.price}`
+  );
+}
+
+export function getActivationWhatsAppUrl(
+  targetPhone: string,
+  record: { subscriberName: string; bg: string; price: number },
+  dialCode: string = '964'
+): string {
+  const cleanNumber = normalizePhoneForWhatsApp(targetPhone, dialCode);
+  const text = buildActivationWhatsAppMessage(record);
+  const encoded = encodeURIComponent(text);
+  if (cleanNumber.length > 0) {
+    return `https://wa.me/${cleanNumber}?text=${encoded}`;
+  }
+  return `https://wa.me/?text=${encoded}`;
+}
+
+export function getChannelBadgeClasses(channel: ActivationChannel): string {
+  switch (channel) {
+    case 'الشوب':
+      return 'bg-blue-50 dark:bg-blue-500/15 text-blue-700 dark:text-blue-300 border-blue-200 dark:border-blue-500/30';
+    case 'دلفري':
+      return 'bg-amber-50 dark:bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-200 dark:border-amber-500/30';
+    case 'منفذ اسواق حمودي':
+      return 'bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-500/30';
+    case 'منفذ اسواق الخير':
+      return 'bg-teal-50 dark:bg-teal-500/15 text-teal-700 dark:text-teal-300 border-teal-200 dark:border-teal-500/30';
+    case 'منفذ اسواق ابو نورس':
+      return 'bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-500/30';
+    case 'منفذ مكتبه شغف':
+      return 'bg-purple-50 dark:bg-purple-500/15 text-purple-700 dark:text-purple-300 border-purple-200 dark:border-purple-500/30';
+    default:
+      return 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700';
+  }
+}
+
+/**
+ * Exports activation records to a genuine RTL Excel (.xlsx) workbook with a totals row.
+ */
+export function exportActivationsToExcel(
+  records: ActivationRecord[],
+  sheetTitle: string,
+  fileName: string
+): void {
+  const headers = [
+    'ت',
+    'التاريخ',
+    'الوقت',
+    'اسم المشترك',
+    'BG',
+    'السعر',
+    'التفعيل عن طريق',
+    'الفني المستلم للمبلغ',
+    'رقم الوصل',
+    'الملاحظات',
+    'سُجّل بواسطة',
+  ];
+
+  const rows = records.map((rec, idx) => [
+    idx + 1,
+    rec.dateKey,
+    formatTimeOnlyArabic(rec.createdAt),
+    rec.subscriberName,
+    rec.bg,
+    Number(rec.price) || 0,
+    rec.channel,
+    rec.channel === 'دلفري' ? rec.deliveryTechnicianName || '—' : '—',
+    rec.receiptNumber || '—',
+    rec.notes || '',
+    rec.createdByName || '',
+  ]);
+
+  const totalPrice = records.reduce((sum, rec) => sum + (Number(rec.price) || 0), 0);
+  const summaryRow = [
+    '',
+    'الإجمالي',
+    '',
+    `${records.length} تفعيل`,
+    '',
+    totalPrice,
+    '',
+    '',
+    '',
+    '',
+    '',
+  ];
+
+  const aoa = [headers, ...rows, summaryRow];
+  const ws = XLSX.utils.aoa_to_sheet(aoa);
+
+  ws['!cols'] = [
+    { wch: 6 },
+    { wch: 13 },
+    { wch: 12 },
+    { wch: 24 },
+    { wch: 22 },
+    { wch: 10 },
+    { wch: 20 },
+    { wch: 20 },
+    { wch: 14 },
+    { wch: 28 },
+    { wch: 18 },
+  ];
+
+  ws['!views'] = [{ rightToLeft: true }];
+
+  const wb = XLSX.utils.book_new();
+  wb.Workbook = { Views: [{ RTL: true }] };
+  const safeSheetName = sheetTitle.replace(/[\\/?*[\]:]/g, '-').slice(0, 31) || 'التفعيلات';
+  XLSX.utils.book_append_sheet(wb, ws, safeSheetName);
+
+  const finalName = fileName.endsWith('.xlsx') ? fileName : `${fileName}.xlsx`;
+  XLSX.writeFile(wb, finalName);
+}

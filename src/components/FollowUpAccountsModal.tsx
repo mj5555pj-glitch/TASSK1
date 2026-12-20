@@ -1,5 +1,12 @@
 import React, { useState } from 'react';
-import { User } from '../types';
+import { SupervisorPermissions, User } from '../types';
+import {
+  DEFAULT_FOLLOW_UP_PERMISSIONS,
+  FOLLOW_UP_EXTENDED_PERMISSIONS,
+  FULL_MANAGER_PERMISSIONS,
+  SUPERVISOR_PERMISSION_ITEMS,
+  getEffectivePermissions,
+} from '../utils/permissions';
 import {
   ClipboardCheck,
   UserPlus,
@@ -11,6 +18,9 @@ import {
   Check,
   Eye,
   EyeOff,
+  Sliders,
+  CheckSquare,
+  Square,
 } from 'lucide-react';
 
 interface Props {
@@ -41,6 +51,9 @@ export const FollowUpAccountsModal: React.FC<Props> = ({
   const [password, setPassword] = useState('');
   const [phone, setPhone] = useState('');
   const [specialty, setSpecialty] = useState('قسم المتابعة والتصديق');
+  const [permissions, setPermissions] = useState<SupervisorPermissions>({
+    ...DEFAULT_FOLLOW_UP_PERMISSIONS,
+  });
 
   const togglePasswordVisibility = (id: string) => {
     setShowPasswords((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -54,6 +67,7 @@ export const FollowUpAccountsModal: React.FC<Props> = ({
     setPassword('');
     setPhone('');
     setSpecialty('قسم المتابعة والتصديق');
+    setPermissions({ ...DEFAULT_FOLLOW_UP_PERMISSIONS });
     setError(null);
   };
 
@@ -65,6 +79,7 @@ export const FollowUpAccountsModal: React.FC<Props> = ({
     setPassword(user.password || '');
     setPhone(user.phone === '—' ? '' : user.phone || '');
     setSpecialty(user.specialty || 'قسم المتابعة والتصديق');
+    setPermissions(getEffectivePermissions(user));
     setError(null);
   };
 
@@ -72,6 +87,35 @@ export const FollowUpAccountsModal: React.FC<Props> = ({
     setIsCreating(false);
     setEditingUser(null);
     setError(null);
+  };
+
+  const togglePermission = (key: keyof SupervisorPermissions) => {
+    setPermissions((prev) => ({
+      ...prev,
+      [key]: !prev[key],
+    }));
+  };
+
+  const applyPreset = (preset: SupervisorPermissions) => {
+    setPermissions({ ...preset });
+  };
+
+  const clearAllPermissions = () => {
+    setPermissions({
+      canDispatchTasks: false,
+      canUseTaskBoard: false,
+      canMonitorTasks: false,
+      canViewEvaluation: false,
+      canAccessWarehouse: false,
+      canViewArchive: false,
+      canManageTechnicians: false,
+      canManageDeductions: false,
+      canEditWhatsAppTemplate: false,
+      canSettleDebts: false,
+      canViewLocations: false,
+      canViewFollowUp: false,
+      canViewActivations: false,
+    });
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -109,6 +153,7 @@ export const FollowUpAccountsModal: React.FC<Props> = ({
       specialty: specialty.trim() || 'قسم المتابعة والتصديق',
       role: 'follow_up',
       status: editingUser ? editingUser.status : 'available',
+      permissions: { ...permissions },
     };
 
     try {
@@ -116,7 +161,7 @@ export const FollowUpAccountsModal: React.FC<Props> = ({
       await onSaveUser(userToSave);
       setSuccessToast(
         editingUser
-          ? `تم تحديث حساب (${userToSave.fullName}) بنجاح!`
+          ? `تم تحديث حساب وصلاحيات (${userToSave.fullName}) بنجاح!`
           : `تم إنشاء حساب قسم المتابعة (${userToSave.fullName}) بنجاح!`
       );
       setTimeout(() => setSuccessToast(null), 3500);
@@ -145,10 +190,13 @@ export const FollowUpAccountsModal: React.FC<Props> = ({
     }
   };
 
+  const pagePermissions = SUPERVISOR_PERMISSION_ITEMS.filter((p) => p.category === 'pages');
+  const adminPermissions = SUPERVISOR_PERMISSION_ITEMS.filter((p) => p.category === 'admin');
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4 bg-slate-900/50 dark:bg-slate-950/85 backdrop-blur-md">
       <div
-        className="relative w-full max-w-[calc(100vw-1.25rem)] sm:max-w-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl sm:rounded-3xl shadow-2xl p-4 sm:p-7 text-slate-900 dark:text-slate-100 max-h-[92vh] overflow-y-auto animate-in fade-in zoom-in-95 duration-200"
+        className="relative w-full max-w-[calc(100vw-1.25rem)] sm:max-w-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl sm:rounded-3xl shadow-2xl p-4 sm:p-8 text-slate-900 dark:text-slate-100 max-h-[92vh] overflow-y-auto animate-in fade-in zoom-in-95 duration-200"
         dir="rtl"
       >
         {/* Header */}
@@ -159,10 +207,10 @@ export const FollowUpAccountsModal: React.FC<Props> = ({
             </div>
             <div className="min-w-0">
               <h2 className="text-base sm:text-xl font-bold text-slate-900 dark:text-white truncate">
-                حسابات قسم المتابعة
+                حسابات وصلاحيات قسم المتابعة
               </h2>
               <p className="text-[11px] sm:text-xs text-slate-600 dark:text-slate-400 truncate">
-                إنشاء حساب قسم المتابعة لمراجعة وتصديق المهام وإرسال رسائل الواتساب للمشتركين
+                إنشاء حساب قسم المتابعة والتحكم الكامل بصلاحيات الصفحات والإعدادات والذمم
               </p>
             </div>
           </div>
@@ -170,7 +218,7 @@ export const FollowUpAccountsModal: React.FC<Props> = ({
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 sm:p-2 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors shrink-0"
+            className="p-1.5 sm:p-2 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors shrink-0 cursor-pointer"
             title="إغلاق"
           >
             <X className="w-5 h-5" />
@@ -187,12 +235,14 @@ export const FollowUpAccountsModal: React.FC<Props> = ({
 
         {/* Create / Edit Form */}
         {isCreating || editingUser ? (
-          <div className="mt-5 p-4 sm:p-5 bg-slate-50 dark:bg-slate-950 border border-sky-200 dark:border-sky-500/30 rounded-2xl space-y-4 animate-in fade-in">
-            <div className="flex items-center justify-between pb-2.5 border-b border-slate-200 dark:border-slate-800">
+          <div className="mt-5 p-4 sm:p-6 bg-slate-50 dark:bg-slate-950 border border-sky-200 dark:border-sky-500/30 rounded-2xl shadow-lg space-y-5 animate-in fade-in">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-slate-800">
               <h3 className="text-sm font-bold text-sky-700 dark:text-sky-300 flex items-center gap-2">
                 <ClipboardCheck className="w-4 h-4" />
                 <span>
-                  {editingUser ? `تعديل حساب: ${editingUser.fullName}` : 'إضافة حساب قسم المتابعة'}
+                  {editingUser
+                    ? `تعديل حساب وصلاحيات: ${editingUser.fullName}`
+                    : 'إضافة حساب قسم المتابعة'}
                 </span>
               </h3>
               <button
@@ -210,7 +260,7 @@ export const FollowUpAccountsModal: React.FC<Props> = ({
               </div>
             )}
 
-            <form onSubmit={handleSubmit} className="space-y-4">
+            <form onSubmit={handleSubmit} className="space-y-5">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
@@ -281,8 +331,119 @@ export const FollowUpAccountsModal: React.FC<Props> = ({
                 />
               </div>
 
-              <div className="p-3 rounded-xl bg-sky-50/70 dark:bg-sky-950/30 border border-sky-200 dark:border-sky-500/25 text-[11px] text-sky-900 dark:text-sky-200 leading-relaxed">
-                عند تسجيل الدخول بهذا الحساب ستظهر له صفحة <strong>قسم المتابعة</strong> فقط، وتُعرض فيها المهام المكتملة أو أي مهمة اتخذ الفني إجراءً عليها لمراجعتها وتصديقها وإرسال رسالة واتساب المتابعة للمشترك.
+              {/* Granular Permissions Control Panel */}
+              <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-slate-100 dark:border-slate-800">
+                  <div className="flex items-center gap-2">
+                    <Sliders className="w-4 h-4 text-sky-600 dark:text-sky-400" />
+                    <span className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white">
+                      تحديد صلاحيات قسم المتابعة
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={() => applyPreset(FULL_MANAGER_PERMISSIONS)}
+                      className="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[11px] font-bold border border-emerald-200 dark:border-emerald-500/30 cursor-pointer"
+                    >
+                      تحديد الكل
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => applyPreset(FOLLOW_UP_EXTENDED_PERMISSIONS)}
+                      className="px-2.5 py-1 rounded-lg bg-sky-50 hover:bg-sky-100 dark:bg-sky-500/15 text-sky-700 dark:text-sky-300 text-[11px] font-bold border border-sky-200 dark:border-sky-500/30 cursor-pointer"
+                    >
+                      التصديق والمتابعة والأرشيف
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => applyPreset(DEFAULT_FOLLOW_UP_PERMISSIONS)}
+                      className="px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 text-[11px] font-bold border border-indigo-200 dark:border-indigo-500/30 cursor-pointer"
+                    >
+                      قسم المتابعة فقط
+                    </button>
+                    <button
+                      type="button"
+                      onClick={clearAllPermissions}
+                      className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[11px] font-bold border border-slate-200 dark:border-slate-700 cursor-pointer"
+                    >
+                      إلغاء الكل
+                    </button>
+                  </div>
+                </div>
+
+                {/* Pages Permissions */}
+                <div className="space-y-2">
+                  <div className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
+                    صلاحيات الوصول إلى الصفحات:
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {pagePermissions.map((item) => {
+                      const active = !!permissions[item.key];
+                      return (
+                        <button
+                          key={item.key}
+                          type="button"
+                          onClick={() => togglePermission(item.key)}
+                          className={`p-3 rounded-xl border text-right transition-all flex items-start gap-2.5 cursor-pointer ${
+                            active
+                              ? 'bg-sky-50 dark:bg-sky-500/15 border-sky-400 dark:border-sky-500/50 text-slate-900 dark:text-white'
+                              : 'bg-slate-50 dark:bg-slate-950/60 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 opacity-80 hover:opacity-100'
+                          }`}
+                        >
+                          {active ? (
+                            <CheckSquare className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0 mt-0.5" />
+                          ) : (
+                            <Square className="w-4 h-4 text-slate-400 shrink-0 mt-0.5" />
+                          )}
+                          <div className="min-w-0">
+                            <div className="text-xs font-bold">{item.label}</div>
+                            <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5 leading-snug">
+                              {item.description}
+                            </div>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Admin & Settlement Permissions */}
+                <div className="space-y-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                  <div className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
+                    صلاحيات الإدارة والحسابات والذمم المالية:
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {adminPermissions.map((item) => {
+                      const active = !!permissions[item.key];
+                      return (
+                        <button
+                          key={item.key}
+                          type="button"
+                          onClick={() => togglePermission(item.key)}
+                          className={`p-3 rounded-xl border text-right transition-all flex items-start gap-2.5 cursor-pointer ${
+                            active
+                              ? 'bg-amber-50 dark:bg-amber-500/15 border-amber-400 dark:border-amber-500/50 text-slate-900 dark:text-white'
+                              : 'bg-slate-50 dark:bg-slate-950/60 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 opacity-80 hover:opacity-100'
+                          }`}
+                        >
+                          {active ? (
+                            <CheckSquare className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                          ) : (
+                            <Square className="w-4 h-4 text-slate-400 shrink-0 mt-0.5" />
+                          )}
+                          <div className="min-w-0">
+                            <div className="text-xs font-bold">{item.label}</div>
+                            <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5 leading-snug">
+                              {item.description}
+                            </div>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
               </div>
 
               <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
@@ -303,7 +464,7 @@ export const FollowUpAccountsModal: React.FC<Props> = ({
                     {isSubmitting
                       ? 'جاري الحفظ...'
                       : editingUser
-                      ? 'حفظ التعديلات'
+                      ? 'حفظ التعديلات والصلاحيات'
                       : 'إنشاء حساب قسم المتابعة'}
                   </span>
                 </button>
@@ -331,105 +492,130 @@ export const FollowUpAccountsModal: React.FC<Props> = ({
         <div className="mt-5 space-y-3">
           {followUpUsers.length === 0 ? (
             <div className="p-8 text-center text-xs text-slate-600 dark:text-slate-400 bg-slate-50 dark:bg-slate-950/60 rounded-2xl border border-slate-200 dark:border-slate-800">
-              لا يوجد حساب لقسم المتابعة مضاف حالياً. اضغط على &quot;إضافة حساب قسم المتابعة&quot; لإنشاء الحساب وتحديد كلمة المرور.
+              لا يوجد حساب لقسم المتابعة مضاف حالياً. اضغط على &quot;إضافة حساب قسم المتابعة&quot; لإنشاء الحساب وتحديد صلاحياته.
             </div>
           ) : (
             followUpUsers.map((user) => {
               const isPasswordVisible = !!showPasswords[user.id];
               const isConfirmingDelete = confirmDeleteId === user.id;
+              const effectivePerms = getEffectivePermissions(user);
+              const activeItems = SUPERVISOR_PERMISSION_ITEMS.filter((item) => effectivePerms[item.key]);
 
               return (
                 <div
                   key={user.id}
-                  className="p-4 bg-slate-50 dark:bg-slate-950/80 border border-slate-200 dark:border-slate-800 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  className="p-4 bg-slate-50 dark:bg-slate-950/80 border border-slate-200 dark:border-slate-800 rounded-2xl space-y-3"
                 >
-                  <div className="space-y-1.5 min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="font-bold text-sm text-slate-900 dark:text-white">{user.fullName}</span>
-                      <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-sky-50 dark:bg-sky-500/15 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-sky-500/30">
-                        {user.specialty || 'قسم المتابعة والتصديق'}
-                      </span>
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="space-y-1.5 min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-bold text-sm text-slate-900 dark:text-white">{user.fullName}</span>
+                        <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-sky-50 dark:bg-sky-500/15 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-sky-500/30">
+                          {user.specialty || 'قسم المتابعة والتصديق'}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-4 text-xs text-slate-600 dark:text-slate-400 flex-wrap">
+                        <div className="flex items-center gap-1.5">
+                          <KeyRound className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
+                          <span>اسم المستخدم:</span>
+                          <code
+                            className="text-sky-700 dark:text-sky-300 font-mono bg-white dark:bg-slate-900 px-1.5 py-0.5 rounded border border-slate-200 dark:border-slate-800"
+                            dir="ltr"
+                          >
+                            {user.username}
+                          </code>
+                        </div>
+
+                        <div className="flex items-center gap-1.5">
+                          <span>كلمة المرور:</span>
+                          <code
+                            className="text-slate-800 dark:text-slate-200 font-mono bg-white dark:bg-slate-900 px-1.5 py-0.5 rounded border border-slate-200 dark:border-slate-800"
+                            dir="ltr"
+                          >
+                            {isPasswordVisible ? user.password || '—' : '••••••••'}
+                          </code>
+                          <button
+                            type="button"
+                            onClick={() => togglePasswordVisibility(user.id)}
+                            className="p-0.5 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+                            title={isPasswordVisible ? 'إخفاء' : 'إظهار'}
+                          >
+                            {isPasswordVisible ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                          </button>
+                        </div>
+
+                        {user.phone && user.phone !== '—' && (
+                          <div className="flex items-center gap-1">
+                            <Phone className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                            <span className="font-mono" dir="ltr">
+                              {user.phone}
+                            </span>
+                          </div>
+                        )}
+                      </div>
                     </div>
 
-                    <div className="flex items-center gap-4 text-xs text-slate-600 dark:text-slate-400 flex-wrap">
-                      <div className="flex items-center gap-1.5">
-                        <KeyRound className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
-                        <span>اسم المستخدم:</span>
-                        <code
-                          className="text-sky-700 dark:text-sky-300 font-mono bg-white dark:bg-slate-900 px-1.5 py-0.5 rounded border border-slate-200 dark:border-slate-800"
-                          dir="ltr"
-                        >
-                          {user.username}
-                        </code>
-                      </div>
-
-                      <div className="flex items-center gap-1.5">
-                        <span>كلمة المرور:</span>
-                        <code
-                          className="text-slate-800 dark:text-slate-200 font-mono bg-white dark:bg-slate-900 px-1.5 py-0.5 rounded border border-slate-200 dark:border-slate-800"
-                          dir="ltr"
-                        >
-                          {isPasswordVisible ? user.password || '—' : '••••••••'}
-                        </code>
-                        <button
-                          type="button"
-                          onClick={() => togglePasswordVisibility(user.id)}
-                          className="p-0.5 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white cursor-pointer"
-                          title={isPasswordVisible ? 'إخفاء' : 'إظهار'}
-                        >
-                          {isPasswordVisible ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                        </button>
-                      </div>
-
-                      {user.phone && user.phone !== '—' && (
-                        <div className="flex items-center gap-1">
-                          <Phone className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                          <span className="font-mono" dir="ltr">
-                            {user.phone}
-                          </span>
-                        </div>
+                    <div className="flex items-center gap-2 self-end sm:self-center shrink-0">
+                      {isConfirmingDelete ? (
+                        <>
+                          <button
+                            type="button"
+                            disabled={isSubmitting}
+                            onClick={() => handleConfirmDelete(user)}
+                            className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold cursor-pointer"
+                          >
+                            تأكيد الحذف
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(null)}
+                            className="px-3 py-1.5 rounded-lg bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-xs font-semibold cursor-pointer"
+                          >
+                            إلغاء
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => handleStartEdit(user)}
+                            className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-sky-50 hover:bg-sky-600 dark:bg-sky-500/15 dark:hover:bg-sky-600 text-sky-700 dark:text-sky-300 hover:text-white border border-sky-200 dark:border-sky-500/25 text-xs font-semibold transition-colors cursor-pointer"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                            <span>تعديل / الصلاحيات</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(user.id)}
+                            className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-600 dark:bg-rose-500/10 dark:hover:bg-rose-600 text-rose-700 dark:text-rose-400 hover:text-white border border-rose-200 dark:border-rose-500/20 text-xs font-semibold transition-colors cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>حذف</span>
+                          </button>
+                        </>
                       )}
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2 self-end sm:self-center shrink-0">
-                    {isConfirmingDelete ? (
-                      <>
-                        <button
-                          type="button"
-                          disabled={isSubmitting}
-                          onClick={() => handleConfirmDelete(user)}
-                          className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold cursor-pointer"
-                        >
-                          تأكيد الحذف
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDeleteId(null)}
-                          className="px-3 py-1.5 rounded-lg bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-xs font-semibold cursor-pointer"
-                        >
-                          إلغاء
-                        </button>
-                      </>
+                  {/* Active Permissions Summary Badges */}
+                  <div className="pt-2 border-t border-slate-200/70 dark:border-slate-800/80 flex items-center gap-1.5 flex-wrap">
+                    <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400 ml-1">
+                      الصلاحيات المفعّلة ({activeItems.length}/{SUPERVISOR_PERMISSION_ITEMS.length}):
+                    </span>
+                    {activeItems.length === 0 ? (
+                      <span className="text-[10px] text-rose-600 dark:text-rose-400 font-semibold">
+                        لا توجد صلاحيات مفعّلة حالياً
+                      </span>
                     ) : (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => handleStartEdit(user)}
-                          className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-sky-50 hover:bg-sky-600 dark:bg-sky-500/15 dark:hover:bg-sky-600 text-sky-700 dark:text-sky-300 hover:text-white border border-sky-200 dark:border-sky-500/25 text-xs font-semibold transition-colors cursor-pointer"
+                      activeItems.map((item) => (
+                        <span
+                          key={item.key}
+                          className="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700"
                         >
-                          <Edit3 className="w-3.5 h-3.5" />
-                          <span>تعديل</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDeleteId(user.id)}
-                          className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-600 dark:bg-rose-500/10 dark:hover:bg-rose-600 text-rose-700 dark:text-rose-400 hover:text-white border border-rose-200 dark:border-rose-500/20 text-xs font-semibold transition-colors cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                          <span>حذف</span>
-                        </button>
-                      </>
+                          {item.label}
+                        </span>
+                      ))
                     )}
                   </div>
                 </div>

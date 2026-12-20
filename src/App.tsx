@@ -20,6 +20,10 @@ import {
   WeeklyWinnerRecord,
   FollowUpReviewStatus,
   TaskStatus,
+  ActivationRecord,
+  ActivationChannel,
+  ActivationSettings,
+  CardOrderSettings,
 } from './types';
 import { getUsers, getCurrentUser, setCurrentUser, saveUsersCache } from './utils/storage';
 import { 
@@ -83,6 +87,14 @@ import {
   subscribeToWeeklyWinners,
   recordWeeklyWinnerTransaction,
   deleteWeeklyWinnerFromFirebase,
+  subscribeToActivationSettings,
+  saveActivationSettingsToFirebase,
+  subscribeToActivations,
+  addActivationToFirebase,
+  markActivationWhatsAppSentInFirebase,
+  deleteActivationFromFirebase,
+  subscribeToCardOrderSettings,
+  saveCardOrderSettingsToFirebase,
 } from './firebase';
 import {
   inferTaskDispatchedFromBoard,
@@ -119,6 +131,7 @@ import { EvaluationPage } from './components/EvaluationPage';
 import { QuizLeaderboardPage } from './components/QuizLeaderboardPage';
 import { WarehousePage } from './components/WarehousePage';
 import { ArchivePage } from './components/ArchivePage';
+import { ActivationsPage } from './components/ActivationsPage';
 import { TechnicianView } from './components/TechnicianView';
 import { PushNotificationToast } from './components/PushNotificationToast';
 import { WhatsAppPreviewModal } from './components/WhatsAppPreviewModal';
@@ -135,6 +148,8 @@ import { TechnicianLocationsPage } from './components/TechnicianLocationsPage';
 import { MaterialRequestsPanel } from './components/MaterialRequestsPanel';
 import { FollowUpPage } from './components/FollowUpPage';
 import { FollowUpAccountsModal } from './components/FollowUpAccountsModal';
+import { CardOrderModal } from './components/CardOrderModal';
+import { DEFAULT_CARD_ORDER_SETTINGS } from './utils/cardOrder';
 import { AppTheme, getStoredTheme, applyThemeToDocument } from './utils/theme';
 import { ShieldAlert, PackagePlus } from 'lucide-react';
 
@@ -152,10 +167,14 @@ export default function App() {
   const [showFollowUpAccountsModal, setShowFollowUpAccountsModal] = useState(false);
   const [showManagerAccountModal, setShowManagerAccountModal] = useState(false);
   const [showWhatsAppTemplateModal, setShowWhatsAppTemplateModal] = useState(false);
-  const [whatsAppTemplateInitialTab, setWhatsAppTemplateInitialTab] = useState<'technician' | 'follow_up'>('technician');
+  const [whatsAppTemplateInitialTab, setWhatsAppTemplateInitialTab] = useState<'technician' | 'follow_up' | 'activations'>('technician');
   const [showDeductionsModal, setShowDeductionsModal] = useState(false);
+  const [showCardOrderModal, setShowCardOrderModal] = useState(false);
+  const [cardOrderSettings, setCardOrderSettings] = useState<CardOrderSettings>(DEFAULT_CARD_ORDER_SETTINGS);
   const [whatsappTemplate, setWhatsappTemplate] = useState<string>(DEFAULT_WHATSAPP_TEMPLATE);
   const [followUpWhatsAppTemplate, setFollowUpWhatsAppTemplate] = useState<string>(DEFAULT_FOLLOW_UP_WHATSAPP_TEMPLATE);
+  const [activationSettings, setActivationSettings] = useState<ActivationSettings>({ whatsappPhone: '' });
+  const [activations, setActivations] = useState<ActivationRecord[]>([]);
   const [deductionSettings, setDeductionSettings] = useState<DeductionSettings>(DEFAULT_DEDUCTION_SETTINGS);
   const [deductionRecords, setDeductionRecords] = useState<DeductionRecord[]>([]);
   const [materials, setMaterials] = useState<MaterialItem[]>([]);
@@ -382,6 +401,15 @@ export default function App() {
     const unsubFollowUpWhatsAppTemplate = subscribeToFollowUpWhatsAppTemplate((tmpl) => {
       setFollowUpWhatsAppTemplate(tmpl);
     });
+    const unsubActivationSettings = subscribeToActivationSettings((cfg) => {
+      setActivationSettings(cfg);
+    });
+    const unsubActivations = subscribeToActivations((list) => {
+      setActivations(list);
+    });
+    const unsubCardOrder = subscribeToCardOrderSettings((cfg) => {
+      setCardOrderSettings(cfg);
+    });
 
     // Subscribe to manager deduction settings & deduction records ledger
     const unsubDeductionSettings = subscribeToDeductionSettings((cfg) => {
@@ -448,6 +476,9 @@ export default function App() {
       unsubTasks();
       unsubWhatsAppTemplate();
       unsubFollowUpWhatsAppTemplate();
+      unsubActivationSettings();
+      unsubActivations();
+      unsubCardOrder();
       unsubDeductionSettings();
       unsubDeductions();
       unsubMaterials();
@@ -1663,6 +1694,12 @@ export default function App() {
             ? () => setShowDeductionsModal(true)
             : undefined
         }
+        navOrder={cardOrderSettings.navOrder}
+        onOpenCardOrder={
+          currentUser.role === 'manager'
+            ? () => setShowCardOrderModal(true)
+            : undefined
+        }
       />
 
       {/* Main Pages View */}
@@ -1693,6 +1730,7 @@ export default function App() {
             activeSubPage={techSubPage}
             onSubPageChange={setTechSubPage}
             weeklyWinners={weeklyWinners}
+            techCardsOrder={cardOrderSettings.techCardsOrder}
           />
         ) : !firstAllowedPage ? (
           <div className="max-w-lg mx-auto mt-10 bg-white dark:bg-slate-900 border border-rose-200 dark:border-rose-500/30 rounded-2xl p-8 text-center space-y-3 shadow-sm">
@@ -1703,7 +1741,9 @@ export default function App() {
               لا توجد صلاحيات صفحات مفعّلة لهذا الحساب حالياً
             </h2>
             <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-              يرجى التواصل مع المدير لتفعيل الصلاحيات المطلوبة لحساب «مسؤول الصيانات» من قائمة الإعدادات ← مسؤولي الصيانات.
+              {currentUser.role === 'follow_up'
+                ? 'يرجى التواصل مع المدير لتفعيل الصلاحيات المطلوبة لحساب «قسم المتابعة» من قائمة الإعدادات ← قسم المتابعة.'
+                : 'يرجى التواصل مع المدير لتفعيل الصلاحيات المطلوبة لحساب «مسؤول الصيانات» من قائمة الإعدادات ← مسؤولي الصيانات.'}
             </p>
           </div>
         ) : (
@@ -1797,6 +1837,36 @@ export default function App() {
                   effectivePerms.canEditWhatsAppTemplate
                     ? () => {
                         setWhatsAppTemplateInitialTab('follow_up');
+                        setShowWhatsAppTemplateModal(true);
+                      }
+                    : undefined
+                }
+              />
+            )}
+
+            {currentPage === 'activations' && effectivePerms.canViewActivations && (
+              <ActivationsPage
+                currentUser={currentUser}
+                technicians={technicians}
+                activations={activations}
+                activationSettings={activationSettings}
+                onAddActivation={async (params) => {
+                  return await addActivationToFirebase({
+                    ...params,
+                    createdById: currentUser.id,
+                    createdByName: currentUser.fullName,
+                  });
+                }}
+                onDeleteActivation={async (id) => {
+                  await deleteActivationFromFirebase(id);
+                }}
+                onMarkWhatsAppSent={async (id) => {
+                  await markActivationWhatsAppSentInFirebase(id);
+                }}
+                onOpenWhatsAppSettings={
+                  effectivePerms.canEditWhatsAppTemplate
+                    ? () => {
+                        setWhatsAppTemplateInitialTab('activations');
                         setShowWhatsAppTemplateModal(true);
                       }
                     : undefined
@@ -2003,15 +2073,23 @@ export default function App() {
         />
       )}
 
-      {/* WhatsApp Message Template Editor Modal (Technician + Follow-Up) */}
+      {/* WhatsApp Message Template Editor Modal (Technician + Follow-Up + Activations Phone) */}
       {showWhatsAppTemplateModal && effectivePerms.canEditWhatsAppTemplate && (
         <WhatsAppTemplateModal
           currentTemplate={whatsappTemplate}
           currentFollowUpTemplate={followUpWhatsAppTemplate}
+          currentActivationPhone={activationSettings.whatsappPhone}
           initialTab={whatsAppTemplateInitialTab}
           managerName={currentUser.fullName}
           onSave={handleSaveWhatsAppTemplate}
           onSaveFollowUp={handleSaveFollowUpWhatsAppTemplate}
+          onSaveActivationPhone={async (phone) => {
+            await saveActivationSettingsToFirebase({
+              whatsappPhone: phone,
+              updatedAt: new Date().toISOString(),
+              updatedBy: currentUser.fullName,
+            });
+          }}
           onClose={() => setShowWhatsAppTemplateModal(false)}
         />
       )}
@@ -2026,6 +2104,21 @@ export default function App() {
           onWaiveRecord={handleWaiveDeductionRecord}
           onResetEmployeeBalance={handleResetEmployeeDeductionBalance}
           onClose={() => setShowDeductionsModal(false)}
+        />
+      )}
+
+      {/* Card & Top Navigation Order Settings Modal (Manager Only) */}
+      {showCardOrderModal && currentUser.role === 'manager' && (
+        <CardOrderModal
+          currentOrder={cardOrderSettings}
+          onSave={async (next) => {
+            await saveCardOrderSettingsToFirebase({
+              ...next,
+              updatedAt: new Date().toISOString(),
+              updatedBy: currentUser.fullName,
+            });
+          }}
+          onClose={() => setShowCardOrderModal(false)}
         />
       )}
 

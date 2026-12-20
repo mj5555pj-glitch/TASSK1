@@ -13,6 +13,7 @@ export interface SupervisorPermissions {
   canSettleDebts: boolean;
   canViewLocations: boolean;
   canViewFollowUp: boolean;
+  canViewActivations: boolean;
 }
 
 export interface User {
@@ -102,9 +103,21 @@ export interface MaintenanceTask {
   followUpActionSnapshot?: TaskStatus;
   followUpWhatsAppSentAt?: string | null;
   followUpWhatsAppSentBy?: string;
+  returnedByFollowUp?: boolean;
+  followUpRejectionHistory?: FollowUpRejectionRecord[];
 }
 
 export type FollowUpReviewStatus = 'pending_review' | 'approved' | 'rejected';
+
+export interface FollowUpRejectionRecord {
+  round: number;
+  rejectedAt: string;
+  rejectedById: string;
+  rejectedBy: string;
+  followUpNote: string;
+  previousCompletionNotes?: string;
+  previousCompletedAt?: string | null;
+}
 
 export type LocationEventType = 'dispatch' | 'accept' | 'complete' | 'login' | 'periodic' | 'live';
 
@@ -137,7 +150,7 @@ export interface TechnicianLocationLog {
   subscriberName?: string;
 }
 
-export type PageView = 'dispatch' | 'task_board' | 'monitoring' | 'follow_up' | 'evaluation' | 'quiz_results' | 'warehouse' | 'material_requests' | 'technician_locations' | 'technician_queue' | 'archive';
+export type PageView = 'dispatch' | 'task_board' | 'monitoring' | 'follow_up' | 'activations' | 'evaluation' | 'quiz_results' | 'warehouse' | 'material_requests' | 'technician_locations' | 'technician_queue' | 'archive';
 
 export type TechnicianSubPage =
   | 'home'
@@ -350,5 +363,65 @@ export interface WeeklyWinnerRecord {
   completedCount: number;
   avgCompletionFormatted: string;
   recordedAt: string;
+}
+
+export type ActivationChannel =
+  | 'الشوب'
+  | 'دلفري'
+  | 'منفذ اسواق حمودي'
+  | 'منفذ اسواق الخير'
+  | 'منفذ اسواق ابو نورس'
+  | 'منفذ مكتبه شغف';
+
+export const ACTIVATION_CHANNELS: ActivationChannel[] = [
+  'الشوب',
+  'دلفري',
+  'منفذ اسواق حمودي',
+  'منفذ اسواق الخير',
+  'منفذ اسواق ابو نورس',
+  'منفذ مكتبه شغف',
+];
+
+export const ACTIVATION_PRICE_PRESETS = [35, 45, 65, 100] as const;
+
+export interface ActivationSettings {
+  whatsappPhone: string;
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
+export interface ActivationRecord {
+  id: string;
+  subscriberName: string;
+  bg: string;
+  price: number;
+  channel: ActivationChannel;
+  receiptNumber?: string;
+  deliveryTechnicianId?: string;
+  deliveryTechnicianName?: string;
+  notes?: string;
+  dateKey: string; // YYYY-MM-DD local date for day-by-day grouping
+  createdAt: string; // ISO string
+  createdById: string;
+  createdByName: string;
+  whatsappSentAt?: string | null;
+}
+
+export type TechCardOrderKey =
+  | 'broadcast'
+  | 'pending'
+  | 'in_progress'
+  | 'paused'
+  | 'suspended'
+  | 'rejected'
+  | 'completed';
+
+export type NavOrderKey = Exclude<PageView, 'technician_queue'>;
+
+export interface CardOrderSettings {
+  navOrder: NavOrderKey[];
+  techCardsOrder: TechCardOrderKey[];
+  updatedAt?: string;
+  updatedBy?: string;
 }
 

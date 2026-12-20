@@ -1,0 +1,1328 @@
+import React, { useMemo, useState } from 'react';
+import {
+  ACTIVATION_CHANNELS,
+  ACTIVATION_PRICE_PRESETS,
+  ActivationChannel,
+  ActivationRecord,
+  ActivationSettings,
+  User,
+} from '../types';
+import { parsePastedActivationNotes } from '../utils/activationParser';
+import {
+  buildActivationWhatsAppMessage,
+  exportActivationsToExcel,
+  formatArabicDayHeading,
+  formatTimeOnlyArabic,
+  getActivationWhatsAppUrl,
+  getChannelBadgeClasses,
+  getLocalDateKey,
+  shiftDateKey,
+} from '../utils/activations';
+import { normalizePhoneForWhatsApp } from '../utils/whatsapp';
+import {
+  Zap,
+  MessageSquare,
+  Settings2,
+  Sparkles,
+  Undo2,
+  CheckCircle2,
+  AlertTriangle,
+  Truck,
+  Store,
+  Receipt,
+  Calendar,
+  ChevronRight,
+  ChevronLeft,
+  Download,
+  Search,
+  Trash2,
+  Copy,
+  Check,
+  ExternalLink,
+  Wallet,
+  Send,
+  UserCheck,
+  X,
+} from 'lucide-react';
+
+interface Props {
+  currentUser: User;
+  technicians: User[];
+  activations: ActivationRecord[];
+  activationSettings: ActivationSettings;
+  onAddActivation: (params: {
+    subscriberName: string;
+    bg: string;
+    price: number;
+    channel: ActivationChannel;
+    receiptNumber?: string;
+    deliveryTechnicianId?: string;
+    deliveryTechnicianName?: string;
+    notes?: string;
+    dateKey: string;
+    markWhatsAppSent?: boolean;
+  }) => Promise<ActivationRecord>;
+  onDeleteActivation: (id: string) => Promise<void>;
+  onMarkWhatsAppSent: (id: string) => Promise<void>;
+  onOpenWhatsAppSettings?: () => void;
+}
+
+export const ActivationsPage: React.FC<Props> = ({
+  currentUser,
+  technicians,
+  activations,
+  activationSettings,
+  onAddActivation,
+  onDeleteActivation,
+  onMarkWhatsAppSent,
+  onOpenWhatsAppSettings,
+}) => {
+  // Form state
+  const [subscriberName, setSubscriberName] = useState('');
+  const [bg, setBg] = useState('');
+  const [price, setPrice] = useState<string>('');
+  const [channel, setChannel] = useState<ActivationChannel>('الشوب');
+  const [deliveryTechId, setDeliveryTechId] = useState<string>('');
+  const [receiptNumber, setReceiptNumber] = useState('');
+  const [notes, setNotes] = useState('');
+  const [pasteNotice, setPasteNotice] = useState<{
+    message: string;
+    previous: {
+      subscriberName: string;
+      bg: string;
+      notes: string;
+    };
+  } | null>(null);
+
+  const [formError, setFormError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [lastActivated, setLastActivated] = useState<{
+    record: ActivationRecord;
+    whatsappUrl: string;
+    messageText: string;
+  } | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  // Records filter / day-by-day state
+  const todayKey = getLocalDateKey(new Date());
+  const yesterdayKey = shiftDateKey(todayKey, -1);
+  const [viewAllDays, setViewAllDays] = useState(false);
+  const [selectedDateKey, setSelectedDateKey] = useState<string>(todayKey);
+  const [channelFilter, setChannelFilter] = useState<'all' | ActivationChannel>('all');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+
+  const normalizedTargetPhone = normalizePhoneForWhatsApp(
+    activationSettings.whatsappPhone || '',
+    '964'
+  );
+  const hasWhatsAppPhone = normalizedTargetPhone.length >= 10;
+
+  const isManager = currentUser.role === 'manager';
+
+  // Trigger WhatsApp URL via synthetic anchor click (safe inside iframes)
+  const openWhatsAppLink = (url: string) => {
+    const link = document.createElement('a');
+    link.href = url;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  };
+
+  const applySmartPaste = (pastedText: string, replaceWholeNotes: boolean) => {
+    const parsed = parsePastedActivationNotes(pastedText);
+    if (!parsed.didExtractAny) return false;
+
+    const prevSnapshot = {
+      subscriberName,
+      bg,
+      notes,
+    };
+
+    const parts: string[] = [];
+    if (parsed.subscriberName) {
+      setSubscriberName(parsed.subscriberName);
+      parts.push(`الاسم: ${parsed.subscriberName}`);
+    }
+    if (parsed.bg) {
+      setBg(parsed.bg);
+      parts.push(`BG: ${parsed.bg}`);
+    }
+
+    if (replaceWholeNotes) {
+      setNotes(parsed.remainingNotes);
+    } else {
+      const combined = [notes.trim(), parsed.remainingNotes].filter(Boolean).join('\n');
+      setNotes(combined);
+    }
+
+    setPasteNotice({
+      message: `تم قص ولصق تلقائياً ← ${parts.join(' · ')}`,
+      previous: prevSnapshot,
+    });
+    setFormError(null);
+    return true;
+  };
+
+  const handleNotesPaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const pastedText = e.clipboardData.getData('text');
+    if (!pastedText || !pastedText.trim()) return;
+
+    const parsed = parsePastedActivationNotes(pastedText);
+    if (!parsed.didExtractAny) return;
+
+    e.preventDefault();
+    const textarea = e.currentTarget;
+    const start = textarea.selectionStart ?? notes.length;
+    const end = textarea.selectionEnd ?? notes.length;
+
+    const prevSnapshot = {
+      subscriberName,
+      bg,
+      notes,
+    };
+
+    const parts: string[] = [];
+    if (parsed.subscriberName) {
+      setSubscriberName(parsed.subscriberName);
+      parts.push(`الاسم: ${parsed.subscriberName}`);
+    }
+    if (parsed.bg) {
+      setBg(parsed.bg);
+      parts.push(`BG: ${parsed.bg}`);
+    }
+
+    const before = notes.slice(0, start).trim();
+    const after = notes.slice(end).trim();
+    const updatedNotes = [before, parsed.remainingNotes, after].filter(Boolean).join('\n');
+    setNotes(updatedNotes);
+
+    setPasteNotice({
+      message: `تم قص ولصق تلقائياً ← ${parts.join(' · ')}`,
+      previous: prevSnapshot,
+    });
+    setFormError(null);
+  };
+
+  const handleNotesChange = (value: string) => {
+    // Support mobile/keyboard autofill or paste managers that bypass onPaste
+    const delta = value.length - notes.length;
+    if (delta >= 12 && (/bg[-_\s]*[0-9]/i.test(value) || value.includes('@'))) {
+      if (applySmartPaste(value, true)) return;
+    }
+    setNotes(value);
+  };
+
+  const handleUndoPaste = () => {
+    if (!pasteNotice) return;
+    setSubscriberName(pasteNotice.previous.subscriberName);
+    setBg(pasteNotice.previous.bg);
+    setNotes(pasteNotice.previous.notes);
+    setPasteNotice(null);
+  };
+
+  const handleCopyText = (text: string, id: string) => {
+    navigator.clipboard?.writeText(text).catch(() => {});
+    setCopiedId(id);
+    setTimeout(() => setCopiedId((prev) => (prev === id ? null : prev)), 1800);
+  };
+
+  const handleActivateSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFormError(null);
+
+    const cleanName = subscriberName.trim();
+    const cleanBg = bg.trim();
+    const numericPrice = Number(price);
+
+    if (!cleanName) {
+      setFormError('يرجى إدخال اسم المشترك (أو لصق النص في خانة الملاحظات).');
+      return;
+    }
+    if (!cleanBg) {
+      setFormError('يرجى إدخال BG الخاص بالمشترك.');
+      return;
+    }
+    if (!Number.isFinite(numericPrice) || numericPrice <= 0) {
+      setFormError('يرجى تحديد السعر (35 / 45 / 65 / 100 أو قيمة صحيحة).');
+      return;
+    }
+
+    let selectedTech: User | undefined;
+    if (channel === 'دلفري') {
+      selectedTech = technicians.find((t) => t.id === deliveryTechId);
+      if (!selectedTech) {
+        setFormError('عند اختيار الدلفري يجب تحديد الفني المستلم للمبلغ.');
+        return;
+      }
+    }
+
+    try {
+      setSubmitting(true);
+      const dateKey = getLocalDateKey(new Date());
+      const created = await onAddActivation({
+        subscriberName: cleanName,
+        bg: cleanBg,
+        price: numericPrice,
+        channel,
+        receiptNumber: receiptNumber.trim() || undefined,
+        deliveryTechnicianId: selectedTech?.id,
+        deliveryTechnicianName: selectedTech?.fullName,
+        notes: notes.trim() || undefined,
+        dateKey,
+        markWhatsAppSent: hasWhatsAppPhone,
+      });
+
+      const messageText = buildActivationWhatsAppMessage({
+        subscriberName: created.subscriberName,
+        bg: created.bg,
+        price: created.price,
+      });
+      const whatsappUrl = getActivationWhatsAppUrl(
+        activationSettings.whatsappPhone || '',
+        {
+          subscriberName: created.subscriberName,
+          bg: created.bg,
+          price: created.price,
+        }
+      );
+
+      setLastActivated({
+        record: created,
+        whatsappUrl,
+        messageText,
+      });
+
+      // Reset form fields cleanly (keep channel for rapid entry)
+      setSubscriberName('');
+      setBg('');
+      setPrice('');
+      setReceiptNumber('');
+      setNotes('');
+      setPasteNotice(null);
+      if (channel !== 'دلفري') {
+        setDeliveryTechId('');
+      }
+
+      // Switch day view to today so the newly added record appears immediately
+      if (!viewAllDays && selectedDateKey !== dateKey) {
+        setSelectedDateKey(dateKey);
+      }
+
+      // Open WhatsApp with the minimal message (Name + BG + Price only)
+      if (hasWhatsAppPhone) {
+        openWhatsAppLink(whatsappUrl);
+      }
+    } catch (err) {
+      console.error('Failed to add activation:', err);
+      setFormError(err instanceof Error ? err.message : 'تعذر حفظ التفعيل، يرجى المحاولة مرة أخرى.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  // Filtered records for selected day (or all days)
+  const dateFilteredRecords = useMemo(() => {
+    if (viewAllDays) return activations;
+    return activations.filter((r) => r.dateKey === selectedDateKey);
+  }, [activations, viewAllDays, selectedDateKey]);
+
+  const filteredRecords = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return dateFilteredRecords.filter((rec) => {
+      if (channelFilter !== 'all' && rec.channel !== channelFilter) return false;
+      if (!q) return true;
+      const hay = [
+        rec.subscriberName,
+        rec.bg,
+        String(rec.price),
+        rec.channel,
+        rec.receiptNumber || '',
+        rec.deliveryTechnicianName || '',
+        rec.notes || '',
+        rec.createdByName || '',
+        rec.dateKey,
+      ]
+        .join(' ')
+        .toLowerCase();
+      return hay.includes(q);
+    });
+  }, [dateFilteredRecords, channelFilter, searchQuery]);
+
+  // Day-by-day groups when viewing All Days
+  const groupedByDay = useMemo(() => {
+    const map = new Map<string, ActivationRecord[]>();
+    filteredRecords.forEach((rec) => {
+      const existing = map.get(rec.dateKey) || [];
+      existing.push(rec);
+      map.set(rec.dateKey, existing);
+    });
+    return Array.from(map.entries()).sort((a, b) => b[0].localeCompare(a[0]));
+  }, [filteredRecords]);
+
+  // KPIs for current view (date + search/channel)
+  const stats = useMemo(() => {
+    let totalAmount = 0;
+    let deliveryCount = 0;
+    let deliveryAmount = 0;
+    let shopAndOutletsCount = 0;
+    let shopAndOutletsAmount = 0;
+
+    filteredRecords.forEach((r) => {
+      const amt = Number(r.price) || 0;
+      totalAmount += amt;
+      if (r.channel === 'دلفري') {
+        deliveryCount += 1;
+        deliveryAmount += amt;
+      } else {
+        shopAndOutletsCount += 1;
+        shopAndOutletsAmount += amt;
+      }
+    });
+
+    return {
+      count: filteredRecords.length,
+      totalAmount,
+      deliveryCount,
+      deliveryAmount,
+      shopAndOutletsCount,
+      shopAndOutletsAmount,
+    };
+  }, [filteredRecords]);
+
+  // Per-technician delivery totals for the current filtered view
+  const deliveryTechSummary = useMemo(() => {
+    const map = new Map<string, { name: string; count: number; total: number }>();
+    filteredRecords.forEach((r) => {
+      if (r.channel !== 'دلفري') return;
+      const key = r.deliveryTechnicianId || r.deliveryTechnicianName || 'unknown';
+      const existing = map.get(key) || {
+        name: r.deliveryTechnicianName || 'فني غير محدد',
+        count: 0,
+        total: 0,
+      };
+      existing.count += 1;
+      existing.total += Number(r.price) || 0;
+      map.set(key, existing);
+    });
+    return Array.from(map.values()).sort((a, b) => b.total - a.total);
+  }, [filteredRecords]);
+
+  // Available date keys count for quick reference
+  const totalUniqueDays = useMemo(() => {
+    return new Set(activations.map((a) => a.dateKey)).size;
+  }, [activations]);
+
+  const handleExportExcel = () => {
+    if (filteredRecords.length === 0) return;
+    const sheetTitle = viewAllDays ? 'كل التفعيلات' : `تفعيلات ${selectedDateKey}`;
+    const fileName = viewAllDays
+      ? `تفعيلات_الكل_${todayKey}.xlsx`
+      : `تفعيلات_${selectedDateKey}.xlsx`;
+    exportActivationsToExcel(filteredRecords, sheetTitle, fileName);
+  };
+
+  const handleConfirmDelete = async (id: string) => {
+    try {
+      setDeletingId(id);
+      await onDeleteActivation(id);
+      setConfirmDeleteId(null);
+      if (lastActivated?.record.id === id) {
+        setLastActivated(null);
+      }
+    } catch (err) {
+      console.error('Failed to delete activation:', err);
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
+  const renderRecordRows = (list: ActivationRecord[]) => (
+    <>
+      {/* Desktop Table */}
+      <div className="hidden md:block overflow-x-auto">
+        <table className="w-full text-right text-xs border-collapse">
+          <thead>
+            <tr className="bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800">
+              <th className="py-2.5 px-3 font-bold whitespace-nowrap">الوقت</th>
+              <th className="py-2.5 px-3 font-bold">اسم المشترك</th>
+              <th className="py-2.5 px-3 font-bold">BG</th>
+              <th className="py-2.5 px-3 font-bold text-center">السعر</th>
+              <th className="py-2.5 px-3 font-bold">التفعيل عن طريق</th>
+              <th className="py-2.5 px-3 font-bold">الفني المستلم</th>
+              <th className="py-2.5 px-3 font-bold">رقم الوصل</th>
+              <th className="py-2.5 px-3 font-bold">ملاحظات</th>
+              <th className="py-2.5 px-3 font-bold text-center">إجراءات</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
+            {list.map((rec) => {
+              const waUrl = getActivationWhatsAppUrl(activationSettings.whatsappPhone || '', {
+                subscriberName: rec.subscriberName,
+                bg: rec.bg,
+                price: rec.price,
+              });
+              const msgText = buildActivationWhatsAppMessage({
+                subscriberName: rec.subscriberName,
+                bg: rec.bg,
+                price: rec.price,
+              });
+              const canDelete = isManager || rec.createdById === currentUser.id;
+              return (
+                <tr
+                  key={rec.id}
+                  className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors"
+                >
+                  <td className="py-2.5 px-3 text-slate-600 dark:text-slate-400 whitespace-nowrap tabular-nums">
+                    {formatTimeOnlyArabic(rec.createdAt)}
+                  </td>
+                  <td className="py-2.5 px-3 font-bold text-slate-900 dark:text-white whitespace-nowrap">
+                    {rec.subscriberName}
+                  </td>
+                  <td
+                    className="py-2.5 px-3 font-mono font-semibold text-blue-700 dark:text-blue-300 whitespace-nowrap"
+                    dir="ltr"
+                  >
+                    {rec.bg}
+                  </td>
+                  <td className="py-2.5 px-3 text-center whitespace-nowrap">
+                    <span className="inline-block px-2.5 py-0.5 rounded-lg bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-500/30 font-black tabular-nums">
+                      {rec.price}
+                    </span>
+                  </td>
+                  <td className="py-2.5 px-3 whitespace-nowrap">
+                    <span
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-bold border ${getChannelBadgeClasses(rec.channel)}`}
+                    >
+                      {rec.channel === 'دلفري' ? (
+                        <Truck className="w-3 h-3 shrink-0" />
+                      ) : (
+                        <Store className="w-3 h-3 shrink-0" />
+                      )}
+                      <span>{rec.channel}</span>
+                    </span>
+                  </td>
+                  <td className="py-2.5 px-3 text-slate-700 dark:text-slate-300 whitespace-nowrap">
+                    {rec.channel === 'دلفري' ? (
+                      <span className="inline-flex items-center gap-1 font-bold text-amber-800 dark:text-amber-300">
+                        <UserCheck className="w-3.5 h-3.5 shrink-0" />
+                        <span>{rec.deliveryTechnicianName || '—'}</span>
+                      </span>
+                    ) : (
+                      <span className="text-slate-400">—</span>
+                    )}
+                  </td>
+                  <td
+                    className="py-2.5 px-3 font-mono text-slate-700 dark:text-slate-300 whitespace-nowrap tabular-nums"
+                    dir="ltr"
+                  >
+                    {rec.receiptNumber || '—'}
+                  </td>
+                  <td className="py-2.5 px-3 text-slate-600 dark:text-slate-400 max-w-[180px] truncate" title={rec.notes || ''}>
+                    {rec.notes || '—'}
+                  </td>
+                  <td className="py-2.5 px-3 whitespace-nowrap">
+                    <div className="flex items-center justify-center gap-1">
+                      <a
+                        href={waUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={() => void onMarkWhatsAppSent(rec.id)}
+                        className="p-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-600 dark:bg-emerald-500/15 dark:hover:bg-emerald-600 text-emerald-700 dark:text-emerald-300 hover:text-white border border-emerald-200 dark:border-emerald-500/30 transition-colors"
+                        title="إرسال رسالة التفعيل عبر الواتساب"
+                      >
+                        <MessageSquare className="w-3.5 h-3.5" />
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => handleCopyText(msgText, rec.id)}
+                        className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 transition-colors cursor-pointer"
+                        title="نسخ نص الرسالة (الاسم + BG + السعر)"
+                      >
+                        {copiedId === rec.id ? (
+                          <Check className="w-3.5 h-3.5 text-emerald-600" />
+                        ) : (
+                          <Copy className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                      {canDelete && (
+                        confirmDeleteId === rec.id ? (
+                          <div className="flex items-center gap-1 bg-rose-50 dark:bg-rose-500/15 px-1.5 py-0.5 rounded-lg border border-rose-200 dark:border-rose-500/30">
+                            <button
+                              type="button"
+                              disabled={deletingId === rec.id}
+                              onClick={() => handleConfirmDelete(rec.id)}
+                              className="text-[10px] font-black text-rose-700 dark:text-rose-300 hover:underline cursor-pointer"
+                            >
+                              حذف
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(null)}
+                              className="text-[10px] font-bold text-slate-600 dark:text-slate-400 cursor-pointer"
+                            >
+                              لا
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(rec.id)}
+                            className="p-1.5 rounded-lg bg-rose-50 hover:bg-rose-600 dark:bg-rose-500/10 dark:hover:bg-rose-600 text-rose-600 dark:text-rose-400 hover:text-white border border-rose-200 dark:border-rose-500/25 transition-colors cursor-pointer"
+                            title="حذف السجل"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )
+                      )}
+                    </div>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+
+      {/* Mobile Cards */}
+      <div className="md:hidden divide-y divide-slate-100 dark:divide-slate-800">
+        {list.map((rec) => {
+          const waUrl = getActivationWhatsAppUrl(activationSettings.whatsappPhone || '', {
+            subscriberName: rec.subscriberName,
+            bg: rec.bg,
+            price: rec.price,
+          });
+          const msgText = buildActivationWhatsAppMessage({
+            subscriberName: rec.subscriberName,
+            bg: rec.bg,
+            price: rec.price,
+          });
+          const canDelete = isManager || rec.createdById === currentUser.id;
+          return (
+            <div key={rec.id} className="p-3.5 space-y-2">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="font-bold text-sm text-slate-900 dark:text-white truncate">
+                    {rec.subscriberName}
+                  </div>
+                  <div className="font-mono text-xs font-semibold text-blue-700 dark:text-blue-300 mt-0.5" dir="ltr">
+                    {rec.bg}
+                  </div>
+                </div>
+                <span className="px-2.5 py-1 rounded-xl bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-500/30 text-sm font-black tabular-nums shrink-0">
+                  {rec.price}
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                <span
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg font-bold border ${getChannelBadgeClasses(rec.channel)}`}
+                >
+                  {rec.channel}
+                </span>
+                {rec.channel === 'دلفري' && rec.deliveryTechnicianName && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-amber-50 dark:bg-amber-500/10 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-500/25 font-bold">
+                    <UserCheck className="w-3 h-3" />
+                    <span>{rec.deliveryTechnicianName}</span>
+                  </span>
+                )}
+                {rec.receiptNumber && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-mono tabular-nums" dir="ltr">
+                    #{rec.receiptNumber}
+                  </span>
+                )}
+                <span className="text-slate-500 dark:text-slate-400 mr-auto tabular-nums">
+                  {formatTimeOnlyArabic(rec.createdAt)}
+                </span>
+              </div>
+
+              {rec.notes && (
+                <p className="text-[11px] text-slate-600 dark:text-slate-400 bg-slate-50 dark:bg-slate-950 rounded-lg px-2.5 py-1.5 border border-slate-200/70 dark:border-slate-800">
+                  {rec.notes}
+                </p>
+              )}
+
+              <div className="flex items-center gap-1.5 pt-1">
+                <a
+                  href={waUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => void onMarkWhatsAppSent(rec.id)}
+                  className="flex-1 flex items-center justify-center gap-1.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition-colors"
+                >
+                  <MessageSquare className="w-3.5 h-3.5" />
+                  <span>إرسال واتساب</span>
+                </a>
+                <button
+                  type="button"
+                  onClick={() => handleCopyText(msgText, rec.id)}
+                  className="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 text-xs font-bold cursor-pointer"
+                >
+                  {copiedId === rec.id ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                </button>
+                {canDelete && (
+                  confirmDeleteId === rec.id ? (
+                    <div className="flex items-center gap-1.5 px-2 py-1 rounded-lg bg-rose-50 dark:bg-rose-500/15 border border-rose-200 dark:border-rose-500/30">
+                      <button
+                        type="button"
+                        disabled={deletingId === rec.id}
+                        onClick={() => handleConfirmDelete(rec.id)}
+                        className="text-xs font-black text-rose-700 dark:text-rose-300 cursor-pointer"
+                      >
+                        تأكيد
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(null)}
+                        className="text-xs text-slate-600 dark:text-slate-400 cursor-pointer"
+                      >
+                        إلغاء
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteId(rec.id)}
+                      className="px-2.5 py-1.5 rounded-lg bg-rose-50 dark:bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-200 dark:border-rose-500/25 cursor-pointer"
+                      title="حذف"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </>
+  );
+
+  return (
+    <div className="space-y-4 sm:space-y-5" dir="rtl">
+      {/* Header */}
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-sm dark:shadow-none">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="w-11 h-11 rounded-2xl bg-teal-50 dark:bg-teal-500/15 text-teal-600 dark:text-teal-400 border border-teal-200 dark:border-teal-500/30 flex items-center justify-center shrink-0">
+            <Zap className="w-6 h-6" />
+          </div>
+          <div className="min-w-0">
+            <h1 className="text-base sm:text-xl font-black text-slate-900 dark:text-white truncate">
+              التفعيلات
+            </h1>
+            <p className="text-[11px] sm:text-xs text-slate-600 dark:text-slate-400">
+              تسجيل تفعيلات المشتركين يومياً، الإرسال السريع للواتساب، وتصدير السجلات إلى ملف إكسل
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {hasWhatsAppPhone ? (
+            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-500/25 text-xs font-bold">
+              <MessageSquare className="w-3.5 h-3.5 shrink-0" />
+              <span className="font-mono" dir="ltr">+{normalizedTargetPhone}</span>
+            </span>
+          ) : (
+            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-50 dark:bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-500/30 text-xs font-bold">
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+              <span>لم يُحدد رقم واتساب التفعيلات</span>
+            </span>
+          )}
+
+          {onOpenWhatsAppSettings && (
+            <button
+              type="button"
+              onClick={onOpenWhatsAppSettings}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-teal-50 hover:bg-teal-100 dark:bg-teal-500/15 dark:hover:bg-teal-500/25 text-teal-700 dark:text-teal-300 border border-teal-200 dark:border-teal-500/30 text-xs font-bold transition-colors cursor-pointer"
+            >
+              <Settings2 className="w-4 h-4" />
+              <span>إعداد رقم الواتساب</span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Activation Entry Form Card */}
+      <form
+        onSubmit={handleActivateSubmit}
+        className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5 space-y-4 shadow-sm dark:shadow-none"
+      >
+        <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-slate-100 dark:border-slate-800">
+          <h2 className="text-sm sm:text-base font-black text-slate-900 dark:text-white flex items-center gap-2">
+            <Zap className="w-4 h-4 text-teal-600 dark:text-teal-400" />
+            <span>تسجيل تفعيل جديد</span>
+          </h2>
+          <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400 tabular-nums">
+            {todayKey}
+          </span>
+        </div>
+
+        {/* Core Inputs Row: Name, BG, Receipt # */}
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <div>
+            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+              اسم المشترك <span className="text-rose-500">*</span>
+            </label>
+            <input
+              type="text"
+              value={subscriberName}
+              onChange={(e) => setSubscriberName(e.target.value)}
+              placeholder="مثال: علي حسن محمد"
+              className="w-full px-3 py-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl text-xs sm:text-sm text-slate-900 dark:text-white focus:outline-none focus:border-teal-500 focus:ring-1 focus:ring-teal-500"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+              BG <span className="text-rose-500">*</span>
+            </label>
+            <input
+              type="text"
+              value={bg}
+              onChange={(e) => setBg(e.target.value)}
+              placeholder="bg-11-11-11@hr"
+              dir="ltr"
+              className="w-full px-3 py-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl text-xs sm:text-sm font-mono text-slate-900 dark:text-white focus:outline-none focus:border-teal-500 focus:ring-1 focus:ring-teal-500"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+              <span className="inline-flex items-center gap-1">
+                <Receipt className="w-3.5 h-3.5 text-slate-500" />
+                <span>رقم الوصل</span>
+              </span>
+            </label>
+            <input
+              type="text"
+              value={receiptNumber}
+              onChange={(e) => setReceiptNumber(e.target.value)}
+              placeholder="اختياري — مثال: 1024"
+              dir="ltr"
+              className="w-full px-3 py-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl text-xs sm:text-sm font-mono tabular-nums text-slate-900 dark:text-white focus:outline-none focus:border-teal-500 focus:ring-1 focus:ring-teal-500"
+            />
+          </div>
+        </div>
+
+        {/* Price Selection: 35 / 45 / 65 / 100 */}
+        <div className="space-y-1.5">
+          <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
+            تحديد السعر <span className="text-rose-500">*</span>
+          </label>
+          <div className="flex flex-wrap items-center gap-2">
+            {ACTIVATION_PRICE_PRESETS.map((preset) => {
+              const selected = Number(price) === preset;
+              return (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => {
+                    setPrice(String(preset));
+                    setFormError(null);
+                  }}
+                  className={`min-w-[68px] px-4 py-2 rounded-xl text-sm font-black tabular-nums border transition-all cursor-pointer ${
+                    selected
+                      ? 'bg-emerald-600 text-white border-emerald-600 shadow-md shadow-emerald-600/20 scale-[1.02]'
+                      : 'bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-200 border-slate-300 dark:border-slate-700 hover:border-emerald-400 dark:hover:border-emerald-500/50'
+                  }`}
+                >
+                  {preset}
+                </button>
+              );
+            })}
+            <input
+              type="number"
+              min="1"
+              step="any"
+              value={price}
+              onChange={(e) => setPrice(e.target.value)}
+              placeholder="سعر آخر"
+              dir="ltr"
+              className="w-28 px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl text-xs sm:text-sm font-bold tabular-nums text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500"
+            />
+          </div>
+        </div>
+
+        {/* Activation Channel Options */}
+        <div className="space-y-2">
+          <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
+            التفعيل عن طريق <span className="text-rose-500">*</span>
+          </label>
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+            {ACTIVATION_CHANNELS.map((opt) => {
+              const selected = channel === opt;
+              const isDelivery = opt === 'دلفري';
+              return (
+                <button
+                  key={opt}
+                  type="button"
+                  onClick={() => {
+                    setChannel(opt);
+                    if (opt !== 'دلفري') setDeliveryTechId('');
+                    setFormError(null);
+                  }}
+                  className={`flex items-center justify-center gap-1.5 px-2.5 py-2.5 rounded-xl text-xs font-bold border transition-all cursor-pointer text-center ${
+                    selected
+                      ? isDelivery
+                        ? 'bg-amber-500 text-slate-950 border-amber-500 shadow-sm shadow-amber-500/20'
+                        : 'bg-teal-600 text-white border-teal-600 shadow-sm shadow-teal-600/20'
+                      : 'bg-slate-50 dark:bg-slate-950 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-teal-400 dark:hover:border-teal-500/40'
+                  }`}
+                >
+                  {isDelivery ? (
+                    <Truck className="w-3.5 h-3.5 shrink-0" />
+                  ) : (
+                    <Store className="w-3.5 h-3.5 shrink-0" />
+                  )}
+                  <span className="leading-tight">{opt}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Conditional Delivery Technician Selector */}
+        {channel === 'دلفري' && (
+          <div className="p-3.5 rounded-xl bg-amber-50/80 dark:bg-amber-500/10 border border-amber-300 dark:border-amber-500/35 space-y-2 animate-in fade-in slide-in-from-top-1 duration-150">
+            <label className="block text-xs font-black text-amber-900 dark:text-amber-300 flex items-center gap-1.5">
+              <Truck className="w-4 h-4 shrink-0" />
+              <span>تحديد الفني المستلم للمبلغ <span className="text-rose-600">*</span></span>
+            </label>
+            <select
+              value={deliveryTechId}
+              onChange={(e) => {
+                setDeliveryTechId(e.target.value);
+                setFormError(null);
+              }}
+              className="w-full sm:max-w-sm px-3 py-2.5 bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-500/40 rounded-xl text-xs sm:text-sm font-bold text-slate-900 dark:text-white focus:outline-none focus:border-amber-500 cursor-pointer"
+            >
+              <option value="">— اختر الفني المستلم للمبلغ —</option>
+              {technicians.map((tech) => (
+                <option key={tech.id} value={tech.id}>
+                  {tech.fullName}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+
+        {/* Notes Box AT THE BOTTOM with Smart BG & Name Auto-Cut Paste */}
+        <div className="space-y-1.5 pt-1">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label className="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+              <Sparkles className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
+              <span>الملاحظات (الصق النص هنا لقص الاسم و الـ BG تلقائياً)</span>
+            </label>
+          </div>
+          <textarea
+            value={notes}
+            onChange={(e) => handleNotesChange(e.target.value)}
+            onPaste={handleNotesPaste}
+            rows={2}
+            placeholder="الصق نص يحتوي على اسم المشترك و bg-11-11-11@hr ليتم تعبئة الخانات تلقائياً..."
+            className="w-full p-3 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl text-xs sm:text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-teal-500 focus:ring-1 focus:ring-teal-500 resize-none"
+          />
+
+          {pasteNotice && (
+            <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-teal-50 dark:bg-teal-500/15 border border-teal-200 dark:border-teal-500/30 text-[11px] font-bold text-teal-800 dark:text-teal-300 animate-in fade-in">
+              <span className="flex items-center gap-1.5">
+                <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                <span>{pasteNotice.message}</span>
+              </span>
+              <button
+                type="button"
+                onClick={handleUndoPaste}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-white dark:bg-slate-900 border border-teal-300 dark:border-teal-500/40 text-teal-700 dark:text-teal-300 hover:bg-teal-100 cursor-pointer"
+              >
+                <Undo2 className="w-3 h-3" />
+                <span>تراجع</span>
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* Form Error */}
+        {formError && (
+          <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-500/15 border border-rose-200 dark:border-rose-500/30 text-xs font-bold text-rose-700 dark:text-rose-300 flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+            <span>{formError}</span>
+          </div>
+        )}
+
+        {/* Primary Activate Button */}
+        <button
+          type="submit"
+          disabled={submitting}
+          className="w-full py-3 px-5 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:bg-emerald-700 disabled:opacity-50 text-white text-sm font-black shadow-lg shadow-emerald-600/20 dark:shadow-emerald-950/40 flex items-center justify-center gap-2 transition-all cursor-pointer"
+        >
+          <Send className="w-4 h-4" />
+          <span>{submitting ? 'جاري حفظ التفعيل...' : 'تفعيل وإرسال عبر الواتساب'}</span>
+        </button>
+
+        {/* Last Activated Success & Direct WhatsApp Link */}
+        {lastActivated && (
+          <div className="p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-300 dark:border-emerald-500/40 space-y-2.5 animate-in fade-in">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs sm:text-sm font-black text-emerald-800 dark:text-emerald-300">
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+                <span>
+                  تم تسجيل التفعيل ({lastActivated.record.subscriberName}) بنجاح!
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setLastActivated(null)}
+                className="p-1 text-emerald-700/70 hover:text-emerald-900 dark:text-emerald-300 cursor-pointer"
+                title="إخفاء"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-500/30 text-xs font-mono text-slate-800 dark:text-slate-200 whitespace-pre-line">
+              {lastActivated.messageText}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {hasWhatsAppPhone ? (
+                <a
+                  href={lastActivated.whatsappUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => void onMarkWhatsAppSent(lastActivated.record.id)}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition-colors"
+                >
+                  <MessageSquare className="w-3.5 h-3.5" />
+                  <span>فتح واتساب وإرسال الرسالة (+{normalizedTargetPhone})</span>
+                  <ExternalLink className="w-3.5 h-3.5 opacity-80" />
+                </a>
+              ) : (
+                onOpenWhatsAppSettings && (
+                  <button
+                    type="button"
+                    onClick={onOpenWhatsAppSettings}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold transition-colors cursor-pointer"
+                  >
+                    <Settings2 className="w-3.5 h-3.5" />
+                    <span>حدد رقم الواتساب من الإعدادات لإرسال الرسالة</span>
+                  </button>
+                )
+              )}
+
+              <button
+                type="button"
+                onClick={() => handleCopyText(lastActivated.messageText, 'last')}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                {copiedId === 'last' ? (
+                  <Check className="w-3.5 h-3.5 text-emerald-600" />
+                ) : (
+                  <Copy className="w-3.5 h-3.5" />
+                )}
+                <span>{copiedId === 'last' ? 'تم النسخ' : 'نسخ الرسالة'}</span>
+              </button>
+            </div>
+          </div>
+        )}
+      </form>
+
+      {/* Day-by-Day Records Section */}
+      <div className="space-y-3">
+        {/* Controls Toolbar */}
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 space-y-3 shadow-sm dark:shadow-none">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            {/* Day Switcher */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setViewAllDays(false);
+                  setSelectedDateKey(todayKey);
+                }}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
+                  !viewAllDays && selectedDateKey === todayKey
+                    ? 'bg-teal-600 text-white border-teal-600'
+                    : 'bg-slate-50 dark:bg-slate-950 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-teal-400'
+                }`}
+              >
+                اليوم
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setViewAllDays(false);
+                  setSelectedDateKey(yesterdayKey);
+                }}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
+                  !viewAllDays && selectedDateKey === yesterdayKey
+                    ? 'bg-teal-600 text-white border-teal-600'
+                    : 'bg-slate-50 dark:bg-slate-950 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-teal-400'
+                }`}
+              >
+                أمس
+              </button>
+
+              <div className="inline-flex items-center gap-1 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl px-1.5 py-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setViewAllDays(false);
+                    setSelectedDateKey((prev) => shiftDateKey(prev, -1));
+                  }}
+                  className="p-1 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 cursor-pointer"
+                  title="اليوم السابق"
+                >
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+                <div className="flex items-center gap-1.5 px-1">
+                  <Calendar className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400 shrink-0" />
+                  <input
+                    type="date"
+                    value={selectedDateKey}
+                    onChange={(e) => {
+                      if (e.target.value) {
+                        setViewAllDays(false);
+                        setSelectedDateKey(e.target.value);
+                      }
+                    }}
+                    className="bg-transparent text-xs font-bold tabular-nums text-slate-900 dark:text-white focus:outline-none cursor-pointer"
+                    dir="ltr"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setViewAllDays(false);
+                    setSelectedDateKey((prev) => shiftDateKey(prev, 1));
+                  }}
+                  className="p-1 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 cursor-pointer"
+                  title="اليوم التالي"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setViewAllDays((prev) => !prev)}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
+                  viewAllDays
+                    ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 border-slate-900 dark:border-slate-100'
+                    : 'bg-slate-50 dark:bg-slate-950 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800'
+                }`}
+              >
+                كل الأيام ({totalUniqueDays})
+              </button>
+            </div>
+
+            {/* Export Excel Button */}
+            <button
+              type="button"
+              disabled={filteredRecords.length === 0}
+              onClick={handleExportExcel}
+              className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-black shadow-sm transition-colors cursor-pointer shrink-0"
+            >
+              <Download className="w-4 h-4" />
+              <span>
+                {viewAllDays ? 'تصدير الكل Excel' : 'تصدير هذا اليوم Excel'}
+              </span>
+            </button>
+          </div>
+
+          {/* Search & Channel Filters */}
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 pt-2 border-t border-slate-100 dark:border-slate-800">
+            <div className="relative flex-1">
+              <Search className="w-4 h-4 absolute right-3 top-2.5 text-slate-400" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="بحث بالاسم، BG، رقم الوصل، الفني أو الملاحظات..."
+                className="w-full pr-9 pl-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-white focus:outline-none focus:border-teal-500"
+              />
+            </div>
+
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <button
+                type="button"
+                onClick={() => setChannelFilter('all')}
+                className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold border cursor-pointer ${
+                  channelFilter === 'all'
+                    ? 'bg-teal-600 text-white border-teal-600'
+                    : 'bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-400 border-slate-200 dark:border-slate-700'
+                }`}
+              >
+                الكل
+              </button>
+              {ACTIVATION_CHANNELS.map((ch) => (
+                <button
+                  key={ch}
+                  type="button"
+                  onClick={() => setChannelFilter(ch)}
+                  className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold border cursor-pointer ${
+                    channelFilter === ch
+                      ? 'bg-teal-600 text-white border-teal-600'
+                      : 'bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-400 border-slate-200 dark:border-slate-700'
+                  }`}
+                >
+                  {ch}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        {/* Summary KPI Strip */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-3.5 shadow-sm dark:shadow-none">
+            <div className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
+              عدد التفعيلات
+            </div>
+            <div className="text-2xl font-black text-slate-900 dark:text-white mt-0.5 tabular-nums">
+              {stats.count}
+            </div>
+          </div>
+          <div className="bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-500/30 rounded-2xl p-3.5 shadow-sm dark:shadow-none">
+            <div className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400 flex items-center gap-1">
+              <Wallet className="w-3.5 h-3.5" />
+              <span>إجمالي المبالغ</span>
+            </div>
+            <div className="text-2xl font-black text-emerald-700 dark:text-emerald-300 mt-0.5 tabular-nums">
+              {stats.totalAmount}
+            </div>
+          </div>
+          <div className="bg-white dark:bg-slate-900 border border-amber-200 dark:border-amber-500/30 rounded-2xl p-3.5 shadow-sm dark:shadow-none">
+            <div className="text-[11px] font-bold text-amber-800 dark:text-amber-300 flex items-center gap-1">
+              <Truck className="w-3.5 h-3.5" />
+              <span>الدلفري ({stats.deliveryCount})</span>
+            </div>
+            <div className="text-2xl font-black text-amber-700 dark:text-amber-300 mt-0.5 tabular-nums">
+              {stats.deliveryAmount}
+            </div>
+          </div>
+          <div className="bg-white dark:bg-slate-900 border border-teal-200 dark:border-teal-500/30 rounded-2xl p-3.5 shadow-sm dark:shadow-none">
+            <div className="text-[11px] font-bold text-teal-700 dark:text-teal-300 flex items-center gap-1">
+              <Store className="w-3.5 h-3.5" />
+              <span>الشوب والمنافذ ({stats.shopAndOutletsCount})</span>
+            </div>
+            <div className="text-2xl font-black text-teal-700 dark:text-teal-300 mt-0.5 tabular-nums">
+              {stats.shopAndOutletsAmount}
+            </div>
+          </div>
+        </div>
+
+        {/* Delivery Tech Breakdown Strip (when delivery activations exist) */}
+        {deliveryTechSummary.length > 0 && (
+          <div className="bg-amber-50/70 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 rounded-2xl p-3 flex flex-wrap items-center gap-2 text-xs">
+            <span className="font-black text-amber-900 dark:text-amber-300 flex items-center gap-1.5 ml-1">
+              <Truck className="w-4 h-4 shrink-0" />
+              <span>مبالغ الدلفري حسب الفني:</span>
+            </span>
+            {deliveryTechSummary.map((item) => (
+              <span
+                key={item.name}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-white dark:bg-slate-900 border border-amber-200 dark:border-amber-500/30 font-bold text-slate-800 dark:text-slate-200"
+              >
+                <span>{item.name}</span>
+                <span className="text-amber-700 dark:text-amber-300 tabular-nums">
+                  ({item.count}) — {item.total}
+                </span>
+              </span>
+            ))}
+          </div>
+        )}
+
+        {/* Saved Records List */}
+        {filteredRecords.length === 0 ? (
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-10 text-center space-y-2 shadow-sm dark:shadow-none">
+            <Zap className="w-9 h-9 mx-auto text-slate-300 dark:text-slate-600" />
+            <p className="text-sm font-bold text-slate-700 dark:text-slate-300">
+              {viewAllDays
+                ? 'لا توجد تفعيلات مطابقة للبحث'
+                : `لا توجد تفعيلات مسجلة ليوم ${selectedDateKey}`}
+            </p>
+            {(channelFilter !== 'all' || searchQuery) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setChannelFilter('all');
+                  setSearchQuery('');
+                }}
+                className="text-xs font-bold text-teal-600 dark:text-teal-400 hover:underline cursor-pointer"
+              >
+                إعادة ضبط البحث والفلاتر
+              </button>
+            )}
+          </div>
+        ) : viewAllDays ? (
+          <div className="space-y-4">
+            {groupedByDay.map(([dateKey, dayRecords]) => {
+              const daySum = dayRecords.reduce((s, r) => s + (Number(r.price) || 0), 0);
+              return (
+                <div
+                  key={dateKey}
+                  className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden shadow-sm dark:shadow-none"
+                >
+                  <div className="px-4 py-3 bg-slate-50 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-xs sm:text-sm font-black text-slate-900 dark:text-white">
+                      <Calendar className="w-4 h-4 text-teal-600 dark:text-teal-400 shrink-0" />
+                      <span>{formatArabicDayHeading(dateKey)}</span>
+                      <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400" dir="ltr">
+                        ({dateKey})
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2 text-xs">
+                      <span className="px-2.5 py-0.5 rounded-lg bg-slate-200/80 dark:bg-slate-800 text-slate-800 dark:text-slate-200 font-bold tabular-nums">
+                        {dayRecords.length} تفعيل
+                      </span>
+                      <span className="px-2.5 py-0.5 rounded-lg bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-500/30 font-black tabular-nums">
+                        المجموع: {daySum}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          exportActivationsToExcel(
+                            dayRecords,
+                            `تفعيلات ${dateKey}`,
+                            `تفعيلات_${dateKey}.xlsx`
+                          )
+                        }
+                        className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold cursor-pointer"
+                        title={`تصدير تفعيلات ${dateKey} إلى Excel`}
+                      >
+                        <Download className="w-3 h-3" />
+                        <span>Excel</span>
+                      </button>
+                    </div>
+                  </div>
+                  {renderRecordRows(dayRecords)}
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden shadow-sm dark:shadow-none">
+            <div className="px-4 py-3 bg-slate-50 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs sm:text-sm font-black text-slate-900 dark:text-white">
+                <Calendar className="w-4 h-4 text-teal-600 dark:text-teal-400 shrink-0" />
+                <span>{formatArabicDayHeading(selectedDateKey)}</span>
+              </div>
+              <div className="flex items-center gap-2 text-xs font-bold">
+                <span className="text-slate-600 dark:text-slate-400 tabular-nums">
+                  {filteredRecords.length} سجل
+                </span>
+                <span className="px-2.5 py-0.5 rounded-lg bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-500/30 font-black tabular-nums">
+                  الإجمالي: {stats.totalAmount}
+                </span>
+              </div>
+            </div>
+            {renderRecordRows(filteredRecords)}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};

@@ -39,8 +39,14 @@ import {
   QuizCategoryId,
   WeeklyWinnerRecord,
   FollowUpReviewStatus,
+  FollowUpRejectionRecord,
   TaskStatus,
+  ActivationRecord,
+  ActivationChannel,
+  ActivationSettings,
+  CardOrderSettings,
 } from './types';
+import { normalizeCardOrderSettings } from './utils/cardOrder';
 import { SEVEN_DAYS_MS, isTaskOlderThanOneWeek, calculateDurationSeconds, formatDurationArabic } from './utils/time';
 import { DEFAULT_DEDUCTION_SETTINGS } from './utils/deductions';
 import { isDemoTechnicianUser } from './utils/storage';
@@ -670,6 +676,11 @@ export async function completeTaskInFirebase(
     durationSecs += calculateDurationSeconds(startIso, completedAtIso);
   }
   const formattedDuration = formatDurationArabic(durationSecs);
+  const trimmedNewNote = (completionNotes || '').trim();
+  const hasFollowUpHistory =
+    !!task.returnedByFollowUp || (task.followUpRejectionHistory && task.followUpRejectionHistory.length > 0);
+  const nextCompletionNotes =
+    trimmedNewNote || (hasFollowUpHistory ? (task.completionNotes || '').trim() : '');
 
   try {
     const taskDocRef = doc(db, TASKS_COLLECTION, task.id);
@@ -677,9 +688,10 @@ export async function completeTaskInFirebase(
       completedAt: completedAtIso,
       durationSeconds: durationSecs,
       durationFormatted: formattedDuration,
-      completionNotes: completionNotes?.trim() || '',
+      completionNotes: nextCompletionNotes,
       status: 'completed',
       followUpStatus: 'pending_review',
+      returnedByFollowUp: false,
     };
     if (completeLocation) {
       updatePayload.completeLocation = completeLocation;
@@ -691,7 +703,9 @@ export async function completeTaskInFirebase(
 }
 
 /**
- * Follow-Up Department reviews and certifies (or flags/rejects) a completed or technician-acted task
+ * Follow-Up Department reviews and certifies (or rejects/reopens) a completed or technician-acted task.
+ * When rejecting a completed task, atomically reopens it back to the technician as 'in_progress'
+ * while preserving the technician's previous completion note and the follow-up rejection reason.
  */
 export async function reviewTaskByFollowUpInFirebase(params: {
   taskId: string;
@@ -701,15 +715,85 @@ export async function reviewTaskByFollowUpInFirebase(params: {
   note?: string;
 }): Promise<void> {
   const nowIso = new Date().toISOString();
+  const cleanNote = (params.note || '').trim().slice(0, 500);
+  const taskDocRef = doc(db, TASKS_COLLECTION, params.taskId);
+
   try {
-    const taskDocRef = doc(db, TASKS_COLLECTION, params.taskId);
-    await updateDoc(taskDocRef, {
-      followUpStatus: params.status,
-      followUpActionSnapshot: params.actionSnapshot,
-      followUpReviewedById: params.reviewer.id,
-      followUpReviewedBy: params.reviewer.fullName,
-      followUpReviewedAt: nowIso,
-      followUpNote: (params.note || '').trim().slice(0, 500),
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(taskDocRef);
+      if (!snap.exists()) {
+        throw new Error('المهمة غير موجودة أو تم حذفها.');
+      }
+      const taskData = snap.data() as MaintenanceTask;
+      const isCompletedTask =
+        params.actionSnapshot === 'completed' ||
+        taskData.status === 'completed' ||
+        !!taskData.completedAt;
+
+      if (params.status === 'rejected' && isCompletedTask) {
+        const existingHistory = Array.isArray(taskData.followUpRejectionHistory)
+          ? taskData.followUpRejectionHistory
+          : [];
+        const newRecord: FollowUpRejectionRecord = {
+          round: existingHistory.length + 1,
+          rejectedAt: nowIso,
+          rejectedById: params.reviewer.id,
+          rejectedBy: params.reviewer.fullName,
+          followUpNote: cleanNote || 'تم رفض المهمة وإعادتها للفني للمراجعة والاستكمال',
+          previousCompletionNotes: (taskData.completionNotes || '').trim(),
+          previousCompletedAt: taskData.completedAt || null,
+        };
+        const updatedHistory = [...existingHistory, newRecord].slice(-20);
+        const preservedAccumulated =
+          typeof taskData.durationSeconds === 'number' && taskData.durationSeconds >= 0
+            ? taskData.durationSeconds
+            : taskData.accumulatedSeconds || 0;
+
+        tx.update(taskDocRef, {
+          status: 'in_progress',
+          completedAt: null,
+          durationSeconds: null,
+          durationFormatted: null,
+          resumedAt: nowIso,
+          pausedAt: null,
+          suspendedAt: null,
+          accumulatedSeconds: preservedAccumulated,
+          followUpStatus: 'rejected',
+          followUpActionSnapshot: 'completed',
+          followUpReviewedById: params.reviewer.id,
+          followUpReviewedBy: params.reviewer.fullName,
+          followUpReviewedAt: nowIso,
+          followUpNote: newRecord.followUpNote,
+          returnedByFollowUp: true,
+          followUpRejectionHistory: updatedHistory,
+        });
+        return;
+      }
+
+      if (params.status === 'approved') {
+        if (taskData.returnedByFollowUp && taskData.status === 'in_progress') {
+          throw new Error('المهمة مُعادة حالياً للفني، بانتظار إعادة إنجازها قبل التصديق.');
+        }
+        tx.update(taskDocRef, {
+          followUpStatus: 'approved',
+          followUpActionSnapshot: params.actionSnapshot,
+          followUpReviewedById: params.reviewer.id,
+          followUpReviewedBy: params.reviewer.fullName,
+          followUpReviewedAt: nowIso,
+          followUpNote: cleanNote,
+          returnedByFollowUp: false,
+        });
+        return;
+      }
+
+      tx.update(taskDocRef, {
+        followUpStatus: params.status,
+        followUpActionSnapshot: params.actionSnapshot,
+        followUpReviewedById: params.reviewer.id,
+        followUpReviewedBy: params.reviewer.fullName,
+        followUpReviewedAt: nowIso,
+        followUpNote: cleanNote,
+      });
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `${TASKS_COLLECTION}/${params.taskId}`);
@@ -3008,6 +3092,237 @@ export async function deleteWeeklyWinnerFromFirebase(weekId: string): Promise<vo
     throw error;
   }
 }
+
+const ACTIVATIONS_COLLECTION = 'activations';
+const ACTIVATION_SETTINGS_DOC_ID = 'activations';
+const ACTIVATION_SETTINGS_LOCAL_KEY = 'isp_activation_settings_v1';
+
+export function subscribeToActivationSettings(
+  onUpdate: (settings: ActivationSettings) => void
+): Unsubscribe {
+  try {
+    const cached = localStorage.getItem(ACTIVATION_SETTINGS_LOCAL_KEY);
+    if (cached) {
+      const parsed = JSON.parse(cached) as ActivationSettings;
+      if (parsed && typeof parsed.whatsappPhone === 'string') {
+        onUpdate(parsed);
+      }
+    }
+  } catch {
+    // Ignore storage errors
+  }
+
+  const docRef = doc(db, SETTINGS_COLLECTION, ACTIVATION_SETTINGS_DOC_ID);
+  return onSnapshot(
+    docRef,
+    (snapshot) => {
+      if (snapshot.exists()) {
+        const data = snapshot.data() as ActivationSettings;
+        const normalized: ActivationSettings = {
+          whatsappPhone: typeof data.whatsappPhone === 'string' ? data.whatsappPhone : '',
+          updatedAt: data.updatedAt,
+          updatedBy: data.updatedBy,
+        };
+        try {
+          localStorage.setItem(ACTIVATION_SETTINGS_LOCAL_KEY, JSON.stringify(normalized));
+        } catch {
+          // Ignore
+        }
+        onUpdate(normalized);
+      }
+    },
+    (error) => {
+      console.warn('Could not subscribe to activation settings:', error);
+    }
+  );
+}
+
+export async function saveActivationSettingsToFirebase(
+  settings: ActivationSettings
+): Promise<void> {
+  const payload: ActivationSettings = {
+    whatsappPhone: settings.whatsappPhone.trim().slice(0, 40),
+    updatedAt: settings.updatedAt || new Date().toISOString(),
+    updatedBy: (settings.updatedBy || '').trim().slice(0, 120),
+  };
+
+  try {
+    localStorage.setItem(ACTIVATION_SETTINGS_LOCAL_KEY, JSON.stringify(payload));
+  } catch {
+    // Ignore
+  }
+
+  try {
+    await setDoc(doc(db, SETTINGS_COLLECTION, ACTIVATION_SETTINGS_DOC_ID), payload, { merge: true });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `${SETTINGS_COLLECTION}/${ACTIVATION_SETTINGS_DOC_ID}`);
+    throw error;
+  }
+}
+
+export function subscribeToActivations(
+  onUpdate: (records: ActivationRecord[]) => void,
+  onLoaded?: () => void
+): Unsubscribe {
+  const colRef = collection(db, ACTIVATIONS_COLLECTION);
+  const q = query(colRef, orderBy('createdAt', 'desc'), limit(1000));
+
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list: ActivationRecord[] = [];
+      snapshot.forEach((docSnap) => {
+        const data = docSnap.data() as ActivationRecord;
+        list.push({ ...data, id: docSnap.id });
+      });
+      onUpdate(list);
+      if (onLoaded) onLoaded();
+    },
+    (error) => {
+      console.error('Firestore activations onSnapshot error:', error);
+      handleFirestoreError(error, OperationType.LIST, ACTIVATIONS_COLLECTION);
+      if (onLoaded) onLoaded();
+    }
+  );
+}
+
+export async function addActivationToFirebase(params: {
+  subscriberName: string;
+  bg: string;
+  price: number;
+  channel: ActivationChannel;
+  receiptNumber?: string;
+  deliveryTechnicianId?: string;
+  deliveryTechnicianName?: string;
+  notes?: string;
+  dateKey: string;
+  createdById: string;
+  createdByName: string;
+  markWhatsAppSent?: boolean;
+}): Promise<ActivationRecord> {
+  const nowIso = new Date().toISOString();
+  const id = `act_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+
+  const cleanPrice = Number(params.price);
+  if (!Number.isFinite(cleanPrice) || cleanPrice <= 0 || cleanPrice > 10000000) {
+    throw new Error('يرجى تحديد سعر صحيح للتفعيل.');
+  }
+
+  const record: ActivationRecord = {
+    id,
+    subscriberName: params.subscriberName.trim().slice(0, 120),
+    bg: params.bg.trim().slice(0, 120),
+    price: cleanPrice,
+    channel: params.channel,
+    dateKey: params.dateKey.trim().slice(0, 10),
+    createdAt: nowIso,
+    createdById: params.createdById.trim().slice(0, 128),
+    createdByName: params.createdByName.trim().slice(0, 120),
+    whatsappSentAt: params.markWhatsAppSent ? nowIso : null,
+  };
+
+  const cleanReceipt = (params.receiptNumber || '').trim().slice(0, 60);
+  if (cleanReceipt) record.receiptNumber = cleanReceipt;
+
+  if (params.channel === 'دلفري') {
+    const techId = (params.deliveryTechnicianId || '').trim().slice(0, 128);
+    const techName = (params.deliveryTechnicianName || '').trim().slice(0, 120);
+    if (techId) record.deliveryTechnicianId = techId;
+    if (techName) record.deliveryTechnicianName = techName;
+  }
+
+  const cleanNotes = (params.notes || '').trim().slice(0, 500);
+  if (cleanNotes) record.notes = cleanNotes;
+
+  try {
+    await setDoc(doc(db, ACTIVATIONS_COLLECTION, id), record);
+    return record;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `${ACTIVATIONS_COLLECTION}/${id}`);
+    throw error;
+  }
+}
+
+export async function markActivationWhatsAppSentInFirebase(id: string): Promise<void> {
+  try {
+    await updateDoc(doc(db, ACTIVATIONS_COLLECTION, id), {
+      whatsappSentAt: new Date().toISOString(),
+    });
+  } catch (error) {
+    console.warn('Could not mark activation WhatsApp sent:', error);
+  }
+}
+
+export async function deleteActivationFromFirebase(id: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, ACTIVATIONS_COLLECTION, id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `${ACTIVATIONS_COLLECTION}/${id}`);
+    throw error;
+  }
+}
+
+const CARD_ORDER_SETTINGS_DOC_ID = 'card_order';
+const CARD_ORDER_LOCAL_KEY = 'isp_card_order_settings_v1';
+
+export function subscribeToCardOrderSettings(
+  onUpdate: (settings: CardOrderSettings) => void
+): Unsubscribe {
+  try {
+    const cached = localStorage.getItem(CARD_ORDER_LOCAL_KEY);
+    if (cached) {
+      const parsed = JSON.parse(cached) as Partial<CardOrderSettings>;
+      onUpdate(normalizeCardOrderSettings(parsed));
+    }
+  } catch {
+    // Ignore storage errors
+  }
+
+  const docRef = doc(db, SETTINGS_COLLECTION, CARD_ORDER_SETTINGS_DOC_ID);
+  return onSnapshot(
+    docRef,
+    (snapshot) => {
+      if (snapshot.exists()) {
+        const normalized = normalizeCardOrderSettings(snapshot.data() as Partial<CardOrderSettings>);
+        try {
+          localStorage.setItem(CARD_ORDER_LOCAL_KEY, JSON.stringify(normalized));
+        } catch {
+          // Ignore
+        }
+        onUpdate(normalized);
+      }
+    },
+    (error) => {
+      console.warn('Could not subscribe to card order settings:', error);
+    }
+  );
+}
+
+export async function saveCardOrderSettingsToFirebase(
+  settings: CardOrderSettings
+): Promise<void> {
+  const normalized = normalizeCardOrderSettings({
+    navOrder: settings.navOrder,
+    techCardsOrder: settings.techCardsOrder,
+    updatedAt: settings.updatedAt || new Date().toISOString(),
+    updatedBy: (settings.updatedBy || '').trim().slice(0, 120),
+  });
+
+  try {
+    localStorage.setItem(CARD_ORDER_LOCAL_KEY, JSON.stringify(normalized));
+  } catch {
+    // Ignore
+  }
+
+  try {
+    await setDoc(doc(db, SETTINGS_COLLECTION, CARD_ORDER_SETTINGS_DOC_ID), normalized, { merge: true });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `${SETTINGS_COLLECTION}/${CARD_ORDER_SETTINGS_DOC_ID}`);
+    throw error;
+  }
+}
+
+
 
 
 

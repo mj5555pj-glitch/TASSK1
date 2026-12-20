@@ -95,6 +95,9 @@
         "acceptDelayDeduction": { "type": "number" },
         "completionDelayMinutes": { "type": "number" },
         "completionDelayDeduction": { "type": "number" },
+        "whatsappPhone": { "type": "string", "maxLength": 40 },
+        "navOrder": { "type": "array", "maxItems": 20 },
+        "techCardsOrder": { "type": "array", "maxItems": 15 },
         "updatedAt": { "type": "string" },
         "updatedBy": { "type": "string" }
       }
@@ -317,6 +320,31 @@
         "recordedAt": { "type": "string", "maxLength": 50 }
       },
       "required": ["id", "weekStartIso", "weekEndIso", "weekLabel", "technicianId", "technicianName", "totalScore", "stars", "completedCount", "avgCompletionFormatted", "recordedAt"]
+    },
+    "ActivationRecord": {
+      "title": "ActivationRecord",
+      "description": "Recorded daily subscriber activation with BG username, price, activation channel, optional delivery technician, receipt number, and WhatsApp dispatch tracking",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "subscriberName": { "type": "string", "maxLength": 120 },
+        "bg": { "type": "string", "maxLength": 120 },
+        "price": { "type": "number" },
+        "channel": {
+          "type": "string",
+          "enum": ["الشوب", "دلفري", "منفذ اسواق حمودي", "منفذ اسواق الخير", "منفذ اسواق ابو نورس", "منفذ مكتبه شغف"]
+        },
+        "receiptNumber": { "type": "string", "maxLength": 60 },
+        "deliveryTechnicianId": { "type": "string", "maxLength": 128 },
+        "deliveryTechnicianName": { "type": "string", "maxLength": 120 },
+        "notes": { "type": "string", "maxLength": 500 },
+        "dateKey": { "type": "string", "maxLength": 10 },
+        "createdAt": { "type": "string", "maxLength": 50 },
+        "createdById": { "type": "string", "maxLength": 128 },
+        "createdByName": { "type": "string", "maxLength": 120 },
+        "whatsappSentAt": { "type": "string", "maxLength": 50 }
+      },
+      "required": ["id", "subscriberName", "bg", "price", "channel", "dateKey", "createdAt", "createdById", "createdByName"]
     }
   },
   "firestore": {
@@ -367,6 +395,10 @@
     "/weekly_winners/{weekId}": {
       "schema": "WeeklyWinner",
       "description": "Permanent record of 1st-place technician winners for completed evaluation weeks"
+    },
+    "/activations/{activationId}": {
+      "schema": "ActivationRecord",
+      "description": "Day-by-day subscriber activation records with Excel export support"
     }
   }
 }

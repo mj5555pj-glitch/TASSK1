@@ -13,6 +13,7 @@ export const FULL_MANAGER_PERMISSIONS: SupervisorPermissions = {
   canSettleDebts: true,
   canViewLocations: true,
   canViewFollowUp: true,
+  canViewActivations: true,
 };
 
 export const DEFAULT_SUPERVISOR_PERMISSIONS: SupervisorPermissions = {
@@ -28,6 +29,7 @@ export const DEFAULT_SUPERVISOR_PERMISSIONS: SupervisorPermissions = {
   canSettleDebts: false,
   canViewLocations: true,
   canViewFollowUp: false,
+  canViewActivations: true,
 };
 
 export const OPERATIONS_ONLY_PERMISSIONS: SupervisorPermissions = {
@@ -43,6 +45,39 @@ export const OPERATIONS_ONLY_PERMISSIONS: SupervisorPermissions = {
   canSettleDebts: false,
   canViewLocations: true,
   canViewFollowUp: false,
+  canViewActivations: false,
+};
+
+export const DEFAULT_FOLLOW_UP_PERMISSIONS: SupervisorPermissions = {
+  canDispatchTasks: false,
+  canUseTaskBoard: false,
+  canMonitorTasks: false,
+  canViewEvaluation: false,
+  canAccessWarehouse: false,
+  canViewArchive: false,
+  canManageTechnicians: false,
+  canManageDeductions: false,
+  canEditWhatsAppTemplate: false,
+  canSettleDebts: false,
+  canViewLocations: false,
+  canViewFollowUp: true,
+  canViewActivations: false,
+};
+
+export const FOLLOW_UP_EXTENDED_PERMISSIONS: SupervisorPermissions = {
+  canDispatchTasks: false,
+  canUseTaskBoard: false,
+  canMonitorTasks: true,
+  canViewEvaluation: false,
+  canAccessWarehouse: false,
+  canViewArchive: true,
+  canManageTechnicians: false,
+  canManageDeductions: false,
+  canEditWhatsAppTemplate: false,
+  canSettleDebts: false,
+  canViewLocations: false,
+  canViewFollowUp: true,
+  canViewActivations: false,
 };
 
 export interface PermissionItemMeta {
@@ -75,6 +110,12 @@ export const SUPERVISOR_PERMISSION_ITEMS: PermissionItemMeta[] = [
     key: 'canViewFollowUp',
     label: 'قسم المتابعة والتصديق',
     description: 'مراجعة وتصديق المهام المكتملة أو التي اتخذ الفني إجراءً عليها وإرسال رسائل المتابعة',
+    category: 'pages',
+  },
+  {
+    key: 'canViewActivations',
+    label: 'التفعيلات',
+    description: 'تسجيل التفعيلات اليومية وإرسالها عبر الواتساب وتصدير السجل إلى ملف إكسل',
     category: 'pages',
   },
   {
@@ -142,6 +183,7 @@ export function getEffectivePermissions(user: User | null | undefined): Supervis
       canSettleDebts: false,
       canViewLocations: false,
       canViewFollowUp: false,
+      canViewActivations: false,
     };
   }
 
@@ -151,18 +193,8 @@ export function getEffectivePermissions(user: User | null | undefined): Supervis
 
   if (user.role === 'follow_up') {
     return {
-      canDispatchTasks: false,
-      canUseTaskBoard: false,
-      canMonitorTasks: false,
-      canViewEvaluation: false,
-      canAccessWarehouse: false,
-      canViewArchive: false,
-      canManageTechnicians: false,
-      canManageDeductions: false,
-      canEditWhatsAppTemplate: false,
-      canSettleDebts: false,
-      canViewLocations: false,
-      canViewFollowUp: true,
+      ...DEFAULT_FOLLOW_UP_PERMISSIONS,
+      ...(user.permissions || {}),
     };
   }
 
@@ -186,13 +218,13 @@ export function getEffectivePermissions(user: User | null | undefined): Supervis
     canSettleDebts: false,
     canViewLocations: false,
     canViewFollowUp: false,
+    canViewActivations: false,
   };
 }
 
 export function canAccessPage(user: User | null | undefined, page: PageView): boolean {
   if (!user) return false;
   if (user.role === 'technician') return page === 'technician_queue';
-  if (user.role === 'follow_up') return page === 'follow_up';
   if (user.role === 'manager') return page !== 'technician_queue';
 
   const perms = getEffectivePermissions(user);
@@ -205,14 +237,16 @@ export function canAccessPage(user: User | null | undefined, page: PageView): bo
       return perms.canMonitorTasks;
     case 'follow_up':
       return perms.canViewFollowUp;
+    case 'activations':
+      return perms.canViewActivations;
     case 'evaluation':
       return perms.canViewEvaluation;
     case 'quiz_results':
-      return user.role === 'supervisor' || user.role === 'manager';
+      return user.role === 'supervisor';
     case 'warehouse':
       return perms.canAccessWarehouse;
     case 'material_requests':
-      return user.role === 'supervisor' || user.role === 'manager';
+      return user.role === 'supervisor';
     case 'technician_locations':
       return perms.canViewLocations;
     case 'archive':
@@ -225,21 +259,34 @@ export function canAccessPage(user: User | null | undefined, page: PageView): bo
 export function getFirstAllowedPage(user: User | null | undefined): PageView | null {
   if (!user) return null;
   if (user.role === 'technician') return 'technician_queue';
-  if (user.role === 'follow_up') return 'follow_up';
   if (user.role === 'manager') return 'dispatch';
 
-  const order: PageView[] = [
-    'dispatch',
-    'task_board',
-    'monitoring',
-    'follow_up',
-    'evaluation',
-    'quiz_results',
-    'warehouse',
-    'material_requests',
-    'technician_locations',
-    'archive',
-  ];
+  const order: PageView[] =
+    user.role === 'follow_up'
+      ? [
+          'follow_up',
+          'activations',
+          'monitoring',
+          'archive',
+          'dispatch',
+          'task_board',
+          'evaluation',
+          'warehouse',
+          'technician_locations',
+        ]
+      : [
+          'dispatch',
+          'task_board',
+          'monitoring',
+          'follow_up',
+          'activations',
+          'evaluation',
+          'quiz_results',
+          'warehouse',
+          'material_requests',
+          'technician_locations',
+          'archive',
+        ];
   for (const page of order) {
     if (canAccessPage(user, page)) {
       return page;

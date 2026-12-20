@@ -10,7 +10,7 @@ export function resolveFollowUpTaskAction(task: MaintenanceTask): TaskStatus | n
   if (task.status === 'rejected' || !!task.rejectedAt) return 'rejected';
   if (task.status === 'suspended' || !!task.suspendedAt) return 'suspended';
   if (task.status === 'paused' || !!task.pausedAt) return 'paused';
-  if (task.status === 'in_progress' || !!task.acceptedAt) return 'in_progress';
+  // In-progress tasks (including tasks returned by Follow-Up) stay hidden until completed
   return null;
 }
 
@@ -44,6 +44,9 @@ export function getFollowUpActionLabel(status: TaskStatus): string {
  */
 export function getEffectiveFollowUpStatus(task: MaintenanceTask): FollowUpReviewStatus {
   const currentAction = resolveFollowUpTaskAction(task);
+  if (task.returnedByFollowUp && task.status === 'in_progress') {
+    return 'rejected';
+  }
   if (!task.followUpStatus || task.followUpStatus === 'pending_review') {
     return 'pending_review';
   }

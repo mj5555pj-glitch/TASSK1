@@ -28,6 +28,7 @@ import {
   BadgeCheck,
   UserCheck,
   Send,
+  History,
 } from 'lucide-react';
 
 interface Props {
@@ -46,7 +47,7 @@ interface Props {
 }
 
 type ReviewFilter = 'pending_review' | 'completed_pending' | 'approved' | 'rejected' | 'all';
-type ActionFilter = 'all' | 'completed' | 'rejected' | 'suspended' | 'paused' | 'in_progress';
+type ActionFilter = 'all' | 'completed' | 'rejected' | 'suspended' | 'paused';
 
 function getActionBadgeClasses(action: TaskStatus): string {
   switch (action) {
@@ -94,6 +95,7 @@ export const FollowUpPage: React.FC<Props> = ({
   const [noteOpenTaskId, setNoteOpenTaskId] = useState<string | null>(null);
   const [pendingDecision, setPendingDecision] = useState<'approved' | 'rejected'>('rejected');
   const [noteText, setNoteText] = useState<string>('');
+  const [noteError, setNoteError] = useState<string | null>(null);
   const [savingTaskId, setSavingTaskId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
 
@@ -137,11 +139,10 @@ export const FollowUpPage: React.FC<Props> = ({
       rejected: 0,
       suspended: 0,
       paused: 0,
-      in_progress: 0,
     };
     actedTasks.forEach((t) => {
       const act = resolveFollowUpTaskAction(t);
-      if (act === 'completed' || act === 'rejected' || act === 'suspended' || act === 'paused' || act === 'in_progress') {
+      if (act === 'completed' || act === 'rejected' || act === 'suspended' || act === 'paused') {
         counts[act] += 1;
       }
     });
@@ -180,6 +181,12 @@ export const FollowUpPage: React.FC<Props> = ({
           task.rejectReason || '',
           task.suspendReason || '',
           task.pauseReason || '',
+          task.followUpNote || '',
+          ...(task.followUpRejectionHistory || []).flatMap((h) => [
+            h.followUpNote || '',
+            h.previousCompletionNotes || '',
+            h.rejectedBy || '',
+          ]),
         ]
           .join(' ')
           .toLowerCase();
@@ -198,13 +205,21 @@ export const FollowUpPage: React.FC<Props> = ({
     const actionSnapshot = resolveFollowUpTaskAction(task);
     if (!actionSnapshot) return;
 
+    const cleanNote = (note || '').trim();
+    const isRejectingCompleted = decision === 'rejected' && actionSnapshot === 'completed';
+    if (isRejectingCompleted && !cleanNote) {
+      setNoteError('يرجى كتابة سبب رفض المهمة ليظهر للفني ويُحفظ في سجل المتابعة.');
+      return;
+    }
+
     try {
+      setNoteError(null);
       setSavingTaskId(task.id);
       await onReviewTask({
         taskId: task.id,
         status: decision,
         actionSnapshot,
-        note,
+        note: cleanNote,
       });
       setNoteOpenTaskId(null);
       setNoteText('');
@@ -213,11 +228,14 @@ export const FollowUpPage: React.FC<Props> = ({
           ? actionSnapshot === 'completed'
             ? `تم تصديق المهمة المكتملة (${task.taskNumber}) بنجاح.`
             : `تمت الموافقة وتوثيق مراجعة المهمة (${task.taskNumber}).`
+          : isRejectingCompleted
+          ? `تم رفض المهمة (${task.taskNumber}) وإعادتها للفني (جارية) مع حفظ الملاحظات السابقة.`
           : `تم تسجيل ملاحظة / رفض مراجعة المهمة (${task.taskNumber}).`
       );
-      setTimeout(() => setFeedback(null), 3500);
+      setTimeout(() => setFeedback(null), 4000);
     } catch (err) {
       console.error('Failed to submit follow-up review:', err);
+      setNoteError(err instanceof Error ? err.message : 'تعذر حفظ القرار، يرجى المحاولة مرة أخرى.');
     } finally {
       setSavingTaskId(null);
     }
@@ -226,7 +244,14 @@ export const FollowUpPage: React.FC<Props> = ({
   const openNoteBox = (task: MaintenanceTask, decision: 'approved' | 'rejected') => {
     setNoteOpenTaskId(task.id);
     setPendingDecision(decision);
-    setNoteText(task.followUpNote || '');
+    setNoteError(null);
+    const action = resolveFollowUpTaskAction(task);
+    // Start fresh when rejecting a completed task so reviewer writes the specific new rejection reason
+    if (decision === 'rejected' && action === 'completed') {
+      setNoteText('');
+    } else {
+      setNoteText(task.followUpNote || '');
+    }
   };
 
   const whatsAppTaskStatusLabel = whatsAppTask
@@ -457,7 +482,6 @@ export const FollowUpPage: React.FC<Props> = ({
               { id: 'rejected', label: 'مرفوضة / مغلقة' },
               { id: 'suspended', label: 'معلقة' },
               { id: 'paused', label: 'متوقفة مؤقتاً' },
-              { id: 'in_progress', label: 'قيد التنفيذ' },
             ] as { id: ActionFilter; label: string }[]
           ).map((chip) => {
             const active = actionFilter === chip.id;
@@ -524,6 +548,12 @@ export const FollowUpPage: React.FC<Props> = ({
               action === 'rejected'
                 ? task.rejectedByName || task.assignedToName
                 : task.assignedToName;
+            const rejectionHistory = Array.isArray(task.followUpRejectionHistory)
+              ? task.followUpRejectionHistory
+              : [];
+            const isReturnedInProgress = !!task.returnedByFollowUp && action === 'in_progress';
+            const isRecompletedAfterRejection =
+              action === 'completed' && rejectionHistory.length > 0 && reviewStatus === 'pending_review';
 
             return (
               <div
@@ -533,6 +563,8 @@ export const FollowUpPage: React.FC<Props> = ({
                     ? 'border-sky-300 dark:border-sky-500/40'
                     : reviewStatus === 'rejected'
                     ? 'border-rose-300 dark:border-rose-500/40'
+                    : isRecompletedAfterRejection
+                    ? 'border-amber-400 dark:border-amber-500/50 ring-1 ring-amber-200 dark:ring-amber-500/20'
                     : action === 'completed'
                     ? 'border-emerald-300 dark:border-emerald-500/35'
                     : 'border-slate-200 dark:border-slate-800'
@@ -554,6 +586,18 @@ export const FollowUpPage: React.FC<Props> = ({
                         {getActionIcon(action)}
                         <span>{actionLabel}</span>
                       </span>
+                      {isRecompletedAfterRejection && (
+                        <span className="px-2 py-0.5 rounded-md text-[11px] font-black bg-amber-50 dark:bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-500/40 inline-flex items-center gap-1">
+                          <History className="w-3 h-3" />
+                          <span>أُعيد إنجازها بعد رفض المتابعة ({rejectionHistory.length})</span>
+                        </span>
+                      )}
+                      {isReturnedInProgress && (
+                        <span className="px-2 py-0.5 rounded-md text-[11px] font-black bg-rose-50 dark:bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-500/30 inline-flex items-center gap-1">
+                          <RotateCcw className="w-3 h-3" />
+                          <span>بانتظار إعادة إنجاز الفني</span>
+                        </span>
+                      )}
                     </div>
 
                     {/* Certification Status Badge */}
@@ -565,12 +609,12 @@ export const FollowUpPage: React.FC<Props> = ({
                     ) : reviewStatus === 'rejected' ? (
                       <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-black bg-rose-50 dark:bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-500/30">
                         <XCircle className="w-3.5 h-3.5" />
-                        <span>مرفوضة / ملاحظة</span>
+                        <span>{isReturnedInProgress ? 'مرفوضة ومُعادة للفني' : 'مرفوضة / ملاحظة'}</span>
                       </span>
                     ) : (
                       <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-black bg-amber-50 dark:bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-500/30">
                         <Clock className="w-3.5 h-3.5" />
-                        <span>بانتظار المراجعة</span>
+                        <span>{isRecompletedAfterRejection ? 'إعادة مراجعة' : 'بانتظار المراجعة'}</span>
                       </span>
                     )}
                   </div>
@@ -619,7 +663,7 @@ export const FollowUpPage: React.FC<Props> = ({
                     </div>
                   )}
 
-                  {techNote && (
+                  {techNote && !isReturnedInProgress && (
                     <div
                       className={`p-2.5 rounded-xl border text-xs ${
                         action === 'completed'
@@ -629,8 +673,56 @@ export const FollowUpPage: React.FC<Props> = ({
                           : 'bg-amber-50/70 dark:bg-amber-950/25 border-amber-200 dark:border-amber-500/30 text-amber-900 dark:text-amber-200'
                       }`}
                     >
-                      <span className="font-bold block mb-0.5">{techNote.label}:</span>
+                      <span className="font-bold block mb-0.5">
+                        {action === 'completed' && rejectionHistory.length > 0
+                          ? 'ملاحظة الفني الجديدة (بعد الإعادة):'
+                          : `${techNote.label}:`}
+                      </span>
                       {techNote.text}
+                    </div>
+                  )}
+
+                  {/* Full Rejection & Prior Completion Notes History */}
+                  {rejectionHistory.length > 0 && (
+                    <div className="p-3 rounded-xl bg-rose-50/70 dark:bg-rose-950/25 border border-rose-200 dark:border-rose-500/35 space-y-2.5 text-xs">
+                      <div className="flex items-center gap-1.5 text-rose-800 dark:text-rose-300 font-black">
+                        <History className="w-3.5 h-3.5 shrink-0" />
+                        <span>سجل الرفض والملاحظات السابقة ({rejectionHistory.length})</span>
+                      </div>
+                      <div className="space-y-2">
+                        {rejectionHistory.map((entry, idx) => (
+                          <div
+                            key={`${entry.rejectedAt}-${idx}`}
+                            className="p-2.5 rounded-lg bg-white/85 dark:bg-slate-900/80 border border-rose-200/80 dark:border-rose-500/25 space-y-1.5 text-[11px]"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-1 text-slate-600 dark:text-slate-400">
+                              <span className="font-bold text-rose-700 dark:text-rose-300">
+                                الرفض رقم {entry.round || idx + 1} — بواسطة {entry.rejectedBy || 'قسم المتابعة'}
+                              </span>
+                              <span className="text-[10px]">{formatArabicDateTime(entry.rejectedAt)}</span>
+                            </div>
+                            <div className="text-rose-900 dark:text-rose-200">
+                              <span className="font-bold">سبب رفض المتابعة: </span>
+                              {entry.followUpNote}
+                            </div>
+                            <div className="text-emerald-900 dark:text-emerald-200 pt-1 border-t border-slate-100 dark:border-slate-800">
+                              <span className="font-bold">
+                                ملاحظة الفني {entry.round === 1 || idx === 0 ? 'الأولى' : 'السابقة'}:{' '}
+                              </span>
+                              {entry.previousCompletionNotes?.trim() ? (
+                                <span>{entry.previousCompletionNotes}</span>
+                              ) : (
+                                <span className="text-slate-500 dark:text-slate-400 italic">بدون ملاحظة</span>
+                              )}
+                              {entry.previousCompletedAt && (
+                                <span className="block text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
+                                  وقت الإنجاز السابق: {formatArabicDateTime(entry.previousCompletedAt)}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
                     </div>
                   )}
 
@@ -698,21 +790,36 @@ export const FollowUpPage: React.FC<Props> = ({
                       <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300">
                         {pendingDecision === 'approved'
                           ? 'ملاحظة التصديق والموافقة (اختياري):'
+                          : action === 'completed'
+                          ? 'سبب الرفض (مطلوب) — ستُعاد المهمة للفني جارية مع حفظ الملاحظة السابقة:'
                           : 'سبب الرفض أو الملاحظة المطلوبة:'}
                       </label>
                       <textarea
                         value={noteText}
-                        onChange={(e) => setNoteText(e.target.value)}
+                        onChange={(e) => {
+                          setNoteText(e.target.value);
+                          if (noteError) setNoteError(null);
+                        }}
                         rows={2}
-                        placeholder="اكتب ملاحظة قسم المتابعة هنا..."
+                        placeholder={
+                          pendingDecision === 'rejected' && action === 'completed'
+                            ? 'مثال: لم يتم حل المشكلة بالكامل أو المشترك أفاد باستمرار الانقطاع...'
+                            : 'اكتب ملاحظة قسم المتابعة هنا...'
+                        }
                         className="w-full p-2 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-sky-500 resize-none"
                       />
+                      {noteError && (
+                        <p className="text-[11px] font-bold text-rose-600 dark:text-rose-400">
+                          {noteError}
+                        </p>
+                      )}
                       <div className="flex items-center justify-end gap-2">
                         <button
                           type="button"
                           onClick={() => {
                             setNoteOpenTaskId(null);
                             setNoteText('');
+                            setNoteError(null);
                           }}
                           className="px-3 py-1.5 rounded-lg bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-xs font-semibold cursor-pointer"
                         >
@@ -734,6 +841,8 @@ export const FollowUpPage: React.FC<Props> = ({
                               ? 'جاري الحفظ...'
                               : pendingDecision === 'approved'
                               ? 'تأكيد الموافقة والتصديق'
+                              : action === 'completed'
+                              ? 'تأكيد الرفض وإعادتها للفني'
                               : 'حفظ الملاحظة / الرفض'}
                           </span>
                         </button>
@@ -754,7 +863,11 @@ export const FollowUpPage: React.FC<Props> = ({
                     <span>واتساب المتابعة</span>
                   </button>
 
-                  {reviewStatus === 'pending_review' ? (
+                  {isReturnedInProgress ? (
+                    <div className="flex-1 flex items-center justify-center px-3 py-2 rounded-xl bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 text-[11px] font-bold text-amber-800 dark:text-amber-300 text-center">
+                      المهمة مُعادة حالياً للفني (جارية) — ستظهر للمراجعة تلقائياً عند إعادة إنجازها
+                    </div>
+                  ) : reviewStatus === 'pending_review' ? (
                     <>
                       <button
                         type="button"
@@ -779,7 +892,7 @@ export const FollowUpPage: React.FC<Props> = ({
                         className="flex items-center justify-center gap-1 px-3 py-2 rounded-xl bg-rose-50 hover:bg-rose-600 dark:bg-rose-500/15 dark:hover:bg-rose-600 text-rose-700 dark:text-rose-300 hover:text-white border border-rose-200 dark:border-rose-500/30 text-xs font-bold transition-colors cursor-pointer"
                       >
                         <XCircle className="w-3.5 h-3.5" />
-                        <span>رفض / ملاحظة</span>
+                        <span>{action === 'completed' ? 'رفض وإعادة للفني' : 'رفض / ملاحظة'}</span>
                       </button>
                     </>
                   ) : (
@@ -793,7 +906,11 @@ export const FollowUpPage: React.FC<Props> = ({
                         className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-xs font-bold transition-colors cursor-pointer"
                       >
                         <RotateCcw className="w-3.5 h-3.5" />
-                        <span>تعديل القرار</span>
+                        <span>
+                          {reviewStatus === 'approved' && action === 'completed'
+                            ? 'رفض وإعادة للفني'
+                            : 'تعديل القرار'}
+                        </span>
                       </button>
                     </div>
                   )}

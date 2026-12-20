@@ -1,7 +1,8 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { User, PageView, TechnicianSubPage } from '../types';
+import { User, PageView, TechnicianSubPage, NavOrderKey } from '../types';
 import { getEffectivePermissions } from '../utils/permissions';
 import { formatDeductionAmount } from '../utils/deductions';
+import { normalizeNavOrder } from '../utils/cardOrder';
 import {
   Wifi,
   LogOut,
@@ -24,6 +25,8 @@ import {
   Users,
   GraduationCap,
   ClipboardCheck,
+  Zap,
+  LayoutGrid,
 } from 'lucide-react';
 import { PWAInstallButton } from './PWAInstallButton';
 import { ThemeToggleButton } from './ThemeToggleButton';
@@ -53,6 +56,8 @@ interface Props {
   onOpenManagerAccount?: () => void;
   onOpenWhatsAppTemplate?: () => void;
   onOpenDeductions?: () => void;
+  navOrder?: NavOrderKey[];
+  onOpenCardOrder?: () => void;
 }
 
 const MOBILE_GRID_COLS: Record<number, string> = {
@@ -66,6 +71,7 @@ const MOBILE_GRID_COLS: Record<number, string> = {
   8: 'grid-cols-4',
   9: 'grid-cols-5',
   10: 'grid-cols-5',
+  11: 'grid-cols-4',
 };
 
 export const Navbar: React.FC<Props> = ({
@@ -91,6 +97,8 @@ export const Navbar: React.FC<Props> = ({
   onOpenManagerAccount,
   onOpenWhatsAppTemplate,
   onOpenDeductions,
+  navOrder,
+  onOpenCardOrder,
 }) => {
   const isManager = currentUser.role === 'manager';
   const isSupervisor = currentUser.role === 'supervisor';
@@ -108,9 +116,17 @@ export const Navbar: React.FC<Props> = ({
   const canShowTechs = (isManager || perms.canManageTechnicians) && !!onOpenTechManagement;
   const canShowWhatsApp = (isManager || perms.canEditWhatsAppTemplate) && !!onOpenWhatsAppTemplate;
   const canShowDeductions = (isManager || perms.canManageDeductions) && !!onOpenDeductions;
+  const canShowCardOrder = isManager && !!onOpenCardOrder;
 
   const hasSettingsItems =
-    canShowSupervisors || canShowFollowUpAccounts || canShowTechs || canShowWhatsApp || canShowDeductions;
+    canShowSupervisors ||
+    canShowFollowUpAccounts ||
+    canShowTechs ||
+    canShowWhatsApp ||
+    canShowDeductions ||
+    canShowCardOrder;
+
+  const orderedNavKeys = normalizeNavOrder(navOrder);
 
   const showStandaloneRequestsTab = isSupervisor && !perms.canAccessWarehouse;
 
@@ -119,6 +135,7 @@ export const Navbar: React.FC<Props> = ({
     (perms.canUseTaskBoard ? 1 : 0) +
     (perms.canMonitorTasks ? 1 : 0) +
     (perms.canViewFollowUp ? 1 : 0) +
+    (perms.canViewActivations ? 1 : 0) +
     (perms.canViewEvaluation ? 1 : 0) +
     (isStaff ? 1 : 0) +
     (perms.canAccessWarehouse ? 1 : 0) +
@@ -128,7 +145,7 @@ export const Navbar: React.FC<Props> = ({
     (hasSettingsItems ? 1 : 0);
 
   const mobileGridClass =
-    MOBILE_GRID_COLS[Math.max(1, Math.min(10, visibleTabsCount))] || 'grid-cols-5';
+    MOBILE_GRID_COLS[Math.max(1, Math.min(11, visibleTabsCount))] || 'grid-cols-5';
 
   useEffect(() => {
     if (!settingsOpen) return;
@@ -265,7 +282,7 @@ export const Navbar: React.FC<Props> = ({
                 الواتساب
               </div>
               <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
-                رسالة الفني ورسالة قسم المتابعة عبر الواتساب
+                رسالة الفني، المتابعة، ورقم التفعيلات عبر الواتساب
               </div>
             </div>
           </div>
@@ -298,262 +315,349 @@ export const Navbar: React.FC<Props> = ({
           <ChevronLeft className="w-4 h-4 text-slate-400 group-hover:text-rose-600 dark:group-hover:text-rose-400 shrink-0" />
         </button>
       )}
+
+      {canShowCardOrder && (
+        <button
+          type="button"
+          onClick={() => {
+            setSettingsOpen(false);
+            onOpenCardOrder?.();
+          }}
+          className="w-full flex items-center justify-between gap-2.5 p-2.5 rounded-xl bg-slate-50 hover:bg-violet-50 dark:bg-slate-950/60 dark:hover:bg-violet-500/10 border border-slate-200/80 dark:border-slate-800 hover:border-violet-300 dark:hover:border-violet-500/30 transition-all text-right cursor-pointer group"
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 rounded-lg bg-violet-100 dark:bg-violet-500/15 text-violet-700 dark:text-violet-400 border border-violet-200 dark:border-violet-500/30 flex items-center justify-center shrink-0">
+              <LayoutGrid className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <div className="text-xs font-bold text-slate-900 dark:text-white group-hover:text-violet-700 dark:group-hover:text-violet-300">
+                ترتيب البطاقات
+              </div>
+              <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                تغيير ترتيب صفحات الشريط العلوي وبطاقات الفني
+              </div>
+            </div>
+          </div>
+          <ChevronLeft className="w-4 h-4 text-slate-400 group-hover:text-violet-600 dark:group-hover:text-violet-400 shrink-0" />
+        </button>
+      )}
     </div>
   );
 
   const renderDesktopNavItems = (compactMode: boolean) => (
     <>
-      {perms.canDispatchTasks && (
-        <button
-          type="button"
-          onClick={() => handleSelectPage('dispatch')}
-          className={`flex items-center gap-1 px-2 py-1 rounded-lg text-[12px] font-bold transition-all whitespace-nowrap cursor-pointer leading-tight ${
-            currentPage === 'dispatch'
-              ? 'bg-blue-600 text-white shadow-xs'
-              : 'text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800/80'
-          }`}
-        >
-          <Send className="w-3 h-3 shrink-0" />
-          <span className={compactMode ? 'hidden xl:inline' : ''}>إرسال المهام</span>
-          {compactMode && <span className="xl:hidden">إرسال</span>}
-        </button>
-      )}
-
-      {perms.canUseTaskBoard && (
-        <button
-          type="button"
-          onClick={() => handleSelectPage('task_board')}
-          className={`flex items-center gap-1 px-2 py-1 rounded-lg text-[12px] font-bold transition-all whitespace-nowrap cursor-pointer leading-tight ${
-            currentPage === 'task_board'
-              ? 'bg-indigo-600 text-white shadow-xs'
-              : 'text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800/80'
-          }`}
-        >
-          <ClipboardList
-            className={`w-3 h-3 shrink-0 ${
-              currentPage === 'task_board'
-                ? 'text-white'
-                : 'text-indigo-600 dark:text-indigo-400'
-            }`}
-          />
-          <span className={compactMode ? 'hidden xl:inline' : ''}>لوحة المهام</span>
-          {compactMode && <span className="xl:hidden">اللوحة</span>}
-          {readyTasksCount > 0 && (
-            <span
-              className={`px-1 rounded-full text-[10px] font-black tabular-nums leading-none py-0.5 ${
-                currentPage === 'task_board'
-                  ? 'bg-white text-indigo-700'
-                  : 'bg-indigo-600 text-white'
-              }`}
-            >
-              {readyTasksCount}
-            </span>
-          )}
-        </button>
-      )}
-
-      {perms.canMonitorTasks && (
-        <button
-          type="button"
-          onClick={() => handleSelectPage('monitoring')}
-          className={`flex items-center gap-1 px-2 py-1 rounded-lg text-[12px] font-bold transition-all whitespace-nowrap cursor-pointer leading-tight ${
-            currentPage === 'monitoring'
-              ? 'bg-blue-600 text-white shadow-xs'
-              : 'text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800/80'
-          }`}
-        >
-          <Activity
-            className={`w-3 h-3 shrink-0 ${
-              currentPage === 'monitoring'
-                ? 'text-amber-200'
-                : 'text-amber-600 dark:text-amber-400'
-            }`}
-          />
-          <span>المتابعة</span>
-          {(pendingCount > 0 || inProgressCount > 0) && (
-            <span className="px-1 rounded-full text-[10px] bg-amber-500 text-slate-950 font-black tabular-nums leading-none py-0.5">
-              {pendingCount + inProgressCount}
-            </span>
-          )}
-        </button>
-      )}
-
-      {perms.canViewFollowUp && (
-        <button
-          type="button"
-          onClick={() => handleSelectPage('follow_up')}
-          className={`flex items-center gap-1 px-2 py-1 rounded-lg text-[12px] font-bold transition-all whitespace-nowrap cursor-pointer leading-tight ${
-            currentPage === 'follow_up'
-              ? 'bg-sky-600 text-white shadow-xs'
-              : 'text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800/80'
-          }`}
-        >
-          <ClipboardCheck
-            className={`w-3 h-3 shrink-0 ${
-              currentPage === 'follow_up'
-                ? 'text-white'
-                : 'text-sky-600 dark:text-sky-400'
-            }`}
-          />
-          <span>قسم المتابعة</span>
-          {followUpPendingCount > 0 && (
-            <span
-              className={`px-1 rounded-full text-[10px] font-black tabular-nums leading-none py-0.5 ${
-                currentPage === 'follow_up'
-                  ? 'bg-white text-sky-700'
-                  : 'bg-sky-600 text-white'
-              }`}
-            >
-              {followUpPendingCount}
-            </span>
-          )}
-        </button>
-      )}
-
-      {perms.canViewEvaluation && (
-        <button
-          type="button"
-          onClick={() => handleSelectPage('evaluation')}
-          className={`flex items-center gap-1 px-2 py-1 rounded-lg text-[12px] font-bold transition-all whitespace-nowrap cursor-pointer leading-tight ${
-            currentPage === 'evaluation'
-              ? 'bg-blue-600 text-white shadow-xs'
-              : 'text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800/80'
-          }`}
-        >
-          <Trophy
-            className={`w-3 h-3 shrink-0 ${
-              currentPage === 'evaluation'
-                ? 'text-amber-200'
-                : 'text-amber-600 dark:text-amber-400'
-            }`}
-          />
-          <span>التقييم</span>
-        </button>
-      )}
-
-      {isStaff && (
-        <button
-          type="button"
-          onClick={() => handleSelectPage('quiz_results')}
-          className={`flex items-center gap-1 px-2 py-1 rounded-lg text-[12px] font-bold transition-all whitespace-nowrap cursor-pointer leading-tight ${
-            currentPage === 'quiz_results'
-              ? 'bg-blue-600 text-white shadow-xs'
-              : 'text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800/80'
-          }`}
-          title="ترتيب أفضل الفنيين في اختبارات الشبكات"
-        >
-          <GraduationCap
-            className={`w-3 h-3 shrink-0 ${
-              currentPage === 'quiz_results'
-                ? 'text-white'
-                : 'text-blue-600 dark:text-blue-400'
-            }`}
-          />
-          <span>الاختبارات</span>
-        </button>
-      )}
-
-      {perms.canAccessWarehouse && (
-        <button
-          type="button"
-          onClick={() => handleSelectPage('warehouse')}
-          className={`flex items-center gap-1 px-2 py-1 rounded-lg text-[12px] font-bold transition-all whitespace-nowrap cursor-pointer leading-tight ${
-            currentPage === 'warehouse'
-              ? 'bg-blue-600 text-white shadow-xs'
-              : 'text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800/80'
-          }`}
-        >
-          <Package
-            className={`w-3 h-3 shrink-0 ${
-              currentPage === 'warehouse'
-                ? 'text-white'
-                : 'text-indigo-600 dark:text-indigo-400'
-            }`}
-          />
-          <span>المخزن</span>
-          {pendingMaterialRequestsCount > 0 && (
-            <span
-              className={`px-1 rounded-full text-[10px] font-black tabular-nums leading-none py-0.5 ${
-                currentPage === 'warehouse'
-                  ? 'bg-white text-blue-700'
-                  : 'bg-amber-500 text-slate-950'
-              }`}
-            >
-              {pendingMaterialRequestsCount}
-            </span>
-          )}
-        </button>
-      )}
-
-      {showStandaloneRequestsTab && (
-        <button
-          type="button"
-          onClick={() => handleSelectPage('material_requests')}
-          className={`flex items-center gap-1 px-2 py-1 rounded-lg text-[12px] font-bold transition-all whitespace-nowrap cursor-pointer leading-tight ${
-            currentPage === 'material_requests'
-              ? 'bg-amber-600 text-white shadow-xs'
-              : 'text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800/80'
-          }`}
-        >
-          <PackagePlus
-            className={`w-3 h-3 shrink-0 ${
-              currentPage === 'material_requests'
-                ? 'text-white'
-                : 'text-amber-600 dark:text-amber-400'
-            }`}
-          />
-          <span className={compactMode ? 'hidden xl:inline' : ''}>طلبات المخزن</span>
-          {compactMode && <span className="xl:hidden">طلبات</span>}
-          {pendingMaterialRequestsCount > 0 && (
-            <span
-              className={`px-1 rounded-full text-[10px] font-black tabular-nums leading-none py-0.5 ${
-                currentPage === 'material_requests'
-                  ? 'bg-white text-amber-700'
-                  : 'bg-amber-500 text-slate-950'
-              }`}
-            >
-              {pendingMaterialRequestsCount}
-            </span>
-          )}
-        </button>
-      )}
-
-      {perms.canViewLocations && (
-        <button
-          type="button"
-          onClick={() => handleSelectPage('technician_locations')}
-          className={`flex items-center gap-1 px-2 py-1 rounded-lg text-[12px] font-bold transition-all whitespace-nowrap cursor-pointer leading-tight ${
-            currentPage === 'technician_locations'
-              ? 'bg-blue-600 text-white shadow-xs'
-              : 'text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800/80'
-          }`}
-        >
-          <MapPin
-            className={`w-3 h-3 shrink-0 ${
-              currentPage === 'technician_locations'
-                ? 'text-white'
-                : 'text-emerald-600 dark:text-emerald-400'
-            }`}
-          />
-          <span className={compactMode ? 'hidden xl:inline' : ''}>موقع الفنيين</span>
-          {compactMode && <span className="xl:hidden">المواقع</span>}
-        </button>
-      )}
-
-      {perms.canViewArchive && (
-        <button
-          type="button"
-          onClick={() => handleSelectPage('archive')}
-          className={`flex items-center gap-1 px-2 py-1 rounded-lg text-[12px] font-bold transition-all whitespace-nowrap cursor-pointer leading-tight ${
-            currentPage === 'archive'
-              ? 'bg-blue-600 text-white shadow-xs'
-              : 'text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800/80'
-          }`}
-        >
-          <Archive className="w-3 h-3 shrink-0" />
-          <span>الأرشيف</span>
-        </button>
-      )}
+      {orderedNavKeys.map((key) => {
+        switch (key) {
+          case 'dispatch':
+            return (
+              perms.canDispatchTasks && (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => handleSelectPage('dispatch')}
+                  className={`flex items-center gap-1 px-2 py-1 rounded-lg text-[12px] font-bold transition-all whitespace-nowrap cursor-pointer leading-tight ${
+                    currentPage === 'dispatch'
+                      ? 'bg-blue-600 text-white shadow-xs'
+                      : 'text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800/80'
+                  }`}
+                >
+                  <Send className="w-3 h-3 shrink-0" />
+                  <span className={compactMode ? 'hidden xl:inline' : ''}>إرسال المهام</span>
+                  {compactMode && <span className="xl:hidden">إرسال</span>}
+                </button>
+              )
+            );
+          case 'task_board':
+            return (
+              perms.canUseTaskBoard && (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => handleSelectPage('task_board')}
+                  className={`flex items-center gap-1 px-2 py-1 rounded-lg text-[12px] font-bold transition-all whitespace-nowrap cursor-pointer leading-tight ${
+                    currentPage === 'task_board'
+                      ? 'bg-indigo-600 text-white shadow-xs'
+                      : 'text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800/80'
+                  }`}
+                >
+                  <ClipboardList
+                    className={`w-3 h-3 shrink-0 ${
+                      currentPage === 'task_board'
+                        ? 'text-white'
+                        : 'text-indigo-600 dark:text-indigo-400'
+                    }`}
+                  />
+                  <span className={compactMode ? 'hidden xl:inline' : ''}>لوحة المهام</span>
+                  {compactMode && <span className="xl:hidden">اللوحة</span>}
+                  {readyTasksCount > 0 && (
+                    <span
+                      className={`px-1 rounded-full text-[10px] font-black tabular-nums leading-none py-0.5 ${
+                        currentPage === 'task_board'
+                          ? 'bg-white text-indigo-700'
+                          : 'bg-indigo-600 text-white'
+                      }`}
+                    >
+                      {readyTasksCount}
+                    </span>
+                  )}
+                </button>
+              )
+            );
+          case 'monitoring':
+            return (
+              perms.canMonitorTasks && (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => handleSelectPage('monitoring')}
+                  className={`flex items-center gap-1 px-2 py-1 rounded-lg text-[12px] font-bold transition-all whitespace-nowrap cursor-pointer leading-tight ${
+                    currentPage === 'monitoring'
+                      ? 'bg-blue-600 text-white shadow-xs'
+                      : 'text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800/80'
+                  }`}
+                >
+                  <Activity
+                    className={`w-3 h-3 shrink-0 ${
+                      currentPage === 'monitoring'
+                        ? 'text-amber-200'
+                        : 'text-amber-600 dark:text-amber-400'
+                    }`}
+                  />
+                  <span>المتابعة</span>
+                  {(pendingCount > 0 || inProgressCount > 0) && (
+                    <span className="px-1 rounded-full text-[10px] bg-amber-500 text-slate-950 font-black tabular-nums leading-none py-0.5">
+                      {pendingCount + inProgressCount}
+                    </span>
+                  )}
+                </button>
+              )
+            );
+          case 'follow_up':
+            return (
+              perms.canViewFollowUp && (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => handleSelectPage('follow_up')}
+                  className={`flex items-center gap-1 px-2 py-1 rounded-lg text-[12px] font-bold transition-all whitespace-nowrap cursor-pointer leading-tight ${
+                    currentPage === 'follow_up'
+                      ? 'bg-sky-600 text-white shadow-xs'
+                      : 'text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800/80'
+                  }`}
+                >
+                  <ClipboardCheck
+                    className={`w-3 h-3 shrink-0 ${
+                      currentPage === 'follow_up'
+                        ? 'text-white'
+                        : 'text-sky-600 dark:text-sky-400'
+                    }`}
+                  />
+                  <span>قسم المتابعة</span>
+                  {followUpPendingCount > 0 && (
+                    <span
+                      className={`px-1 rounded-full text-[10px] font-black tabular-nums leading-none py-0.5 ${
+                        currentPage === 'follow_up'
+                          ? 'bg-white text-sky-700'
+                          : 'bg-sky-600 text-white'
+                      }`}
+                    >
+                      {followUpPendingCount}
+                    </span>
+                  )}
+                </button>
+              )
+            );
+          case 'activations':
+            return (
+              perms.canViewActivations && (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => handleSelectPage('activations')}
+                  className={`flex items-center gap-1 px-2 py-1 rounded-lg text-[12px] font-bold transition-all whitespace-nowrap cursor-pointer leading-tight ${
+                    currentPage === 'activations'
+                      ? 'bg-teal-600 text-white shadow-xs'
+                      : 'text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800/80'
+                  }`}
+                >
+                  <Zap
+                    className={`w-3 h-3 shrink-0 ${
+                      currentPage === 'activations'
+                        ? 'text-white'
+                        : 'text-teal-600 dark:text-teal-400'
+                    }`}
+                  />
+                  <span>التفعيلات</span>
+                </button>
+              )
+            );
+          case 'evaluation':
+            return (
+              perms.canViewEvaluation && (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => handleSelectPage('evaluation')}
+                  className={`flex items-center gap-1 px-2 py-1 rounded-lg text-[12px] font-bold transition-all whitespace-nowrap cursor-pointer leading-tight ${
+                    currentPage === 'evaluation'
+                      ? 'bg-blue-600 text-white shadow-xs'
+                      : 'text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800/80'
+                  }`}
+                >
+                  <Trophy
+                    className={`w-3 h-3 shrink-0 ${
+                      currentPage === 'evaluation'
+                        ? 'text-amber-200'
+                        : 'text-amber-600 dark:text-amber-400'
+                    }`}
+                  />
+                  <span>التقييم</span>
+                </button>
+              )
+            );
+          case 'quiz_results':
+            return (
+              isStaff && (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => handleSelectPage('quiz_results')}
+                  className={`flex items-center gap-1 px-2 py-1 rounded-lg text-[12px] font-bold transition-all whitespace-nowrap cursor-pointer leading-tight ${
+                    currentPage === 'quiz_results'
+                      ? 'bg-blue-600 text-white shadow-xs'
+                      : 'text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800/80'
+                  }`}
+                  title="ترتيب أفضل الفنيين في اختبارات الشبكات"
+                >
+                  <GraduationCap
+                    className={`w-3 h-3 shrink-0 ${
+                      currentPage === 'quiz_results'
+                        ? 'text-white'
+                        : 'text-blue-600 dark:text-blue-400'
+                    }`}
+                  />
+                  <span>الاختبارات</span>
+                </button>
+              )
+            );
+          case 'warehouse':
+            return (
+              perms.canAccessWarehouse && (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => handleSelectPage('warehouse')}
+                  className={`flex items-center gap-1 px-2 py-1 rounded-lg text-[12px] font-bold transition-all whitespace-nowrap cursor-pointer leading-tight ${
+                    currentPage === 'warehouse'
+                      ? 'bg-blue-600 text-white shadow-xs'
+                      : 'text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800/80'
+                  }`}
+                >
+                  <Package
+                    className={`w-3 h-3 shrink-0 ${
+                      currentPage === 'warehouse'
+                        ? 'text-white'
+                        : 'text-indigo-600 dark:text-indigo-400'
+                    }`}
+                  />
+                  <span>المخزن</span>
+                  {pendingMaterialRequestsCount > 0 && (
+                    <span
+                      className={`px-1 rounded-full text-[10px] font-black tabular-nums leading-none py-0.5 ${
+                        currentPage === 'warehouse'
+                          ? 'bg-white text-blue-700'
+                          : 'bg-amber-500 text-slate-950'
+                      }`}
+                    >
+                      {pendingMaterialRequestsCount}
+                    </span>
+                  )}
+                </button>
+              )
+            );
+          case 'material_requests':
+            return (
+              showStandaloneRequestsTab && (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => handleSelectPage('material_requests')}
+                  className={`flex items-center gap-1 px-2 py-1 rounded-lg text-[12px] font-bold transition-all whitespace-nowrap cursor-pointer leading-tight ${
+                    currentPage === 'material_requests'
+                      ? 'bg-amber-600 text-white shadow-xs'
+                      : 'text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800/80'
+                  }`}
+                >
+                  <PackagePlus
+                    className={`w-3 h-3 shrink-0 ${
+                      currentPage === 'material_requests'
+                        ? 'text-white'
+                        : 'text-amber-600 dark:text-amber-400'
+                    }`}
+                  />
+                  <span className={compactMode ? 'hidden xl:inline' : ''}>طلبات المخزن</span>
+                  {compactMode && <span className="xl:hidden">طلبات</span>}
+                  {pendingMaterialRequestsCount > 0 && (
+                    <span
+                      className={`px-1 rounded-full text-[10px] font-black tabular-nums leading-none py-0.5 ${
+                        currentPage === 'material_requests'
+                          ? 'bg-white text-amber-700'
+                          : 'bg-amber-500 text-slate-950'
+                      }`}
+                    >
+                      {pendingMaterialRequestsCount}
+                    </span>
+                  )}
+                </button>
+              )
+            );
+          case 'technician_locations':
+            return (
+              perms.canViewLocations && (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => handleSelectPage('technician_locations')}
+                  className={`flex items-center gap-1 px-2 py-1 rounded-lg text-[12px] font-bold transition-all whitespace-nowrap cursor-pointer leading-tight ${
+                    currentPage === 'technician_locations'
+                      ? 'bg-blue-600 text-white shadow-xs'
+                      : 'text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800/80'
+                  }`}
+                >
+                  <MapPin
+                    className={`w-3 h-3 shrink-0 ${
+                      currentPage === 'technician_locations'
+                        ? 'text-white'
+                        : 'text-emerald-600 dark:text-emerald-400'
+                    }`}
+                  />
+                  <span className={compactMode ? 'hidden xl:inline' : ''}>موقع الفنيين</span>
+                  {compactMode && <span className="xl:hidden">المواقع</span>}
+                </button>
+              )
+            );
+          case 'archive':
+            return (
+              perms.canViewArchive && (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => handleSelectPage('archive')}
+                  className={`flex items-center gap-1 px-2 py-1 rounded-lg text-[12px] font-bold transition-all whitespace-nowrap cursor-pointer leading-tight ${
+                    currentPage === 'archive'
+                      ? 'bg-blue-600 text-white shadow-xs'
+                      : 'text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800/80'
+                  }`}
+                >
+                  <Archive className="w-3 h-3 shrink-0" />
+                  <span>الأرشيف</span>
+                </button>
+              )
+            );
+          default:
+            return null;
+        }
+      })}
 
       {hasSettingsItems && (
         <div className="relative">
@@ -826,180 +930,235 @@ export const Navbar: React.FC<Props> = ({
           <div
             className={`grid ${mobileGridClass} gap-0.5 sm:hidden border-t border-slate-200 dark:border-slate-800/80 py-1.5 text-[10px] w-full`}
           >
-            {perms.canDispatchTasks && (
-              <button
-                type="button"
-                onClick={() => handleSelectPage('dispatch')}
-                className={`flex flex-col items-center justify-center py-1 px-0.5 rounded-lg transition-all ${
-                  currentPage === 'dispatch'
-                    ? 'bg-blue-600 text-white font-bold'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                <Send className="w-3.5 h-3.5 mb-0.5" />
-                <span className="truncate w-full text-center">إرسال</span>
-              </button>
-            )}
-
-            {perms.canUseTaskBoard && (
-              <button
-                type="button"
-                onClick={() => handleSelectPage('task_board')}
-                className={`flex flex-col items-center justify-center py-1 px-0.5 rounded-lg transition-all relative ${
-                  currentPage === 'task_board'
-                    ? 'bg-indigo-600 text-white font-bold'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                <ClipboardList className="w-3.5 h-3.5 mb-0.5" />
-                <span className="truncate w-full text-center">اللوحة</span>
-                {readyTasksCount > 0 && (
-                  <span className="absolute top-0.5 right-0.5 px-1 rounded-full text-[8px] bg-indigo-600 text-white font-black tabular-nums">
-                    {readyTasksCount}
-                  </span>
-                )}
-              </button>
-            )}
-
-            {perms.canMonitorTasks && (
-              <button
-                type="button"
-                onClick={() => handleSelectPage('monitoring')}
-                className={`flex flex-col items-center justify-center py-1 px-0.5 rounded-lg transition-all relative ${
-                  currentPage === 'monitoring'
-                    ? 'bg-blue-600 text-white font-bold'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                <Activity className="w-3.5 h-3.5 mb-0.5" />
-                <span className="truncate w-full text-center">المتابعة</span>
-                {(pendingCount > 0 || inProgressCount > 0) && (
-                  <span className="absolute top-0.5 right-0.5 px-1 rounded-full text-[8px] bg-amber-500 text-slate-950 font-black tabular-nums">
-                    {pendingCount + inProgressCount}
-                  </span>
-                )}
-              </button>
-            )}
-
-            {perms.canViewFollowUp && (
-              <button
-                type="button"
-                onClick={() => handleSelectPage('follow_up')}
-                className={`flex flex-col items-center justify-center py-1 px-0.5 rounded-lg transition-all relative ${
-                  currentPage === 'follow_up'
-                    ? 'bg-sky-600 text-white font-bold'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                <ClipboardCheck className="w-3.5 h-3.5 mb-0.5" />
-                <span className="truncate w-full text-center">التصديق</span>
-                {followUpPendingCount > 0 && (
-                  <span className="absolute top-0.5 right-0.5 px-1 rounded-full text-[8px] bg-sky-600 text-white font-black tabular-nums">
-                    {followUpPendingCount}
-                  </span>
-                )}
-              </button>
-            )}
-
-            {perms.canViewEvaluation && (
-              <button
-                type="button"
-                onClick={() => handleSelectPage('evaluation')}
-                className={`flex flex-col items-center justify-center py-1 px-0.5 rounded-lg transition-all ${
-                  currentPage === 'evaluation'
-                    ? 'bg-blue-600 text-white font-bold'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                <Trophy className="w-3.5 h-3.5 mb-0.5" />
-                <span className="truncate w-full text-center">التقييم</span>
-              </button>
-            )}
-
-            {isStaff && (
-              <button
-                type="button"
-                onClick={() => handleSelectPage('quiz_results')}
-                className={`flex flex-col items-center justify-center py-1 px-0.5 rounded-lg transition-all ${
-                  currentPage === 'quiz_results'
-                    ? 'bg-blue-600 text-white font-bold'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                <GraduationCap className="w-3.5 h-3.5 mb-0.5" />
-                <span className="truncate w-full text-center">الاختبارات</span>
-              </button>
-            )}
-
-            {perms.canAccessWarehouse && (
-              <button
-                type="button"
-                onClick={() => handleSelectPage('warehouse')}
-                className={`flex flex-col items-center justify-center py-1 px-0.5 rounded-lg transition-all relative ${
-                  currentPage === 'warehouse'
-                    ? 'bg-blue-600 text-white font-bold'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                <Package className="w-3.5 h-3.5 mb-0.5" />
-                <span className="truncate w-full text-center">المخزن</span>
-                {pendingMaterialRequestsCount > 0 && (
-                  <span className="absolute top-0.5 right-0.5 px-1 rounded-full text-[8px] bg-amber-500 text-slate-950 font-black tabular-nums">
-                    {pendingMaterialRequestsCount}
-                  </span>
-                )}
-              </button>
-            )}
-
-            {showStandaloneRequestsTab && (
-              <button
-                type="button"
-                onClick={() => handleSelectPage('material_requests')}
-                className={`flex flex-col items-center justify-center py-1 px-0.5 rounded-lg transition-all relative ${
-                  currentPage === 'material_requests'
-                    ? 'bg-amber-600 text-white font-bold'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                <PackagePlus className="w-3.5 h-3.5 mb-0.5" />
-                <span className="truncate w-full text-center">طلبات المخزن</span>
-                {pendingMaterialRequestsCount > 0 && (
-                  <span className="absolute top-0.5 right-0.5 px-1 rounded-full text-[8px] bg-amber-500 text-slate-950 font-black tabular-nums">
-                    {pendingMaterialRequestsCount}
-                  </span>
-                )}
-              </button>
-            )}
-
-            {perms.canViewLocations && (
-              <button
-                type="button"
-                onClick={() => handleSelectPage('technician_locations')}
-                className={`flex flex-col items-center justify-center py-1 px-0.5 rounded-lg transition-all ${
-                  currentPage === 'technician_locations'
-                    ? 'bg-blue-600 text-white font-bold'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                <MapPin className="w-3.5 h-3.5 mb-0.5" />
-                <span className="truncate w-full text-center">موقع الفنيين</span>
-              </button>
-            )}
-
-            {perms.canViewArchive && (
-              <button
-                type="button"
-                onClick={() => handleSelectPage('archive')}
-                className={`flex flex-col items-center justify-center py-1 px-0.5 rounded-lg transition-all ${
-                  currentPage === 'archive'
-                    ? 'bg-blue-600 text-white font-bold'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                <Archive className="w-3.5 h-3.5 mb-0.5" />
-                <span className="truncate w-full text-center">الأرشيف</span>
-              </button>
-            )}
+            {orderedNavKeys.map((key) => {
+              switch (key) {
+                case 'dispatch':
+                  return (
+                    perms.canDispatchTasks && (
+                      <button
+                        key={key}
+                        type="button"
+                        onClick={() => handleSelectPage('dispatch')}
+                        className={`flex flex-col items-center justify-center py-1 px-0.5 rounded-lg transition-all ${
+                          currentPage === 'dispatch'
+                            ? 'bg-blue-600 text-white font-bold'
+                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                        }`}
+                      >
+                        <Send className="w-3.5 h-3.5 mb-0.5" />
+                        <span className="truncate w-full text-center">إرسال</span>
+                      </button>
+                    )
+                  );
+                case 'task_board':
+                  return (
+                    perms.canUseTaskBoard && (
+                      <button
+                        key={key}
+                        type="button"
+                        onClick={() => handleSelectPage('task_board')}
+                        className={`flex flex-col items-center justify-center py-1 px-0.5 rounded-lg transition-all relative ${
+                          currentPage === 'task_board'
+                            ? 'bg-indigo-600 text-white font-bold'
+                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                        }`}
+                      >
+                        <ClipboardList className="w-3.5 h-3.5 mb-0.5" />
+                        <span className="truncate w-full text-center">اللوحة</span>
+                        {readyTasksCount > 0 && (
+                          <span className="absolute top-0.5 right-0.5 px-1 rounded-full text-[8px] bg-indigo-600 text-white font-black tabular-nums">
+                            {readyTasksCount}
+                          </span>
+                        )}
+                      </button>
+                    )
+                  );
+                case 'monitoring':
+                  return (
+                    perms.canMonitorTasks && (
+                      <button
+                        key={key}
+                        type="button"
+                        onClick={() => handleSelectPage('monitoring')}
+                        className={`flex flex-col items-center justify-center py-1 px-0.5 rounded-lg transition-all relative ${
+                          currentPage === 'monitoring'
+                            ? 'bg-blue-600 text-white font-bold'
+                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                        }`}
+                      >
+                        <Activity className="w-3.5 h-3.5 mb-0.5" />
+                        <span className="truncate w-full text-center">المتابعة</span>
+                        {(pendingCount > 0 || inProgressCount > 0) && (
+                          <span className="absolute top-0.5 right-0.5 px-1 rounded-full text-[8px] bg-amber-500 text-slate-950 font-black tabular-nums">
+                            {pendingCount + inProgressCount}
+                          </span>
+                        )}
+                      </button>
+                    )
+                  );
+                case 'follow_up':
+                  return (
+                    perms.canViewFollowUp && (
+                      <button
+                        key={key}
+                        type="button"
+                        onClick={() => handleSelectPage('follow_up')}
+                        className={`flex flex-col items-center justify-center py-1 px-0.5 rounded-lg transition-all relative ${
+                          currentPage === 'follow_up'
+                            ? 'bg-sky-600 text-white font-bold'
+                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                        }`}
+                      >
+                        <ClipboardCheck className="w-3.5 h-3.5 mb-0.5" />
+                        <span className="truncate w-full text-center">التصديق</span>
+                        {followUpPendingCount > 0 && (
+                          <span className="absolute top-0.5 right-0.5 px-1 rounded-full text-[8px] bg-sky-600 text-white font-black tabular-nums">
+                            {followUpPendingCount}
+                          </span>
+                        )}
+                      </button>
+                    )
+                  );
+                case 'activations':
+                  return (
+                    perms.canViewActivations && (
+                      <button
+                        key={key}
+                        type="button"
+                        onClick={() => handleSelectPage('activations')}
+                        className={`flex flex-col items-center justify-center py-1 px-0.5 rounded-lg transition-all ${
+                          currentPage === 'activations'
+                            ? 'bg-teal-600 text-white font-bold'
+                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                        }`}
+                      >
+                        <Zap className="w-3.5 h-3.5 mb-0.5" />
+                        <span className="truncate w-full text-center">التفعيلات</span>
+                      </button>
+                    )
+                  );
+                case 'evaluation':
+                  return (
+                    perms.canViewEvaluation && (
+                      <button
+                        key={key}
+                        type="button"
+                        onClick={() => handleSelectPage('evaluation')}
+                        className={`flex flex-col items-center justify-center py-1 px-0.5 rounded-lg transition-all ${
+                          currentPage === 'evaluation'
+                            ? 'bg-blue-600 text-white font-bold'
+                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                        }`}
+                      >
+                        <Trophy className="w-3.5 h-3.5 mb-0.5" />
+                        <span className="truncate w-full text-center">التقييم</span>
+                      </button>
+                    )
+                  );
+                case 'quiz_results':
+                  return (
+                    isStaff && (
+                      <button
+                        key={key}
+                        type="button"
+                        onClick={() => handleSelectPage('quiz_results')}
+                        className={`flex flex-col items-center justify-center py-1 px-0.5 rounded-lg transition-all ${
+                          currentPage === 'quiz_results'
+                            ? 'bg-blue-600 text-white font-bold'
+                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                        }`}
+                      >
+                        <GraduationCap className="w-3.5 h-3.5 mb-0.5" />
+                        <span className="truncate w-full text-center">الاختبارات</span>
+                      </button>
+                    )
+                  );
+                case 'warehouse':
+                  return (
+                    perms.canAccessWarehouse && (
+                      <button
+                        key={key}
+                        type="button"
+                        onClick={() => handleSelectPage('warehouse')}
+                        className={`flex flex-col items-center justify-center py-1 px-0.5 rounded-lg transition-all relative ${
+                          currentPage === 'warehouse'
+                            ? 'bg-blue-600 text-white font-bold'
+                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                        }`}
+                      >
+                        <Package className="w-3.5 h-3.5 mb-0.5" />
+                        <span className="truncate w-full text-center">المخزن</span>
+                        {pendingMaterialRequestsCount > 0 && (
+                          <span className="absolute top-0.5 right-0.5 px-1 rounded-full text-[8px] bg-amber-500 text-slate-950 font-black tabular-nums">
+                            {pendingMaterialRequestsCount}
+                          </span>
+                        )}
+                      </button>
+                    )
+                  );
+                case 'material_requests':
+                  return (
+                    showStandaloneRequestsTab && (
+                      <button
+                        key={key}
+                        type="button"
+                        onClick={() => handleSelectPage('material_requests')}
+                        className={`flex flex-col items-center justify-center py-1 px-0.5 rounded-lg transition-all relative ${
+                          currentPage === 'material_requests'
+                            ? 'bg-amber-600 text-white font-bold'
+                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                        }`}
+                      >
+                        <PackagePlus className="w-3.5 h-3.5 mb-0.5" />
+                        <span className="truncate w-full text-center">طلبات المخزن</span>
+                        {pendingMaterialRequestsCount > 0 && (
+                          <span className="absolute top-0.5 right-0.5 px-1 rounded-full text-[8px] bg-amber-500 text-slate-950 font-black tabular-nums">
+                            {pendingMaterialRequestsCount}
+                          </span>
+                        )}
+                      </button>
+                    )
+                  );
+                case 'technician_locations':
+                  return (
+                    perms.canViewLocations && (
+                      <button
+                        key={key}
+                        type="button"
+                        onClick={() => handleSelectPage('technician_locations')}
+                        className={`flex flex-col items-center justify-center py-1 px-0.5 rounded-lg transition-all ${
+                          currentPage === 'technician_locations'
+                            ? 'bg-blue-600 text-white font-bold'
+                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                        }`}
+                      >
+                        <MapPin className="w-3.5 h-3.5 mb-0.5" />
+                        <span className="truncate w-full text-center">موقع الفنيين</span>
+                      </button>
+                    )
+                  );
+                case 'archive':
+                  return (
+                    perms.canViewArchive && (
+                      <button
+                        key={key}
+                        type="button"
+                        onClick={() => handleSelectPage('archive')}
+                        className={`flex flex-col items-center justify-center py-1 px-0.5 rounded-lg transition-all ${
+                          currentPage === 'archive'
+                            ? 'bg-blue-600 text-white font-bold'
+                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                        }`}
+                      >
+                        <Archive className="w-3.5 h-3.5 mb-0.5" />
+                        <span className="truncate w-full text-center">الأرشيف</span>
+                      </button>
+                    )
+                  );
+                default:
+                  return null;
+              }
+            })}
 
             {hasSettingsItems && (
               <button

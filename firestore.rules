@@ -177,6 +177,46 @@ service cloud.firestore {
       allow delete: if isValidRequestId(weekId);
     }
 
+    function isValidActivationRecord(data) {
+      return data.keys().hasAll([
+          'id', 'subscriberName', 'bg', 'price', 'channel',
+          'dateKey', 'createdAt', 'createdById', 'createdByName'
+        ])
+        && data.keys().hasOnly([
+          'id', 'subscriberName', 'bg', 'price', 'channel',
+          'receiptNumber', 'deliveryTechnicianId', 'deliveryTechnicianName',
+          'notes', 'dateKey', 'createdAt', 'createdById', 'createdByName', 'whatsappSentAt'
+        ])
+        && data.id is string && data.id.size() >= 1 && data.id.size() <= 128
+        && data.subscriberName is string && data.subscriberName.size() >= 1 && data.subscriberName.size() <= 120
+        && data.bg is string && data.bg.size() >= 1 && data.bg.size() <= 120
+        && data.price is number && data.price > 0 && data.price <= 10000000
+        && data.channel in ['الشوب', 'دلفري', 'منفذ اسواق حمودي', 'منفذ اسواق الخير', 'منفذ اسواق ابو نورس', 'منفذ مكتبه شغف']
+        && (!('receiptNumber' in data) || (data.receiptNumber is string && data.receiptNumber.size() <= 60))
+        && (!('deliveryTechnicianId' in data) || (data.deliveryTechnicianId is string && data.deliveryTechnicianId.size() <= 128))
+        && (!('deliveryTechnicianName' in data) || (data.deliveryTechnicianName is string && data.deliveryTechnicianName.size() <= 120))
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 500))
+        && data.dateKey is string && data.dateKey.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.createdAt is string && data.createdAt.size() >= 1 && data.createdAt.size() <= 50
+        && data.createdById is string && data.createdById.size() >= 1 && data.createdById.size() <= 128
+        && data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 120
+        && (!('whatsappSentAt' in data) || data.whatsappSentAt == null || (data.whatsappSentAt is string && data.whatsappSentAt.size() <= 50));
+    }
+
+    // Daily subscriber activation records
+    match /activations/{activationId} {
+      allow read: if true;
+      allow create: if isValidRequestId(activationId)
+        && isValidActivationRecord(request.resource.data)
+        && request.resource.data.id == activationId;
+      allow update: if isValidRequestId(activationId)
+        && isValidActivationRecord(request.resource.data)
+        && request.resource.data.id == resource.data.id
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.createdById == resource.data.createdById;
+      allow delete: if isValidRequestId(activationId);
+    }
+
     match /{document=**} {
       allow read, write: if false;
     }
