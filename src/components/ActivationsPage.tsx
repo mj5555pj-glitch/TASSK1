@@ -384,30 +384,62 @@ export const ActivationsPage: React.FC<Props> = ({
   // KPIs for current view (date + search/channel)
   const stats = useMemo(() => {
     let totalAmount = 0;
-    let deliveryCount = 0;
+    let collectedCount = 0;
+    let collectedAmount = 0;
+    let uncollectedCount = 0;
+    let uncollectedAmount = 0;
     let deliveryAmount = 0;
-    let shopAndOutletsCount = 0;
-    let shopAndOutletsAmount = 0;
+    let shopAmount = 0;
+    let settledOutletsAmount = 0;
+    let pendingOutletsAmount = 0;
+    let withTechniciansAmount = 0;
 
     filteredRecords.forEach((r) => {
       const amt = Number(r.price) || 0;
       totalAmount += amt;
+
       if (r.channel === 'دلفري') {
-        deliveryCount += 1;
+        collectedCount += 1;
+        collectedAmount += amt;
         deliveryAmount += amt;
+        return;
+      }
+
+      if (r.channel === 'الشوب') {
+        collectedCount += 1;
+        collectedAmount += amt;
+        shopAmount += amt;
+        return;
+      }
+
+      const outletStatus = getEffectiveOutletStatus(r);
+      if (outletStatus === 'settled') {
+        collectedCount += 1;
+        collectedAmount += amt;
+        settledOutletsAmount += amt;
+      } else if (outletStatus === 'with_technician') {
+        uncollectedCount += 1;
+        uncollectedAmount += amt;
+        withTechniciansAmount += amt;
       } else {
-        shopAndOutletsCount += 1;
-        shopAndOutletsAmount += amt;
+        uncollectedCount += 1;
+        uncollectedAmount += amt;
+        pendingOutletsAmount += amt;
       }
     });
 
     return {
       count: filteredRecords.length,
       totalAmount,
-      deliveryCount,
+      collectedCount,
+      collectedAmount,
+      uncollectedCount,
+      uncollectedAmount,
       deliveryAmount,
-      shopAndOutletsCount,
-      shopAndOutletsAmount,
+      shopAmount,
+      settledOutletsAmount,
+      pendingOutletsAmount,
+      withTechniciansAmount,
     };
   }, [filteredRecords]);
 
@@ -1315,31 +1347,40 @@ export const ActivationsPage: React.FC<Props> = ({
               {stats.count}
             </div>
           </div>
-          <div className="bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-500/30 rounded-2xl p-3.5 shadow-sm dark:shadow-none">
-            <div className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400 flex items-center gap-1">
-              <Wallet className="w-3.5 h-3.5" />
+
+          <div className="bg-white dark:bg-slate-900 border border-blue-200 dark:border-blue-500/30 rounded-2xl p-3.5 shadow-sm dark:shadow-none">
+            <div className="text-[11px] font-bold text-blue-700 dark:text-blue-400 flex items-center gap-1">
+              <Wallet className="w-3.5 h-3.5 shrink-0" />
               <span>إجمالي المبالغ</span>
             </div>
-            <div className="text-2xl font-black text-emerald-700 dark:text-emerald-300 mt-0.5 tabular-nums">
+            <div className="text-2xl font-black text-blue-700 dark:text-blue-300 mt-0.5 tabular-nums">
               {stats.totalAmount}
             </div>
           </div>
-          <div className="bg-white dark:bg-slate-900 border border-amber-200 dark:border-amber-500/30 rounded-2xl p-3.5 shadow-sm dark:shadow-none">
-            <div className="text-[11px] font-bold text-amber-800 dark:text-amber-300 flex items-center gap-1">
-              <Truck className="w-3.5 h-3.5" />
-              <span>الدلفري ({stats.deliveryCount})</span>
+
+          <div className="bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-500/30 rounded-2xl p-3.5 shadow-sm dark:shadow-none">
+            <div className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400 flex items-center gap-1">
+              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+              <span>المبالغ المحصله ({stats.collectedCount})</span>
             </div>
-            <div className="text-2xl font-black text-amber-700 dark:text-amber-300 mt-0.5 tabular-nums">
-              {stats.deliveryAmount}
+            <div className="text-2xl font-black text-emerald-700 dark:text-emerald-300 mt-0.5 tabular-nums">
+              {stats.collectedAmount}
+            </div>
+            <div className="text-[10px] font-semibold text-slate-500 dark:text-slate-400 mt-1 tabular-nums truncate">
+              شوب: {stats.shopAmount} · دلفري: {stats.deliveryAmount} · منافذ: {stats.settledOutletsAmount}
             </div>
           </div>
-          <div className="bg-white dark:bg-slate-900 border border-teal-200 dark:border-teal-500/30 rounded-2xl p-3.5 shadow-sm dark:shadow-none">
-            <div className="text-[11px] font-bold text-teal-700 dark:text-teal-300 flex items-center gap-1">
-              <Store className="w-3.5 h-3.5" />
-              <span>الشوب والمنافذ ({stats.shopAndOutletsCount})</span>
+
+          <div className="bg-white dark:bg-slate-900 border border-amber-200 dark:border-amber-500/30 rounded-2xl p-3.5 shadow-sm dark:shadow-none">
+            <div className="text-[11px] font-bold text-amber-800 dark:text-amber-300 flex items-center gap-1">
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+              <span>المبالغ الغير محصله ({stats.uncollectedCount})</span>
             </div>
-            <div className="text-2xl font-black text-teal-700 dark:text-teal-300 mt-0.5 tabular-nums">
-              {stats.shopAndOutletsAmount}
+            <div className="text-2xl font-black text-amber-700 dark:text-amber-300 mt-0.5 tabular-nums">
+              {stats.uncollectedAmount}
+            </div>
+            <div className="text-[10px] font-semibold text-slate-500 dark:text-slate-400 mt-1 tabular-nums truncate">
+              بذمة المنافذ: {stats.pendingOutletsAmount} · بذمة الفنيين: {stats.withTechniciansAmount}
             </div>
           </div>
         </div>
