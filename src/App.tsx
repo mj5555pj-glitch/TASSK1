@@ -24,6 +24,10 @@ import {
   ActivationChannel,
   ActivationSettings,
   CardOrderSettings,
+  CollectionCategory,
+  CollectionRecord,
+  CollectionCycleSettings,
+  CollectionCycleResetRecord,
 } from './types';
 import { getUsers, getCurrentUser, setCurrentUser, saveUsersCache } from './utils/storage';
 import { 
@@ -72,6 +76,10 @@ import {
   settleSingleMaterialUsageTransaction,
   settleTaskCollectionInFirebase,
   settleTechnicianCollectionsTransaction,
+  subscribeToCollectionRecords,
+  subscribeToCollectionCycleSettings,
+  subscribeToCollectionCycleResets,
+  resetCollectionCycleInFirebase,
   MaterialDebtReturnInput,
   SettleDebtResult,
   updateUserLastLocationInFirebase,
@@ -149,6 +157,7 @@ import { MaterialRequestsPanel } from './components/MaterialRequestsPanel';
 import { FollowUpPage } from './components/FollowUpPage';
 import { FollowUpAccountsModal } from './components/FollowUpAccountsModal';
 import { CardOrderModal } from './components/CardOrderModal';
+import { FirebaseUsageModal } from './components/FirebaseUsageModal';
 import { DEFAULT_CARD_ORDER_SETTINGS } from './utils/cardOrder';
 import { AppTheme, getStoredTheme, applyThemeToDocument } from './utils/theme';
 import { ShieldAlert, PackagePlus } from 'lucide-react';
@@ -170,6 +179,7 @@ export default function App() {
   const [whatsAppTemplateInitialTab, setWhatsAppTemplateInitialTab] = useState<'technician' | 'follow_up' | 'activations'>('technician');
   const [showDeductionsModal, setShowDeductionsModal] = useState(false);
   const [showCardOrderModal, setShowCardOrderModal] = useState(false);
+  const [showFirebaseUsageModal, setShowFirebaseUsageModal] = useState(false);
   const [cardOrderSettings, setCardOrderSettings] = useState<CardOrderSettings>(DEFAULT_CARD_ORDER_SETTINGS);
   const [whatsappTemplate, setWhatsappTemplate] = useState<string>(DEFAULT_WHATSAPP_TEMPLATE);
   const [followUpWhatsAppTemplate, setFollowUpWhatsAppTemplate] = useState<string>(DEFAULT_FOLLOW_UP_WHATSAPP_TEMPLATE);
@@ -181,6 +191,9 @@ export default function App() {
   const [technicianStocks, setTechnicianStocks] = useState<TechnicianMaterialStock[]>([]);
   const [materialUsages, setMaterialUsages] = useState<MaterialUsageRecord[]>([]);
   const [materialTransfers, setMaterialTransfers] = useState<MaterialTransferRecord[]>([]);
+  const [collectionRecords, setCollectionRecords] = useState<CollectionRecord[]>([]);
+  const [collectionCycleSettings, setCollectionCycleSettings] = useState<CollectionCycleSettings>({});
+  const [collectionCycleResets, setCollectionCycleResets] = useState<CollectionCycleResetRecord[]>([]);
   const [materialRequests, setMaterialRequests] = useState<WarehouseMaterialRequest[]>([]);
   const [quizAttempts, setQuizAttempts] = useState<QuizAttempt[]>([]);
   const [weeklyWinners, setWeeklyWinners] = useState<WeeklyWinnerRecord[]>([]);
@@ -432,6 +445,15 @@ export default function App() {
     const unsubMaterialTransfers = subscribeToMaterialTransfers((transfers) => {
       setMaterialTransfers(transfers);
     });
+    const unsubCollectionRecords = subscribeToCollectionRecords((records) => {
+      setCollectionRecords(records);
+    });
+    const unsubCollectionCycleSettings = subscribeToCollectionCycleSettings((settings) => {
+      setCollectionCycleSettings(settings);
+    });
+    const unsubCollectionCycleResets = subscribeToCollectionCycleResets((resets) => {
+      setCollectionCycleResets(resets);
+    });
     const unsubMaterialRequests = subscribeToMaterialRequests((reqs) => {
       setMaterialRequests(reqs);
       const activeUser = currentUserRef.current;
@@ -485,6 +507,9 @@ export default function App() {
       unsubTechStocks();
       unsubMaterialUsages();
       unsubMaterialTransfers();
+      unsubCollectionRecords();
+      unsubCollectionCycleSettings();
+      unsubCollectionCycleResets();
       unsubMaterialRequests();
       unsubQuizAttempts();
       unsubWeeklyWinners();
@@ -1432,6 +1457,24 @@ export default function App() {
     return cleared;
   };
 
+  const handleResetCollectionCycle = async (params: {
+    category: CollectionCategory;
+    totalAmount: number;
+    recordsCount: number;
+    periodStartAt?: string;
+    note?: string;
+  }) => {
+    await resetCollectionCycleInFirebase({
+      category: params.category,
+      totalAmount: params.totalAmount,
+      recordsCount: params.recordsCount,
+      periodStartAt: params.periodStartAt,
+      resetBy: currentUser?.fullName || 'المدير',
+      note: params.note,
+    });
+    playSuccessSound();
+  };
+
   // Warehouse Material Request Workflow Handlers (Technician -> Supervisor -> Manager -> Technician Debt)
   const handleCreateMaterialRequest = async (params: {
     task: MaintenanceTask;
@@ -1700,6 +1743,11 @@ export default function App() {
             ? () => setShowCardOrderModal(true)
             : undefined
         }
+        onOpenFirebaseUsage={
+          currentUser.role === 'manager'
+            ? () => setShowFirebaseUsageModal(true)
+            : undefined
+        }
       />
 
       {/* Main Pages View */}
@@ -1908,6 +1956,10 @@ export default function App() {
                 technicianStocks={technicianStocks}
                 materialUsages={materialUsages}
                 materialTransfers={materialTransfers}
+                collectionRecords={collectionRecords}
+                collectionCycleSettings={collectionCycleSettings}
+                collectionCycleResets={collectionCycleResets}
+                onResetCollectionCycle={handleResetCollectionCycle}
                 onSaveMaterial={handleSaveMaterial}
                 onDeleteMaterial={handleDeleteMaterial}
                 onIssueMaterial={handleIssueMaterial}
@@ -2120,6 +2172,11 @@ export default function App() {
           }}
           onClose={() => setShowCardOrderModal(false)}
         />
+      )}
+
+      {/* Firebase Usage & Spark Free-Tier Monitor Modal (Manager Only) */}
+      {showFirebaseUsageModal && currentUser.role === 'manager' && (
+        <FirebaseUsageModal onClose={() => setShowFirebaseUsageModal(false)} />
       )}
 
       {/* Footer */}

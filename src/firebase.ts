@@ -1,22 +1,25 @@
 import { initializeApp, getApps } from 'firebase/app';
-import { 
-  getFirestore, 
-  collection, 
-  doc, 
-  setDoc, 
-  getDocs, 
-  getDocsFromServer,
-  getDocFromServer,
-  onSnapshot, 
-  updateDoc, 
-  deleteDoc, 
-  query, 
+import {
+  getFirestore,
+  collection,
+  doc,
+  query,
   orderBy,
   limit,
-  runTransaction,
-  writeBatch,
-  Unsubscribe
+  where,
+  Unsubscribe,
 } from 'firebase/firestore';
+import {
+  trackedSetDoc as setDoc,
+  trackedGetDocs as getDocs,
+  trackedGetDocsFromServer as getDocsFromServer,
+  trackedGetDocFromServer as getDocFromServer,
+  trackedOnSnapshot as onSnapshot,
+  trackedUpdateDoc as updateDoc,
+  trackedDeleteDoc as deleteDoc,
+  trackedRunTransaction as runTransaction,
+  trackedWriteBatch as writeBatch,
+} from './utils/firebaseMetrics';
 import { getAuth } from 'firebase/auth';
 import firebaseConfig from '../firebase-applet-config.json';
 import {
@@ -45,7 +48,12 @@ import {
   ActivationChannel,
   ActivationSettings,
   CardOrderSettings,
+  CollectionCategory,
+  CollectionRecord,
+  CollectionCycleSettings,
+  CollectionCycleResetRecord,
 } from './types';
+import { getCollectionCategory } from './utils/collections';
 import { normalizeCardOrderSettings } from './utils/cardOrder';
 import { SEVEN_DAYS_MS, isTaskOlderThanOneWeek, calculateDurationSeconds, formatDurationArabic } from './utils/time';
 import { DEFAULT_DEDUCTION_SETTINGS } from './utils/deductions';
@@ -488,6 +496,15 @@ export async function deleteUserFromFirebase(userId: string): Promise<void> {
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `${USERS_COLLECTION}/${userId}`);
     throw error;
+  }
+
+  // Also clean up any technician_inventory custody rows belonging to this deleted user
+  try {
+    const q = query(collection(db, TECH_INVENTORY_COLLECTION), where('technicianId', '==', userId));
+    const snap = await getDocs(q);
+    await Promise.all(snap.docs.map((d) => deleteDoc(doc(db, TECH_INVENTORY_COLLECTION, d.id))));
+  } catch (cleanupError) {
+    console.warn('Could not clean up technician_inventory for deleted user:', cleanupError);
   }
 }
 
@@ -1462,6 +1479,24 @@ export async function deleteMaterialFromFirebase(materialId: string): Promise<vo
     handleFirestoreError(error, OperationType.DELETE, `${MATERIALS_COLLECTION}/${materialId}`);
     throw error;
   }
+
+  // Also clean up any technician_inventory custody rows referencing this deleted material
+  try {
+    const q = query(collection(db, TECH_INVENTORY_COLLECTION), where('materialId', '==', materialId));
+    const snap = await getDocs(q);
+    await Promise.all(snap.docs.map((d) => deleteDoc(doc(db, TECH_INVENTORY_COLLECTION, d.id))));
+  } catch (cleanupError) {
+    console.warn('Could not clean up technician_inventory for deleted material:', cleanupError);
+  }
+}
+
+export async function deleteTechnicianStockFromFirebase(stockId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, TECH_INVENTORY_COLLECTION, stockId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `${TECH_INVENTORY_COLLECTION}/${stockId}`);
+    throw error;
+  }
 }
 
 export function subscribeToTechnicianInventories(
@@ -1601,8 +1636,6 @@ export async function returnMaterialFromTechnicianTransaction(params: {
 
   const matRef = doc(db, MATERIALS_COLLECTION, params.materialId);
   const stockRef = doc(db, TECH_INVENTORY_COLLECTION, params.stockId);
-  const transferId = `tr_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
-  const transferRef = doc(db, MATERIAL_TRANSFERS_COLLECTION, transferId);
   const nowIso = new Date().toISOString();
 
   try {
@@ -1634,21 +1667,6 @@ export async function returnMaterialFromTechnicianTransaction(params: {
           updatedAt: nowIso,
         });
       }
-
-      const transfer: MaterialTransferRecord = {
-        id: transferId,
-        type: 'return_to_warehouse',
-        technicianId: params.technicianId,
-        technicianName: params.technicianName,
-        materialId: params.materialId,
-        materialName: stockData.materialName,
-        unit: stockData.unit,
-        quantity: qty,
-        performedBy: params.performedBy,
-        note: (params.note || '').trim().slice(0, 300),
-        createdAt: nowIso,
-      };
-      transaction.set(transferRef, transfer);
     });
   } catch (error) {
     if (error instanceof Error && (
@@ -1837,8 +1855,6 @@ export async function returnUnusedMaterialUsageTransaction(params: {
   unit: string;
 }> {
   const usageRef = doc(db, MATERIAL_USAGES_COLLECTION, params.usageId);
-  const transferId = `retuse_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
-  const transferRef = doc(db, MATERIAL_TRANSFERS_COLLECTION, transferId);
   const nowIso = new Date().toISOString();
 
   try {
@@ -1932,31 +1948,6 @@ export async function returnUnusedMaterialUsageTransaction(params: {
         });
       }
 
-      // 5. Log warehouse transfer audit entry
-      const transfer: MaterialTransferRecord = {
-        id: transferId,
-        type: 'return_to_warehouse',
-        technicianId: usage.technicianId,
-        technicianName: usage.technicianName,
-        materialId: usage.materialId,
-        materialName: usage.materialName,
-        unit: usage.unit,
-        quantity: calc.validReturnQty,
-        amountCleared: calc.refundAmount,
-        performedBy: params.performedBy,
-        note: [
-          `إرجاع غير مستخدم من المهمة ${usage.taskNumber}`,
-          hasLinkedMat ? '(أُعيدت الكمية للمخزن)' : '(غرض يدوي خُصم من الذمة)',
-          calc.refundAmount > 0 ? `خُصم ${calc.refundAmount.toLocaleString('en-US')} د.ع من الذمة` : '',
-          params.note?.trim(),
-        ]
-          .filter(Boolean)
-          .join(' — ')
-          .slice(0, 300),
-        createdAt: nowIso,
-      };
-      transaction.set(transferRef, transfer);
-
       return {
         refundAmount: calc.refundAmount,
         returnedQty: calc.validReturnQty,
@@ -1990,8 +1981,6 @@ export async function settleTechnicianMaterialDebtTransaction(params: {
   note?: string;
 }): Promise<SettleDebtResult> {
   const userRef = doc(db, USERS_COLLECTION, params.technicianId);
-  const transferId = `settle_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
-  const transferRef = doc(db, MATERIAL_TRANSFERS_COLLECTION, transferId);
   const nowIso = new Date().toISOString();
 
   const returnMap = new Map<string, number>();
@@ -2103,23 +2092,6 @@ export async function settleTechnicianMaterialDebtTransaction(params: {
                 note: mergedNote,
               });
             }
-
-            const retTransferId = `retset_${Date.now()}_${idx}_${Math.random().toString(36).substring(2, 5)}`;
-            const retTransfer: MaterialTransferRecord = {
-              id: retTransferId,
-              type: 'return_to_warehouse',
-              technicianId: params.technicianId,
-              technicianName: params.technicianName,
-              materialId: data.materialId,
-              materialName: data.materialName,
-              unit: data.unit,
-              quantity: calc.validReturnQty,
-              amountCleared: calc.refundAmount,
-              performedBy: params.performedBy,
-              note: `إرجاع غير مستخدم عند التصفير (المهمة ${data.taskNumber}) — خُصم ${calc.refundAmount.toLocaleString('en-US')} د.ع`.slice(0, 300),
-              createdAt: nowIso,
-            };
-            transaction.set(doc(db, MATERIAL_TRANSFERS_COLLECTION, retTransferId), retTransfer);
             return;
           }
         }
@@ -2171,23 +2143,6 @@ export async function settleTechnicianMaterialDebtTransaction(params: {
         });
       }
 
-      const settlementNote =
-        returnedItemsCount > 0
-          ? `تصفير ذمة المواد بعد إرجاع (${returnedItemsCount}) بند غير مستخدم بقيمة ${totalReturnedValue.toLocaleString('en-US')} د.ع وتحصيل ${effectiveCashCleared.toLocaleString('en-US')} د.ع`
-          : (params.note || 'تصفير ذمة المواد بالكامل').trim();
-
-      const transfer: MaterialTransferRecord = {
-        id: transferId,
-        type: 'debt_settlement',
-        technicianId: params.technicianId,
-        technicianName: params.technicianName,
-        amountCleared: effectiveCashCleared,
-        performedBy: params.performedBy,
-        note: settlementNote.slice(0, 300),
-        createdAt: nowIso,
-      };
-      transaction.set(transferRef, transfer);
-
       return {
         clearedCashAmount: effectiveCashCleared,
         returnedValueAmount: Math.round(totalReturnedValue),
@@ -2234,24 +2189,6 @@ export async function settleSingleMaterialUsageTransaction(params: {
           materialDebtBalance: nextDebt,
         });
       }
-
-      const transferId = `settle_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
-      const transferRef = doc(db, MATERIAL_TRANSFERS_COLLECTION, transferId);
-      const transfer: MaterialTransferRecord = {
-        id: transferId,
-        type: 'debt_settlement',
-        technicianId: usage.technicianId,
-        technicianName: usage.technicianName,
-        materialId: usage.materialId,
-        materialName: usage.materialName,
-        unit: usage.unit,
-        quantity: usage.quantity,
-        amountCleared: Math.round(usage.totalAmount),
-        performedBy: params.performedBy,
-        note: `تصفير مادة (${usage.materialName}) للمهمة ${usage.taskNumber}`,
-        createdAt: nowIso,
-      };
-      transaction.set(transferRef, transfer);
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `${MATERIAL_USAGES_COLLECTION}/${params.usageId}`);
@@ -2259,12 +2196,86 @@ export async function settleSingleMaterialUsageTransaction(params: {
   }
 }
 
+const COLLECTION_RECORDS_COLLECTION = 'collection_records';
+
+const ALLOWED_COLLECTION_TASK_TYPES = new Set<AllowedTaskType>([
+  'صيانة',
+  'تنصيب',
+  'ضعف',
+  'دلفري',
+  'مشاكل اخرى',
+]);
+
+function sanitizeRecordId(raw: string): string {
+  const cleaned = raw.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+  return cleaned || `col_${Date.now()}`;
+}
+
+function buildCollectionRecordPayload(params: {
+  recordId: string;
+  task: MaintenanceTask;
+  amount: number;
+  settledAt: string;
+  settledBy: string;
+  note?: string;
+}): CollectionRecord {
+  const safeTaskType: AllowedTaskType = ALLOWED_COLLECTION_TASK_TYPES.has(params.task.taskType)
+    ? params.task.taskType
+    : 'مشاكل اخرى';
+  const safeNote = params.note ? params.note.trim().slice(0, 400) : '';
+  const payload: CollectionRecord = {
+    id: params.recordId,
+    taskId: String(params.task.id || params.recordId).slice(0, 128),
+    taskNumber: (params.task.taskNumber || 'TASK').trim().slice(0, 50) || 'TASK',
+    taskType: safeTaskType,
+    category: getCollectionCategory(safeTaskType),
+    subscriberName: (params.task.subscriberName || 'مشترك').trim().slice(0, 120) || 'مشترك',
+    technicianId: (params.task.assignedToId || 'unknown').trim().slice(0, 128) || 'unknown',
+    technicianName: (params.task.assignedToName || 'فني').trim().slice(0, 120) || 'فني',
+    amount: Math.min(100000000, Math.max(1, Math.round(params.amount))),
+    settledAt: params.settledAt.slice(0, 50),
+    settledBy: (params.settledBy || 'المدير').trim().slice(0, 120) || 'المدير',
+  };
+  if (safeNote) {
+    payload.note = safeNote;
+  }
+  return payload;
+}
+
+/**
+ * Subscribe to the permanent ledger of settled task collections (separated from warehouse materials)
+ */
+export function subscribeToCollectionRecords(
+  onUpdate: (records: CollectionRecord[]) => void
+): Unsubscribe {
+  const ref = collection(db, COLLECTION_RECORDS_COLLECTION);
+  const q = query(ref, orderBy('settledAt', 'desc'), limit(1000));
+
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const records: CollectionRecord[] = [];
+      snapshot.forEach((docSnap) => {
+        const data = docSnap.data() as CollectionRecord;
+        records.push({ ...data, id: docSnap.id });
+      });
+      onUpdate(records);
+    },
+    (error) => {
+      console.error('Firestore collection_records onSnapshot error:', error);
+      handleFirestoreError(error, OperationType.LIST, COLLECTION_RECORDS_COLLECTION);
+    }
+  );
+}
+
 /**
  * Settle (clear) a single task's subscriber collection amount held by a technician
+ * Stored in the dedicated collection_records ledger (completely separate from warehouse material_transfers)
  */
 export async function settleTaskCollectionInFirebase(params: {
   taskId: string;
   performedBy: string;
+  note?: string;
 }): Promise<number> {
   const taskRef = doc(db, TASKS_COLLECTION, params.taskId);
   const nowIso = new Date().toISOString();
@@ -2274,7 +2285,7 @@ export async function settleTaskCollectionInFirebase(params: {
       const taskSnap = await transaction.get(taskRef);
       if (!taskSnap.exists()) return 0;
 
-      const task = taskSnap.data() as MaintenanceTask;
+      const task = { ...(taskSnap.data() as MaintenanceTask), id: taskSnap.id };
       const amount = Math.max(0, Math.round(Number(task.collectionAmount) || 0));
       if (task.collectionSettled || amount <= 0) {
         return 0;
@@ -2286,32 +2297,33 @@ export async function settleTaskCollectionInFirebase(params: {
         collectionSettledBy: params.performedBy,
       });
 
-      const transferId = `settle_tsk_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
-      const transferRef = doc(db, MATERIAL_TRANSFERS_COLLECTION, transferId);
-      const transfer: MaterialTransferRecord = {
-        id: transferId,
-        type: 'debt_settlement',
-        technicianId: task.assignedToId || 'unknown',
-        technicianName: task.assignedToName || 'فني',
-        amountCleared: amount,
-        performedBy: params.performedBy,
-        note: `تصفير مبلغ تحصيل المهمة ${task.taskNumber} (${task.subscriberName})`,
-        createdAt: nowIso,
-      };
-      transaction.set(transferRef, transfer);
+      const recordId = sanitizeRecordId(
+        `col_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`
+      );
+      const recordRef = doc(db, COLLECTION_RECORDS_COLLECTION, recordId);
+      const record = buildCollectionRecordPayload({
+        recordId,
+        task,
+        amount,
+        settledAt: nowIso,
+        settledBy: params.performedBy,
+        note: params.note,
+      });
+      transaction.set(recordRef, record);
 
       return amount;
     });
 
     return cleared;
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `${TASKS_COLLECTION}/${params.taskId}`);
+    handleFirestoreError(error, OperationType.WRITE, `${COLLECTION_RECORDS_COLLECTION}/${params.taskId}`);
     throw error;
   }
 }
 
 /**
- * Settle all unsettled task collection custody amounts for a specific technician
+ * Settle specified unsettled task collection custody amounts for a specific technician
+ * Writes one permanent CollectionRecord per settled task into collection_records (separate from warehouse material_transfers)
  */
 export async function settleTechnicianCollectionsTransaction(params: {
   technicianId: string;
@@ -2322,6 +2334,7 @@ export async function settleTechnicianCollectionsTransaction(params: {
 }): Promise<number> {
   if (params.taskIds.length === 0) return 0;
   const nowIso = new Date().toISOString();
+  const batchStamp = Date.now();
 
   try {
     const clearedTotal = await runTransaction(db, async (transaction) => {
@@ -2329,46 +2342,46 @@ export async function settleTechnicianCollectionsTransaction(params: {
       const taskSnaps = await Promise.all(taskRefs.map((r) => transaction.get(r)));
 
       let total = 0;
-      const settledTaskNumbers: string[] = [];
 
-      taskSnaps.forEach((snap) => {
+      taskSnaps.forEach((snap, idx) => {
         if (!snap.exists()) return;
-        const data = snap.data() as MaintenanceTask;
+        const data = { ...(snap.data() as MaintenanceTask), id: snap.id };
         const amount = Math.max(0, Math.round(Number(data.collectionAmount) || 0));
         const isCompleted = data.status === 'completed' || !!data.completedAt;
         if (isCompleted && !data.collectionSettled && amount > 0) {
           total += amount;
-          settledTaskNumbers.push(data.taskNumber);
           transaction.update(snap.ref, {
             collectionSettled: true,
             collectionSettledAt: nowIso,
             collectionSettledBy: params.performedBy,
           });
+
+          const recordId = sanitizeRecordId(
+            `col_${batchStamp}_${idx}_${Math.random().toString(36).substring(2, 6)}`
+          );
+          const recordRef = doc(db, COLLECTION_RECORDS_COLLECTION, recordId);
+          const record = buildCollectionRecordPayload({
+            recordId,
+            task: {
+              ...data,
+              assignedToId: data.assignedToId || params.technicianId,
+              assignedToName: data.assignedToName || params.technicianName,
+            },
+            amount,
+            settledAt: nowIso,
+            settledBy: params.performedBy,
+            note: params.note,
+          });
+          transaction.set(recordRef, record);
         }
       });
-
-      if (total > 0) {
-        const transferId = `settle_cols_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
-        const transferRef = doc(db, MATERIAL_TRANSFERS_COLLECTION, transferId);
-        const transfer: MaterialTransferRecord = {
-          id: transferId,
-          type: 'debt_settlement',
-          technicianId: params.technicianId,
-          technicianName: params.technicianName,
-          amountCleared: Math.round(total),
-          performedBy: params.performedBy,
-          note: (params.note || `تصفير مبالغ تحصيل المهام (${settledTaskNumbers.join('، ')})`).trim().slice(0, 300),
-          createdAt: nowIso,
-        };
-        transaction.set(transferRef, transfer);
-      }
 
       return Math.round(total);
     });
 
     return clearedTotal;
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `${TASKS_COLLECTION}/batch_settle`);
+    handleFirestoreError(error, OperationType.WRITE, `${COLLECTION_RECORDS_COLLECTION}/batch_settle`);
     throw error;
   }
 }
@@ -3318,6 +3331,106 @@ export async function saveCardOrderSettingsToFirebase(
     await setDoc(doc(db, SETTINGS_COLLECTION, CARD_ORDER_SETTINGS_DOC_ID), normalized, { merge: true });
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `${SETTINGS_COLLECTION}/${CARD_ORDER_SETTINGS_DOC_ID}`);
+    throw error;
+  }
+}
+
+const COLLECTION_CYCLES_DOC_ID = 'collection_cycles';
+const COLLECTION_CYCLE_RESETS_COLLECTION = 'collection_cycle_resets';
+
+export function subscribeToCollectionCycleSettings(
+  onUpdate: (settings: CollectionCycleSettings) => void
+): Unsubscribe {
+  const docRef = doc(db, SETTINGS_COLLECTION, COLLECTION_CYCLES_DOC_ID);
+  return onSnapshot(
+    docRef,
+    (snapshot) => {
+      if (snapshot.exists()) {
+        onUpdate(snapshot.data() as CollectionCycleSettings);
+      } else {
+        onUpdate({});
+      }
+    },
+    (error) => {
+      console.warn('Could not subscribe to collection cycle settings:', error);
+    }
+  );
+}
+
+export function subscribeToCollectionCycleResets(
+  onUpdate: (resets: CollectionCycleResetRecord[]) => void
+): Unsubscribe {
+  const colRef = collection(db, COLLECTION_CYCLE_RESETS_COLLECTION);
+  const q = query(colRef, orderBy('resetAt', 'desc'), limit(200));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list: CollectionCycleResetRecord[] = [];
+      snapshot.forEach((docSnap) => {
+        const data = docSnap.data() as CollectionCycleResetRecord;
+        list.push({ ...data, id: docSnap.id });
+      });
+      onUpdate(list);
+    },
+    (error) => {
+      console.error('Firestore collection_cycle_resets onSnapshot error:', error);
+      handleFirestoreError(error, OperationType.LIST, COLLECTION_CYCLE_RESETS_COLLECTION);
+    }
+  );
+}
+
+export async function resetCollectionCycleInFirebase(params: {
+  category: CollectionCategory;
+  totalAmount: number;
+  recordsCount: number;
+  periodStartAt?: string;
+  resetBy: string;
+  note?: string;
+}): Promise<CollectionCycleResetRecord> {
+  const nowIso = new Date().toISOString();
+  const safeId = sanitizeRecordId(
+    `cyc_${params.category}_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`
+  );
+  const safeResetBy = (params.resetBy || 'المدير').trim().slice(0, 120) || 'المدير';
+  const safeNote = params.note ? params.note.trim().slice(0, 400) : '';
+
+  const resetRecord: CollectionCycleResetRecord = {
+    id: safeId,
+    category: params.category,
+    totalAmount: Math.min(1000000000, Math.max(0, Math.round(params.totalAmount))),
+    recordsCount: Math.min(100000, Math.max(0, Math.round(params.recordsCount))),
+    resetAt: nowIso.slice(0, 50),
+    resetBy: safeResetBy,
+  };
+  if (params.periodStartAt) {
+    resetRecord.periodStartAt = params.periodStartAt.slice(0, 50);
+  }
+  if (safeNote) {
+    resetRecord.note = safeNote;
+  }
+
+  const settingsPatch: Partial<CollectionCycleSettings> = {
+    updatedAt: nowIso,
+  };
+  if (params.category === 'installation') {
+    settingsPatch.installationResetAt = nowIso;
+    settingsPatch.installationResetBy = safeResetBy;
+  } else if (params.category === 'delivery') {
+    settingsPatch.deliveryResetAt = nowIso;
+    settingsPatch.deliveryResetBy = safeResetBy;
+  } else {
+    settingsPatch.otherResetAt = nowIso;
+    settingsPatch.otherResetBy = safeResetBy;
+  }
+
+  try {
+    const batch = writeBatch(db);
+    batch.set(doc(db, COLLECTION_CYCLE_RESETS_COLLECTION, safeId), resetRecord);
+    batch.set(doc(db, SETTINGS_COLLECTION, COLLECTION_CYCLES_DOC_ID), settingsPatch, { merge: true });
+    await batch.commit();
+    return resetRecord;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `${COLLECTION_CYCLE_RESETS_COLLECTION}/${safeId}`);
     throw error;
   }
 }

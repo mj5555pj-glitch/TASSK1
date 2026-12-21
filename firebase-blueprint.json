@@ -345,6 +345,42 @@
         "whatsappSentAt": { "type": "string", "maxLength": 50 }
       },
       "required": ["id", "subscriberName", "bg", "price", "channel", "dateKey", "createdAt", "createdById", "createdByName"]
+    },
+    "CollectionRecord": {
+      "title": "CollectionRecord",
+      "description": "Immutable settlement record for subscriber task collections (separated from warehouse materials and categorized as installation, delivery, or other)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "taskId": { "type": "string", "maxLength": 128 },
+        "taskNumber": { "type": "string", "maxLength": 50 },
+        "taskType": { "type": "string", "enum": ["صيانة", "تنصيب", "ضعف", "دلفري", "مشاكل اخرى"] },
+        "category": { "type": "string", "enum": ["installation", "delivery", "other"] },
+        "subscriberName": { "type": "string", "maxLength": 120 },
+        "technicianId": { "type": "string", "maxLength": 128 },
+        "technicianName": { "type": "string", "maxLength": 120 },
+        "amount": { "type": "number" },
+        "settledAt": { "type": "string", "maxLength": 50 },
+        "settledBy": { "type": "string", "maxLength": 120 },
+        "note": { "type": "string", "maxLength": 400 }
+      },
+      "required": ["id", "taskId", "taskNumber", "taskType", "category", "subscriberName", "technicianId", "technicianName", "amount", "settledAt", "settledBy"]
+    },
+    "CollectionCycleResetRecord": {
+      "title": "CollectionCycleResetRecord",
+      "description": "Immutable archive log of cumulative installation/delivery/other total resets in the warehouse after review",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "category": { "type": "string", "enum": ["installation", "delivery", "other"] },
+        "totalAmount": { "type": "number" },
+        "recordsCount": { "type": "number" },
+        "periodStartAt": { "type": "string", "maxLength": 50 },
+        "resetAt": { "type": "string", "maxLength": 50 },
+        "resetBy": { "type": "string", "maxLength": 120 },
+        "note": { "type": "string", "maxLength": 400 }
+      },
+      "required": ["id", "category", "totalAmount", "recordsCount", "resetAt", "resetBy"]
     }
   },
   "firestore": {
@@ -399,6 +435,14 @@
     "/activations/{activationId}": {
       "schema": "ActivationRecord",
       "description": "Day-by-day subscriber activation records with Excel export support"
+    },
+    "/collection_records/{recordId}": {
+      "schema": "CollectionRecord",
+      "description": "Permanent ledger of settled task collections separated from warehouse materials and split by installation vs delivery"
+    },
+    "/collection_cycle_resets/{resetId}": {
+      "schema": "CollectionCycleResetRecord",
+      "description": "Immutable archive log of cumulative installation/delivery total resets"
     }
   }
 }

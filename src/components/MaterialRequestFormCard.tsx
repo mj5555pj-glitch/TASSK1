@@ -1,7 +1,9 @@
 import React, { useMemo, useState } from 'react';
 import { MaintenanceTask, MaterialItem, MaterialRequestItem } from '../types';
 import { formatIQD, formatQuantity } from '../utils/warehouse';
-import { AlertCircle, PackagePlus, Plus, Trash2 } from 'lucide-react';
+import { AlertCircle, PackagePlus, Plus, Trash2, Gift, Coins } from 'lucide-react';
+
+type RequestBillingMode = '' | 'free' | 'paid';
 
 interface DraftItemRow {
   rowId: string;
@@ -9,6 +11,7 @@ interface DraftItemRow {
   customName: string;
   unit: string;
   quantity: string;
+  billingMode: RequestBillingMode;
   priceIqd: string;
 }
 
@@ -34,7 +37,8 @@ function createInitialRow(materials: MaterialItem[]): DraftItemRow {
       customName: '',
       unit: firstMat.unit || 'قطعة',
       quantity: '1',
-      priceIqd: String(Math.round(firstMat.unitPrice || 0)),
+      billingMode: '',
+      priceIqd: '',
     };
   }
   return {
@@ -43,6 +47,7 @@ function createInitialRow(materials: MaterialItem[]): DraftItemRow {
     customName: '',
     unit: 'قطعة',
     quantity: '1',
+    billingMode: '',
     priceIqd: '',
   };
 }
@@ -57,10 +62,14 @@ export const MaterialRequestFormCard: React.FC<Props> = ({
   const [rows, setRows] = useState<DraftItemRow[]>(() => [createInitialRow(materials)]);
   const [note, setNote] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [invalidRowId, setInvalidRowId] = useState<string | null>(null);
+
+  const hasUnselectedBilling = rows.some((r) => !r.billingMode);
 
   const totalPriceIqd = useMemo(
     () =>
       rows.reduce((sum, r) => {
+        if (r.billingMode !== 'paid') return sum;
         const val = Number(r.priceIqd);
         return sum + (!isNaN(val) && val > 0 ? Math.round(val) : 0);
       }, 0),
@@ -73,7 +82,7 @@ export const MaterialRequestFormCard: React.FC<Props> = ({
       return;
     }
     setError(null);
-    // Pick a material not yet added if available, else default
+    setInvalidRowId(null);
     const usedIds = new Set(rows.map((r) => r.materialId));
     const unusedMat =
       materials.find((m) => m.stockQuantity > 0 && !usedIds.has(m.id)) ||
@@ -91,7 +100,8 @@ export const MaterialRequestFormCard: React.FC<Props> = ({
           customName: '',
           unit: unusedMat.unit || 'قطعة',
           quantity: '1',
-          priceIqd: String(Math.round(unusedMat.unitPrice || 0)),
+          billingMode: '',
+          priceIqd: '',
         },
       ]);
     } else {
@@ -103,6 +113,7 @@ export const MaterialRequestFormCard: React.FC<Props> = ({
           customName: '',
           unit: 'قطعة',
           quantity: '1',
+          billingMode: '',
           priceIqd: '',
         },
       ]);
@@ -111,11 +122,13 @@ export const MaterialRequestFormCard: React.FC<Props> = ({
 
   const handleRemoveRow = (rowId: string) => {
     setError(null);
+    if (invalidRowId === rowId) setInvalidRowId(null);
     setRows((prev) => (prev.length > 1 ? prev.filter((r) => r.rowId !== rowId) : prev));
   };
 
   const handleChangeMaterial = (rowId: string, value: string) => {
     setError(null);
+    if (invalidRowId === rowId) setInvalidRowId(null);
     setRows((prev) =>
       prev.map((row) => {
         if (row.rowId !== rowId) return row;
@@ -123,12 +136,10 @@ export const MaterialRequestFormCard: React.FC<Props> = ({
           return { ...row, materialId: value, unit: row.unit || 'قطعة' };
         }
         const found = materials.find((m) => m.id === value);
-        const qtyNum = Math.max(0, Number(row.quantity) || 1);
         return {
           ...row,
           materialId: value,
           unit: found?.unit || 'قطعة',
-          priceIqd: found ? String(Math.round((found.unitPrice || 0) * qtyNum)) : row.priceIqd,
         };
       })
     );
@@ -136,18 +147,26 @@ export const MaterialRequestFormCard: React.FC<Props> = ({
 
   const handleChangeQty = (rowId: string, value: string) => {
     setError(null);
+    if (invalidRowId === rowId) setInvalidRowId(null);
+    setRows((prev) =>
+      prev.map((row) => (row.rowId === rowId ? { ...row, quantity: value } : row))
+    );
+  };
+
+  const handleSelectBillingMode = (rowId: string, mode: 'free' | 'paid') => {
+    setError(null);
+    if (invalidRowId === rowId) setInvalidRowId(null);
     setRows((prev) =>
       prev.map((row) => {
         if (row.rowId !== rowId) return row;
-        let nextPrice = row.priceIqd;
-        if (row.materialId && row.materialId !== '__custom__') {
-          const found = materials.find((m) => m.id === row.materialId);
-          const qtyNum = Number(value);
-          if (found && !isNaN(qtyNum) && qtyNum > 0) {
-            nextPrice = String(Math.round((found.unitPrice || 0) * qtyNum));
-          }
+        if (mode === 'free') {
+          return { ...row, billingMode: 'free', priceIqd: '0' };
         }
-        return { ...row, quantity: value, priceIqd: nextPrice };
+        return {
+          ...row,
+          billingMode: 'paid',
+          priceIqd: row.priceIqd === '0' ? '' : row.priceIqd,
+        };
       })
     );
   };
@@ -158,11 +177,13 @@ export const MaterialRequestFormCard: React.FC<Props> = ({
     value: string
   ) => {
     setError(null);
+    if (invalidRowId === rowId) setInvalidRowId(null);
     setRows((prev) => prev.map((r) => (r.rowId === rowId ? { ...r, [field]: value } : r)));
   };
 
   const handleSubmitForm = async () => {
     setError(null);
+    setInvalidRowId(null);
     const builtItems: MaterialRequestItem[] = [];
 
     for (let i = 0; i < rows.length; i++) {
@@ -173,25 +194,39 @@ export const MaterialRequestFormCard: React.FC<Props> = ({
       const finalUnit = isCustom ? row.unit.trim() || 'قطعة' : selectedMat?.unit || 'قطعة';
 
       if (!finalName) {
+        setInvalidRowId(row.rowId);
         setError(`يرجى اختيار غرض من المخزن أو كتابة اسمه في البند رقم (${i + 1}).`);
         return;
       }
 
       const qtyNum = Number(row.quantity);
       if (isNaN(qtyNum) || qtyNum <= 0) {
+        setInvalidRowId(row.rowId);
         setError(`يرجى إدخال كمية صحيحة أكبر من صفر للغرض "${finalName}".`);
         return;
       }
 
-      if (row.priceIqd.trim() === '') {
-        setError(`يرجى كتابة سعر الصرف (أو 0 للمجاني) للغرض "${finalName}".`);
+      if (!row.billingMode) {
+        setInvalidRowId(row.rowId);
+        setError(`يرجى تحديد نوع الصرف (مجاني أو صرف بمبلغ) للغرض "${finalName}".`);
         return;
       }
 
-      const priceNum = Number(row.priceIqd);
-      if (isNaN(priceNum) || priceNum < 0) {
-        setError(`يجب أن يكون سعر الصرف رقماً غير سالب للغرض "${finalName}".`);
-        return;
+      let finalPrice = 0;
+      if (row.billingMode === 'paid') {
+        if (row.priceIqd.trim() === '') {
+          setInvalidRowId(row.rowId);
+          setError(`يرجى كتابة سعر الصرف للغرض "${finalName}" أو اختيار «مجاني».`);
+          return;
+        }
+
+        const priceNum = Number(row.priceIqd);
+        if (isNaN(priceNum) || priceNum <= 0) {
+          setInvalidRowId(row.rowId);
+          setError(`يجب أن يكون سعر الصرف أكبر من صفر للغرض "${finalName}"، أو اختر «مجاني».`);
+          return;
+        }
+        finalPrice = Math.round(priceNum);
       }
 
       builtItems.push({
@@ -199,7 +234,7 @@ export const MaterialRequestFormCard: React.FC<Props> = ({
         materialName: finalName,
         unit: finalUnit,
         quantity: Number(qtyNum.toFixed(3)),
-        disbursementPrice: Math.round(priceNum),
+        disbursementPrice: finalPrice,
       });
     }
 
@@ -229,10 +264,22 @@ export const MaterialRequestFormCard: React.FC<Props> = ({
       <div className="space-y-2.5">
         {rows.map((row, idx) => {
           const isCustom = !row.materialId || row.materialId === '__custom__';
+          const selectedMat = isCustom ? undefined : materials.find((m) => m.id === row.materialId);
+          const qtyNum = Number(row.quantity);
+          const refTotalPrice =
+            selectedMat && (selectedMat.unitPrice || 0) > 0 && !isNaN(qtyNum) && qtyNum > 0
+              ? Math.round((selectedMat.unitPrice || 0) * qtyNum)
+              : 0;
+          const isInvalid = invalidRowId === row.rowId;
+
           return (
             <div
               key={row.rowId}
-              className="p-2.5 rounded-lg bg-white/90 dark:bg-slate-900/90 border border-amber-200 dark:border-amber-500/30 space-y-2"
+              className={`p-2.5 rounded-lg bg-white/90 dark:bg-slate-900/90 border space-y-2.5 transition-colors ${
+                isInvalid
+                  ? 'border-rose-400 dark:border-rose-500/70 ring-1 ring-rose-300 dark:ring-rose-500/40'
+                  : 'border-amber-200 dark:border-amber-500/30'
+              }`}
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[11px] font-extrabold text-amber-800 dark:text-amber-300">
@@ -251,7 +298,7 @@ export const MaterialRequestFormCard: React.FC<Props> = ({
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
-                <div className="sm:col-span-6">
+                <div className="sm:col-span-8">
                   <label className="block text-[10px] font-bold text-slate-600 dark:text-slate-400 mb-1">
                     الغرض من المخزن:
                   </label>
@@ -269,7 +316,7 @@ export const MaterialRequestFormCard: React.FC<Props> = ({
                   </select>
                 </div>
 
-                <div className="sm:col-span-3">
+                <div className="sm:col-span-4">
                   <label className="block text-[10px] font-bold text-slate-600 dark:text-slate-400 mb-1">
                     الكمية:
                   </label>
@@ -281,22 +328,6 @@ export const MaterialRequestFormCard: React.FC<Props> = ({
                     onChange={(e) => handleChangeQty(row.rowId, e.target.value)}
                     dir="ltr"
                     className="w-full p-2 bg-slate-50 dark:bg-slate-950 border border-amber-300 dark:border-amber-500/40 rounded-lg text-xs font-mono font-bold text-slate-900 dark:text-white"
-                  />
-                </div>
-
-                <div className="sm:col-span-3">
-                  <label className="block text-[10px] font-bold text-emerald-800 dark:text-emerald-300 mb-1">
-                    سعر الصرف (د.ع) <span className="text-rose-500">*</span>:
-                  </label>
-                  <input
-                    type="number"
-                    min="0"
-                    step="250"
-                    value={row.priceIqd}
-                    onChange={(e) => handleUpdateField(row.rowId, 'priceIqd', e.target.value)}
-                    dir="ltr"
-                    placeholder="0"
-                    className="w-full p-2 bg-slate-50 dark:bg-slate-950 border border-emerald-300 dark:border-emerald-500/40 rounded-lg text-xs font-mono font-black text-emerald-700 dark:text-emerald-400"
                   />
                 </div>
               </div>
@@ -323,6 +354,87 @@ export const MaterialRequestFormCard: React.FC<Props> = ({
                   />
                 </div>
               )}
+
+              {/* Required Billing Mode Selection: Free vs Paid */}
+              <div className="pt-2 border-t border-slate-200/80 dark:border-slate-800 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold text-slate-700 dark:text-slate-300">
+                    نوع الصرف <span className="text-rose-500">*</span>:
+                  </span>
+                  {!row.billingMode && (
+                    <span className="text-[10px] font-bold text-rose-600 dark:text-rose-400">
+                      مطلوب التحديد
+                    </span>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleSelectBillingMode(row.rowId, 'free')}
+                    className={`py-2 px-3 rounded-lg text-xs font-bold border flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                      row.billingMode === 'free'
+                        ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
+                        : isInvalid && !row.billingMode
+                          ? 'bg-rose-50/60 dark:bg-rose-950/20 text-slate-700 dark:text-slate-300 border-rose-300 dark:border-rose-500/50 hover:border-emerald-400'
+                          : 'bg-slate-50 dark:bg-slate-950 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700 hover:border-emerald-400'
+                    }`}
+                  >
+                    <Gift className="w-3.5 h-3.5 shrink-0" />
+                    <span>مجاني (0 د.ع)</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => handleSelectBillingMode(row.rowId, 'paid')}
+                    className={`py-2 px-3 rounded-lg text-xs font-bold border flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                      row.billingMode === 'paid'
+                        ? 'bg-amber-600 text-white border-amber-600 shadow-xs'
+                        : isInvalid && !row.billingMode
+                          ? 'bg-rose-50/60 dark:bg-rose-950/20 text-slate-700 dark:text-slate-300 border-rose-300 dark:border-rose-500/50 hover:border-amber-400'
+                          : 'bg-slate-50 dark:bg-slate-950 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700 hover:border-amber-400'
+                    }`}
+                  >
+                    <Coins className="w-3.5 h-3.5 shrink-0" />
+                    <span>صرف بمبلغ</span>
+                  </button>
+                </div>
+
+                {row.billingMode === 'paid' && (
+                  <div className="space-y-1.5 pt-0.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label className="text-[11px] font-bold text-amber-800 dark:text-amber-300">
+                        اكتب سعر الصرف (د.ع) <span className="text-rose-500">*</span>:
+                      </label>
+                      {refTotalPrice > 0 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleUpdateField(row.rowId, 'priceIqd', String(refTotalPrice))
+                          }
+                          className="text-[10px] font-bold text-blue-700 dark:text-blue-300 hover:underline cursor-pointer tabular-nums"
+                        >
+                          استخدام سعر المخزن ({formatIQD(refTotalPrice)})
+                        </button>
+                      )}
+                    </div>
+                    <input
+                      type="number"
+                      min="1"
+                      step="250"
+                      value={row.priceIqd}
+                      onChange={(e) => handleUpdateField(row.rowId, 'priceIqd', e.target.value)}
+                      dir="ltr"
+                      placeholder="أدخل المبلغ بالدينار العراقي..."
+                      className={`w-full p-2 bg-slate-50 dark:bg-slate-950 border rounded-lg text-xs font-mono font-black text-amber-700 dark:text-amber-300 ${
+                        isInvalid && (!row.priceIqd.trim() || Number(row.priceIqd) <= 0)
+                          ? 'border-rose-400 dark:border-rose-500'
+                          : 'border-amber-300 dark:border-amber-500/40'
+                      }`}
+                    />
+                  </div>
+                )}
+              </div>
             </div>
           );
         })}
@@ -338,11 +450,19 @@ export const MaterialRequestFormCard: React.FC<Props> = ({
           <span>إضافة غرض آخر</span>
         </button>
 
-        <div className="text-xs font-extrabold text-emerald-800 dark:text-emerald-300 tabular-nums">
-          إجمالي سعر الصرف:{' '}
-          <span className="font-mono" dir="ltr">
-            {totalPriceIqd > 0 ? formatIQD(totalPriceIqd) : 'مجاني (0 د.ع)'}
-          </span>
+        <div className="text-xs font-extrabold tabular-nums">
+          {hasUnselectedBilling ? (
+            <span className="text-rose-600 dark:text-rose-400">
+              يرجى تحديد مجاني أو صرف بمبلغ لكل غرض
+            </span>
+          ) : (
+            <span className="text-emerald-800 dark:text-emerald-300">
+              إجمالي سعر الصرف:{' '}
+              <span className="font-mono" dir="ltr">
+                {totalPriceIqd > 0 ? formatIQD(totalPriceIqd) : 'مجاني (0 د.ع)'}
+              </span>
+            </span>
+          )}
         </div>
       </div>
 

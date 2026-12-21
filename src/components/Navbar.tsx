@@ -27,6 +27,7 @@ import {
   ClipboardCheck,
   Zap,
   LayoutGrid,
+  Database,
 } from 'lucide-react';
 import { PWAInstallButton } from './PWAInstallButton';
 import { ThemeToggleButton } from './ThemeToggleButton';
@@ -58,6 +59,7 @@ interface Props {
   onOpenDeductions?: () => void;
   navOrder?: NavOrderKey[];
   onOpenCardOrder?: () => void;
+  onOpenFirebaseUsage?: () => void;
 }
 
 const MOBILE_GRID_COLS: Record<number, string> = {
@@ -99,6 +101,7 @@ export const Navbar: React.FC<Props> = ({
   onOpenDeductions,
   navOrder,
   onOpenCardOrder,
+  onOpenFirebaseUsage,
 }) => {
   const isManager = currentUser.role === 'manager';
   const isSupervisor = currentUser.role === 'supervisor';
@@ -117,6 +120,7 @@ export const Navbar: React.FC<Props> = ({
   const canShowWhatsApp = (isManager || perms.canEditWhatsAppTemplate) && !!onOpenWhatsAppTemplate;
   const canShowDeductions = (isManager || perms.canManageDeductions) && !!onOpenDeductions;
   const canShowCardOrder = isManager && !!onOpenCardOrder;
+  const canShowFirebaseUsage = isManager && !!onOpenFirebaseUsage;
 
   const hasSettingsItems =
     canShowSupervisors ||
@@ -124,7 +128,8 @@ export const Navbar: React.FC<Props> = ({
     canShowTechs ||
     canShowWhatsApp ||
     canShowDeductions ||
-    canShowCardOrder;
+    canShowCardOrder ||
+    canShowFirebaseUsage;
 
   const orderedNavKeys = normalizeNavOrder(navOrder);
 
@@ -339,6 +344,32 @@ export const Navbar: React.FC<Props> = ({
             </div>
           </div>
           <ChevronLeft className="w-4 h-4 text-slate-400 group-hover:text-violet-600 dark:group-hover:text-violet-400 shrink-0" />
+        </button>
+      )}
+
+      {canShowFirebaseUsage && (
+        <button
+          type="button"
+          onClick={() => {
+            setSettingsOpen(false);
+            onOpenFirebaseUsage?.();
+          }}
+          className="w-full flex items-center justify-between gap-2.5 p-2.5 rounded-xl bg-slate-50 hover:bg-amber-50 dark:bg-slate-950/60 dark:hover:bg-amber-500/10 border border-slate-200/80 dark:border-slate-800 hover:border-amber-300 dark:hover:border-amber-500/30 transition-all text-right cursor-pointer group"
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 rounded-lg bg-amber-100 dark:bg-amber-500/15 text-amber-700 dark:text-amber-400 border border-amber-200 dark:border-amber-500/30 flex items-center justify-center shrink-0">
+              <Database className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <div className="text-xs font-bold text-slate-900 dark:text-white group-hover:text-amber-700 dark:group-hover:text-amber-300">
+                استخدام فايربيس
+              </div>
+              <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                مراقبة القراءة والكتابة والريل تايم والخطة المجانية
+              </div>
+            </div>
+          </div>
+          <ChevronLeft className="w-4 h-4 text-slate-400 group-hover:text-amber-600 dark:group-hover:text-amber-400 shrink-0" />
         </button>
       )}
     </div>

@@ -418,6 +418,44 @@ export type TechCardOrderKey =
 
 export type NavOrderKey = Exclude<PageView, 'technician_queue'>;
 
+export type CollectionCategory = 'installation' | 'delivery' | 'other';
+
+export interface CollectionRecord {
+  id: string;
+  taskId: string;
+  taskNumber: string;
+  taskType: AllowedTaskType;
+  category: CollectionCategory;
+  subscriberName: string;
+  technicianId: string;
+  technicianName: string;
+  amount: number;
+  settledAt: string;
+  settledBy: string;
+  note?: string;
+}
+
+export interface CollectionCycleSettings {
+  installationResetAt?: string;
+  installationResetBy?: string;
+  deliveryResetAt?: string;
+  deliveryResetBy?: string;
+  otherResetAt?: string;
+  otherResetBy?: string;
+  updatedAt?: string;
+}
+
+export interface CollectionCycleResetRecord {
+  id: string;
+  category: CollectionCategory;
+  totalAmount: number;
+  recordsCount: number;
+  periodStartAt?: string;
+  resetAt: string;
+  resetBy: string;
+  note?: string;
+}
+
 export interface CardOrderSettings {
   navOrder: NavOrderKey[];
   techCardsOrder: TechCardOrderKey[];

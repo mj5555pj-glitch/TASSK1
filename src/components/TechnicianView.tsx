@@ -32,6 +32,11 @@ import {
   isTaskSecondaryOrExempt 
 } from '../utils/deductions';
 import { formatIQD, formatQuantity, getRequestItems } from '../utils/warehouse';
+import {
+  getCollectionCategory,
+  getCollectionCategoryLabel,
+  getCollectionCategoryBadgeClasses,
+} from '../utils/collections';
 import { evaluateSingleTechnician } from '../utils/evaluation';
 import { TechnicianOwnEvaluationCard } from './TechnicianEvaluationSection';
 import { TechnicianQuizPage } from './TechnicianQuizPage';
@@ -419,10 +424,17 @@ export const TechnicianView: React.FC<Props> = ({
   const myUnsettledCollectionTasks = myAllCollectionTasks.filter(
     (t) => !t.collectionSettled
   );
-  const myTaskCollectionDebt = myUnsettledCollectionTasks.reduce(
-    (sum, t) => sum + (Number(t.collectionAmount) || 0),
-    0
-  );
+  const myInstallationCollectionDebt = myUnsettledCollectionTasks
+    .filter((t) => getCollectionCategory(t.taskType) === 'installation')
+    .reduce((sum, t) => sum + (Number(t.collectionAmount) || 0), 0);
+  const myDeliveryCollectionDebt = myUnsettledCollectionTasks
+    .filter((t) => getCollectionCategory(t.taskType) === 'delivery')
+    .reduce((sum, t) => sum + (Number(t.collectionAmount) || 0), 0);
+  const myOtherCollectionDebt = myUnsettledCollectionTasks
+    .filter((t) => getCollectionCategory(t.taskType) === 'other')
+    .reduce((sum, t) => sum + (Number(t.collectionAmount) || 0), 0);
+  const myTaskCollectionDebt =
+    myInstallationCollectionDebt + myDeliveryCollectionDebt + myOtherCollectionDebt;
   const myTotalFinancialDebt = myMaterialDebt + myTaskCollectionDebt;
   const myMaterialRequests = materialRequests.filter((r) => r.technicianId === technician.id);
   const myPendingMaterialRequestsCount = myMaterialRequests.filter(
@@ -910,21 +922,28 @@ export const TechnicianView: React.FC<Props> = ({
                     </span>
                   </div>
                   <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
-                    مبالغ التحصيل من المشتركين وقيمة المواد المباعة تبقى في ذمتك حتى تصفيرها من المدير
+                    ذمة مواد المخزن مفصولة عن مبالغ التنصيب والدلفري المحصلة من المشتركين
                   </p>
                   {myTotalFinancialDebt > 0 && (
-                    <div className="flex flex-wrap items-center gap-2 mt-1.5 text-[11px] font-bold">
-                      {myTaskCollectionDebt > 0 && (
-                        <span className="text-amber-800 dark:text-amber-300 tabular-nums">
-                          ذمة تحصيل المهام: {formatIQD(myTaskCollectionDebt)}
+                    <div className="flex flex-wrap items-center gap-1.5 mt-1.5 text-[11px] font-bold tabular-nums">
+                      {myMaterialDebt > 0 && (
+                        <span className="px-2 py-0.5 rounded-md bg-indigo-50 dark:bg-indigo-500/15 text-indigo-800 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-500/30">
+                          ذمة مواد المخزن: {formatIQD(myMaterialDebt)}
                         </span>
                       )}
-                      {myTaskCollectionDebt > 0 && myMaterialDebt > 0 && (
-                        <span className="text-slate-300 dark:text-slate-700" aria-hidden="true">·</span>
+                      {myInstallationCollectionDebt > 0 && (
+                        <span className="px-2 py-0.5 rounded-md bg-amber-50 dark:bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-500/30">
+                          مبالغ التنصيب: {formatIQD(myInstallationCollectionDebt)}
+                        </span>
                       )}
-                      {myMaterialDebt > 0 && (
-                        <span className="text-indigo-800 dark:text-indigo-300 tabular-nums">
-                          ذمة مواد المخزن: {formatIQD(myMaterialDebt)}
+                      {myDeliveryCollectionDebt > 0 && (
+                        <span className="px-2 py-0.5 rounded-md bg-sky-50 dark:bg-sky-500/15 text-sky-800 dark:text-sky-300 border border-sky-200 dark:border-sky-500/30">
+                          مبالغ الدلفري: {formatIQD(myDeliveryCollectionDebt)}
+                        </span>
+                      )}
+                      {myOtherCollectionDebt > 0 && (
+                        <span className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
+                          طلبات أخرى: {formatIQD(myOtherCollectionDebt)}
                         </span>
                       )}
                     </div>
@@ -961,54 +980,85 @@ export const TechnicianView: React.FC<Props> = ({
 
             {custodyExpanded && (
               <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-4">
-                {/* Task subscriber collection amounts owed */}
-                {myAllCollectionTasks.length > 0 && (
-                  <div className="space-y-2">
-                    <div className="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
-                      <Coins className="w-4 h-4 text-amber-600 dark:text-amber-400" />
-                      <span>سجل مبالغ التحصيل من المشتركين ({myAllCollectionTasks.length}):</span>
-                    </div>
-                    <div className="space-y-1.5 max-h-52 overflow-y-auto">
-                      {myAllCollectionTasks.slice(0, 20).map((t) => (
-                        <div
-                          key={t.id}
-                          className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs"
-                        >
-                          <div>
-                            <span className="font-mono font-bold text-blue-600 dark:text-blue-400" dir="ltr">
-                              {t.taskNumber}
-                            </span>
-                            <span className="text-slate-500 mx-1.5">·</span>
-                            <span className="font-bold text-slate-900 dark:text-white">{t.subscriberName}</span>
-                            <span className="text-slate-500 mx-1.5">·</span>
-                            <span className="text-[11px] text-slate-500 dark:text-slate-400">{t.taskType}</span>
+                {/* Task subscriber collection amounts owed — split by Installation vs Delivery */}
+                {myAllCollectionTasks.length > 0 && (() => {
+                  const instColTasks = myAllCollectionTasks.filter(
+                    (t) => getCollectionCategory(t.taskType) === 'installation'
+                  );
+                  const delivColTasks = myAllCollectionTasks.filter(
+                    (t) => getCollectionCategory(t.taskType) === 'delivery'
+                  );
+                  const otherColTasks = myAllCollectionTasks.filter(
+                    (t) => getCollectionCategory(t.taskType) === 'other'
+                  );
+
+                  const groups = [
+                    { key: 'installation' as const, items: instColTasks, label: 'مبالغ التنصيب' },
+                    { key: 'delivery' as const, items: delivColTasks, label: 'مبالغ الدلفري' },
+                    { key: 'other' as const, items: otherColTasks, label: 'مبالغ طلبات أخرى' },
+                  ].filter((g) => g.items.length > 0);
+
+                  return (
+                    <div className="space-y-3">
+                      <div className="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+                        <Coins className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+                        <span>مبالغ تحصيل الطلبات (مفصولة عن المواد · {myAllCollectionTasks.length}):</span>
+                      </div>
+                      <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+                        {groups.map((grp) => (
+                          <div key={grp.key} className="space-y-1.5">
+                            <div className="flex items-center justify-between text-[11px] font-bold">
+                              <span className={`px-2 py-0.5 rounded-md border ${getCollectionCategoryBadgeClasses(grp.key)}`}>
+                                {grp.label} ({grp.items.length})
+                              </span>
+                            </div>
+                            <div className="space-y-1.5 max-h-48 overflow-y-auto">
+                              {grp.items.slice(0, 20).map((t) => (
+                                <div
+                                  key={t.id}
+                                  className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs"
+                                >
+                                  <div>
+                                    <span className="font-mono font-bold text-blue-600 dark:text-blue-400" dir="ltr">
+                                      {t.taskNumber}
+                                    </span>
+                                    <span className="text-slate-500 mx-1.5">·</span>
+                                    <span className="font-bold text-slate-900 dark:text-white">{t.subscriberName}</span>
+                                    <span className="text-slate-500 mx-1.5">·</span>
+                                    <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                                      {getCollectionCategoryLabel(grp.key)}
+                                    </span>
+                                  </div>
+                                  <div className="flex items-center gap-2">
+                                    <span
+                                      className={`font-mono font-black ${
+                                        t.collectionSettled
+                                          ? 'text-emerald-700 dark:text-emerald-400'
+                                          : 'text-rose-700 dark:text-rose-400'
+                                      }`}
+                                      dir="ltr"
+                                    >
+                                      {formatIQD(t.collectionAmount || 0)}
+                                    </span>
+                                    <span
+                                      className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
+                                        t.collectionSettled
+                                          ? 'bg-emerald-100 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300'
+                                          : 'bg-rose-100 dark:bg-rose-500/20 text-rose-700 dark:text-rose-300'
+                                      }`}
+                                    >
+                                      {t.collectionSettled ? 'تم التصفير' : 'بذمتك للمدير'}
+                                    </span>
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
                           </div>
-                          <div className="flex items-center gap-2">
-                            <span
-                              className={`font-mono font-black ${
-                                t.collectionSettled
-                                  ? 'text-emerald-700 dark:text-emerald-400'
-                                  : 'text-rose-700 dark:text-rose-400'
-                              }`}
-                              dir="ltr"
-                            >
-                              {formatIQD(t.collectionAmount || 0)}
-                            </span>
-                            <span
-                              className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
-                                t.collectionSettled
-                                  ? 'bg-emerald-100 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300'
-                                  : 'bg-rose-100 dark:bg-rose-500/20 text-rose-700 dark:text-rose-300'
-                              }`}
-                            >
-                              {t.collectionSettled ? 'تم التصفير' : 'بذمتك للمدير'}
-                            </span>
-                          </div>
-                        </div>
-                      ))}
+                        ))}
+                      </div>
                     </div>
-                  </div>
-                )}
+                  );
+                })()}
 
                 {/* Available custody items */}
                 <div className="space-y-2">

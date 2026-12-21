@@ -734,48 +734,6 @@ export const ActivationsPage: React.FC<Props> = ({
 
   return (
     <div className="space-y-4 sm:space-y-5" dir="rtl">
-      {/* Header */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-sm dark:shadow-none">
-        <div className="flex items-center gap-3 min-w-0">
-          <div className="w-11 h-11 rounded-2xl bg-teal-50 dark:bg-teal-500/15 text-teal-600 dark:text-teal-400 border border-teal-200 dark:border-teal-500/30 flex items-center justify-center shrink-0">
-            <Zap className="w-6 h-6" />
-          </div>
-          <div className="min-w-0">
-            <h1 className="text-base sm:text-xl font-black text-slate-900 dark:text-white truncate">
-              التفعيلات
-            </h1>
-            <p className="text-[11px] sm:text-xs text-slate-600 dark:text-slate-400">
-              تسجيل تفعيلات المشتركين يومياً، الإرسال السريع للواتساب، وتصدير السجلات إلى ملف إكسل
-            </p>
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          {hasWhatsAppPhone ? (
-            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-500/25 text-xs font-bold">
-              <MessageSquare className="w-3.5 h-3.5 shrink-0" />
-              <span className="font-mono" dir="ltr">+{normalizedTargetPhone}</span>
-            </span>
-          ) : (
-            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-50 dark:bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-500/30 text-xs font-bold">
-              <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-              <span>لم يُحدد رقم واتساب التفعيلات</span>
-            </span>
-          )}
-
-          {onOpenWhatsAppSettings && (
-            <button
-              type="button"
-              onClick={onOpenWhatsAppSettings}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-teal-50 hover:bg-teal-100 dark:bg-teal-500/15 dark:hover:bg-teal-500/25 text-teal-700 dark:text-teal-300 border border-teal-200 dark:border-teal-500/30 text-xs font-bold transition-colors cursor-pointer"
-            >
-              <Settings2 className="w-4 h-4" />
-              <span>إعداد رقم الواتساب</span>
-            </button>
-          )}
-        </div>
-      </div>
-
       {/* Activation Entry Form Card */}
       <form
         onSubmit={handleActivateSubmit}

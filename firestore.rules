@@ -217,6 +217,68 @@ service cloud.firestore {
       allow delete: if isValidRequestId(activationId);
     }
 
+    function isValidCollectionRecord(data) {
+      return data.keys().hasAll([
+          'id', 'taskId', 'taskNumber', 'taskType', 'category',
+          'subscriberName', 'technicianId', 'technicianName',
+          'amount', 'settledAt', 'settledBy'
+        ])
+        && data.keys().hasOnly([
+          'id', 'taskId', 'taskNumber', 'taskType', 'category',
+          'subscriberName', 'technicianId', 'technicianName',
+          'amount', 'settledAt', 'settledBy', 'note'
+        ])
+        && data.id is string && data.id.size() >= 1 && data.id.size() <= 128
+        && data.taskId is string && data.taskId.size() >= 1 && data.taskId.size() <= 128
+        && data.taskNumber is string && data.taskNumber.size() >= 1 && data.taskNumber.size() <= 50
+        && data.taskType in ['صيانة', 'تنصيب', 'ضعف', 'دلفري', 'مشاكل اخرى']
+        && data.category in ['installation', 'delivery', 'other']
+        && data.subscriberName is string && data.subscriberName.size() >= 1 && data.subscriberName.size() <= 120
+        && data.technicianId is string && data.technicianId.size() >= 1 && data.technicianId.size() <= 128
+        && data.technicianName is string && data.technicianName.size() >= 1 && data.technicianName.size() <= 120
+        && data.amount is number && data.amount > 0 && data.amount <= 100000000
+        && data.settledAt is string && data.settledAt.size() >= 1 && data.settledAt.size() <= 50
+        && data.settledBy is string && data.settledBy.size() >= 1 && data.settledBy.size() <= 120
+        && (!('note' in data) || (data.note is string && data.note.size() <= 400));
+    }
+
+    // Permanent ledger of settled task collections (separated from warehouse materials, split by installation vs delivery)
+    match /collection_records/{recordId} {
+      allow read: if true;
+      allow create: if isValidRequestId(recordId)
+        && isValidCollectionRecord(request.resource.data)
+        && request.resource.data.id == recordId;
+      allow update: if false;
+      allow delete: if isValidRequestId(recordId);
+    }
+
+    function isValidCollectionCycleReset(data) {
+      return data.keys().hasAll([
+          'id', 'category', 'totalAmount', 'recordsCount', 'resetAt', 'resetBy'
+        ])
+        && data.keys().hasOnly([
+          'id', 'category', 'totalAmount', 'recordsCount', 'periodStartAt', 'resetAt', 'resetBy', 'note'
+        ])
+        && data.id is string && data.id.size() >= 1 && data.id.size() <= 128
+        && data.category in ['installation', 'delivery', 'other']
+        && data.totalAmount is number && data.totalAmount >= 0 && data.totalAmount <= 1000000000
+        && data.recordsCount is number && data.recordsCount >= 0 && data.recordsCount <= 100000
+        && (!('periodStartAt' in data) || (data.periodStartAt is string && data.periodStartAt.size() <= 50))
+        && data.resetAt is string && data.resetAt.size() >= 1 && data.resetAt.size() <= 50
+        && data.resetBy is string && data.resetBy.size() >= 1 && data.resetBy.size() <= 120
+        && (!('note' in data) || (data.note is string && data.note.size() <= 400));
+    }
+
+    // Immutable archive log of installation/delivery cumulative total resets
+    match /collection_cycle_resets/{resetId} {
+      allow read: if true;
+      allow create: if isValidRequestId(resetId)
+        && isValidCollectionCycleReset(request.resource.data)
+        && request.resource.data.id == resetId;
+      allow update: if false;
+      allow delete: if isValidRequestId(resetId);
+    }
+
     match /{document=**} {
       allow read, write: if false;
     }
