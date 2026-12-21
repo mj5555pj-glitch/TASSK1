@@ -27,9 +27,13 @@ interface Props {
   onCancel: () => void;
 }
 
+function normalizeMaterialName(name: string): string {
+  return name.trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
 function createInitialRow(materials: MaterialItem[]): DraftItemRow {
   const rowId = `row_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-  const firstMat = materials.find((m) => m.stockQuantity > 0) || materials[0];
+  const firstMat = materials.find((m) => (Number(m.stockQuantity) || 0) > 0);
   if (firstMat) {
     return {
       rowId,
@@ -66,6 +70,73 @@ export const MaterialRequestFormCard: React.FC<Props> = ({
 
   const hasUnselectedBilling = rows.some((r) => !r.billingMode);
 
+  const inStockMaterialsCount = useMemo(
+    () => materials.filter((m) => (Number(m.stockQuantity) || 0) > 0).length,
+    [materials]
+  );
+
+  // Aggregate requested quantity per linked warehouse material across all rows
+  const requestedQtyByMatId = useMemo(() => {
+    const map = new Map<string, number>();
+    rows.forEach((r) => {
+      if (!r.materialId || r.materialId === '__custom__') return;
+      const q = Number(r.quantity);
+      if (isNaN(q) || q <= 0) return;
+      const prev = map.get(r.materialId) || 0;
+      map.set(r.materialId, Number((prev + q).toFixed(3)));
+    });
+    return map;
+  }, [rows]);
+
+  // Detect any stock error across rows (out-of-stock, exceeding stock, or custom exact match to out-of-stock item)
+  const stockErrorByRowId = useMemo(() => {
+    const errs = new Map<string, string>();
+    rows.forEach((r) => {
+      const isCustom = !r.materialId || r.materialId === '__custom__';
+      if (isCustom) {
+        const normName = normalizeMaterialName(r.customName);
+        if (normName) {
+          const matchedMat = materials.find(
+            (m) => normalizeMaterialName(m.name) === normName && (Number(m.stockQuantity) || 0) <= 0
+          );
+          if (matchedMat) {
+            errs.set(
+              r.rowId,
+              `المادة "${matchedMat.name}" غير متوفرة بالمخزن حالياً (0 ${matchedMat.unit}) — لا يمكن طلبها.`
+            );
+          }
+        }
+        return;
+      }
+
+      const selectedMat = materials.find((m) => m.id === r.materialId);
+      if (!selectedMat) {
+        errs.set(r.rowId, 'هذه المادة لم تعد موجودة في المخزن.');
+        return;
+      }
+
+      const available = Number(selectedMat.stockQuantity) || 0;
+      if (available <= 0) {
+        errs.set(
+          r.rowId,
+          `المادة "${selectedMat.name}" غير متوفرة بالمخزن حالياً (0 ${selectedMat.unit}) — لا يمكن طلبها.`
+        );
+        return;
+      }
+
+      const totalRequested = requestedQtyByMatId.get(selectedMat.id) || 0;
+      if (totalRequested > available) {
+        errs.set(
+          r.rowId,
+          `الكمية المطلوبة من "${selectedMat.name}" (${formatQuantity(totalRequested)}) تتجاوز المتوفر بالمخزن (${formatQuantity(available)} ${selectedMat.unit}).`
+        );
+      }
+    });
+    return errs;
+  }, [rows, materials, requestedQtyByMatId]);
+
+  const hasStockError = stockErrorByRowId.size > 0;
+
   const totalPriceIqd = useMemo(
     () =>
       rows.reduce((sum, r) => {
@@ -85,10 +156,8 @@ export const MaterialRequestFormCard: React.FC<Props> = ({
     setInvalidRowId(null);
     const usedIds = new Set(rows.map((r) => r.materialId));
     const unusedMat =
-      materials.find((m) => m.stockQuantity > 0 && !usedIds.has(m.id)) ||
-      materials.find((m) => !usedIds.has(m.id)) ||
-      materials.find((m) => m.stockQuantity > 0) ||
-      materials[0];
+      materials.find((m) => (Number(m.stockQuantity) || 0) > 0 && !usedIds.has(m.id)) ||
+      materials.find((m) => (Number(m.stockQuantity) || 0) > 0);
 
     const rowId = `row_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     if (unusedMat) {
@@ -199,11 +268,35 @@ export const MaterialRequestFormCard: React.FC<Props> = ({
         return;
       }
 
+      const rowStockError = stockErrorByRowId.get(row.rowId);
+      if (rowStockError) {
+        setInvalidRowId(row.rowId);
+        setError(rowStockError);
+        return;
+      }
+
       const qtyNum = Number(row.quantity);
       if (isNaN(qtyNum) || qtyNum <= 0) {
         setInvalidRowId(row.rowId);
         setError(`يرجى إدخال كمية صحيحة أكبر من صفر للغرض "${finalName}".`);
         return;
+      }
+
+      if (selectedMat) {
+        const available = Number(selectedMat.stockQuantity) || 0;
+        if (available <= 0) {
+          setInvalidRowId(row.rowId);
+          setError(`المادة "${selectedMat.name}" غير متوفرة بالمخزن حالياً (0 ${selectedMat.unit}) — لا يمكن طلبها.`);
+          return;
+        }
+        const totalForMat = requestedQtyByMatId.get(selectedMat.id) || qtyNum;
+        if (totalForMat > available) {
+          setInvalidRowId(row.rowId);
+          setError(
+            `الكمية المطلوبة من "${selectedMat.name}" (${formatQuantity(totalForMat)}) تتجاوز المتوفر بالمخزن (${formatQuantity(available)} ${selectedMat.unit}).`
+          );
+          return;
+        }
       }
 
       if (!row.billingMode) {
@@ -261,6 +354,13 @@ export const MaterialRequestFormCard: React.FC<Props> = ({
         </span>
       </div>
 
+      {materials.length > 0 && inStockMaterialsCount === 0 && (
+        <div className="p-2.5 rounded-lg bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-500/40 text-[11px] font-bold text-rose-700 dark:text-rose-300 flex items-center gap-1.5">
+          <AlertCircle className="w-4 h-4 shrink-0" />
+          <span>جميع مواد المخزن غير متوفرة حالياً (الرصيد 0)، ولا يمكن طلب مادة غير متوفرة.</span>
+        </div>
+      )}
+
       <div className="space-y-2.5">
         {rows.map((row, idx) => {
           const isCustom = !row.materialId || row.materialId === '__custom__';
@@ -270,7 +370,8 @@ export const MaterialRequestFormCard: React.FC<Props> = ({
             selectedMat && (selectedMat.unitPrice || 0) > 0 && !isNaN(qtyNum) && qtyNum > 0
               ? Math.round((selectedMat.unitPrice || 0) * qtyNum)
               : 0;
-          const isInvalid = invalidRowId === row.rowId;
+          const rowStockError = stockErrorByRowId.get(row.rowId);
+          const isInvalid = invalidRowId === row.rowId || !!rowStockError;
 
           return (
             <div
@@ -307,12 +408,17 @@ export const MaterialRequestFormCard: React.FC<Props> = ({
                     onChange={(e) => handleChangeMaterial(row.rowId, e.target.value)}
                     className="w-full p-2 bg-slate-50 dark:bg-slate-950 border border-amber-300 dark:border-amber-500/40 rounded-lg text-xs text-slate-900 dark:text-white"
                   >
-                    {materials.map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {m.name} (متوفر: {formatQuantity(m.stockQuantity)} {m.unit} · {formatIQD(m.unitPrice)})
-                      </option>
-                    ))}
-                    <option value="__custom__">غرض آخر (كتابة يدوية)</option>
+                    {materials.map((m) => {
+                      const outOfStock = (Number(m.stockQuantity) || 0) <= 0;
+                      return (
+                        <option key={m.id} value={m.id} disabled={outOfStock}>
+                          {outOfStock
+                            ? `${m.name} — غير متوفر (0 ${m.unit})`
+                            : `${m.name} (متوفر: ${formatQuantity(m.stockQuantity)} ${m.unit} · ${formatIQD(m.unitPrice)})`}
+                        </option>
+                      );
+                    })}
+                    <option value="__custom__">غرض آخر غير مدرج بالمخزن (كتابة يدوية)</option>
                   </select>
                 </div>
 
@@ -323,14 +429,23 @@ export const MaterialRequestFormCard: React.FC<Props> = ({
                   <input
                     type="number"
                     min="0.01"
+                    max={selectedMat && (Number(selectedMat.stockQuantity) || 0) > 0 ? selectedMat.stockQuantity : undefined}
                     step="any"
+                    disabled={!!selectedMat && (Number(selectedMat.stockQuantity) || 0) <= 0}
                     value={row.quantity}
                     onChange={(e) => handleChangeQty(row.rowId, e.target.value)}
                     dir="ltr"
-                    className="w-full p-2 bg-slate-50 dark:bg-slate-950 border border-amber-300 dark:border-amber-500/40 rounded-lg text-xs font-mono font-bold text-slate-900 dark:text-white"
+                    className="w-full p-2 bg-slate-50 dark:bg-slate-950 border border-amber-300 dark:border-amber-500/40 rounded-lg text-xs font-mono font-bold text-slate-900 dark:text-white disabled:opacity-50"
                   />
                 </div>
               </div>
+
+              {rowStockError && (
+                <div className="p-2 rounded-lg bg-rose-50 dark:bg-rose-950/35 border border-rose-200 dark:border-rose-500/40 text-[11px] font-bold text-rose-700 dark:text-rose-300 flex items-center gap-1.5">
+                  <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                  <span>{rowStockError}</span>
+                </div>
+              )}
 
               {isCustom && (
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
@@ -494,9 +609,9 @@ export const MaterialRequestFormCard: React.FC<Props> = ({
       <div className="flex items-center gap-2">
         <button
           type="button"
-          disabled={loading}
+          disabled={loading || hasStockError}
           onClick={handleSubmitForm}
-          className="flex-1 py-2 bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold rounded-lg transition-colors flex items-center justify-center gap-1.5 disabled:opacity-50 cursor-pointer"
+          className="flex-1 py-2 bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold rounded-lg transition-colors flex items-center justify-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
         >
           <PackagePlus className="w-3.5 h-3.5" />
           <span>

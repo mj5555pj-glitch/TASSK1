@@ -2695,6 +2695,42 @@ export async function createMaterialRequestInFirebase(params: {
     updatedAt: nowIso,
   };
 
+  // Verify live server stock availability for every linked warehouse material before submitting
+  const requestedByMatId = new Map<string, { name: string; qty: number }>();
+  sanitizedItems.forEach((it) => {
+    if (!it.materialId || it.materialId === 'custom_request') return;
+    const prev = requestedByMatId.get(it.materialId);
+    requestedByMatId.set(it.materialId, {
+      name: prev?.name || it.materialName,
+      qty: Number((((prev?.qty || 0) + it.quantity)).toFixed(3)),
+    });
+  });
+
+  if (requestedByMatId.size > 0) {
+    const entries = Array.from(requestedByMatId.entries());
+    const matSnaps = await Promise.all(
+      entries.map(([matId]) => getDocFromServer(doc(db, MATERIALS_COLLECTION, matId)))
+    );
+    entries.forEach(([, info], idx) => {
+      const snap = matSnaps[idx];
+      if (!snap.exists()) {
+        throw new Error(`المادة "${info.name}" غير موجودة في المخزن حالياً.`);
+      }
+      const matData = snap.data() as MaterialItem;
+      const available = Number(matData.stockQuantity) || 0;
+      if (available <= 0) {
+        throw new Error(
+          `المادة "${matData.name}" غير متوفرة بالمخزن حالياً (0 ${matData.unit}) — لا يمكن طلبها.`
+        );
+      }
+      if (info.qty > available) {
+        throw new Error(
+          `الكمية المطلوبة من "${matData.name}" (${info.qty} ${matData.unit}) تتجاوز المتوفر بالمخزن حالياً (${available} ${matData.unit}).`
+        );
+      }
+    });
+  }
+
   try {
     await setDoc(doc(db, MATERIAL_REQUESTS_COLLECTION, id), payload);
     return payload;
