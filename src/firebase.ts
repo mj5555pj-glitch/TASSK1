@@ -1,6 +1,9 @@
 import { initializeApp, getApps } from 'firebase/app';
 import {
   getFirestore,
+  initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
   collection,
   doc,
   query,
@@ -67,7 +70,23 @@ import {
 } from './utils/warehouse';
 
 const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApps()[0];
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+function createFirestoreDb() {
+  try {
+    return initializeFirestore(
+      app,
+      {
+        localCache: persistentLocalCache({
+          tabManager: persistentMultipleTabManager(),
+        }),
+      },
+      firebaseConfig.firestoreDatabaseId
+    );
+  } catch (err) {
+    console.warn('Firestore persistent cache unavailable, falling back to default:', err);
+    return getFirestore(app, firebaseConfig.firestoreDatabaseId);
+  }
+}
+export const db = createFirestoreDb();
 export const auth = getAuth(app);
 
 // Test Firestore connection on boot as mandated by SKILL.md
@@ -151,14 +170,23 @@ export async function purgeAllDemoTasks(): Promise<number> {
 }
 
 /**
- * Subscribe to real-time updates from Firebase Firestore with 7-day auto-purge
+ * Subscribe to real-time updates from Firebase Firestore with 7-day auto-purge.
+ * When `scopeTechnicianId` is passed (for technician accounts), only tasks assigned
+ * to that technician or broadcast ('all' / '') are fetched to minimize reads.
  */
 export function subscribeToFirestoreTasks(
   onUpdate: (tasks: MaintenanceTask[]) => void,
-  onError?: (err: Error) => void
+  onError?: (err: Error) => void,
+  options?: { scopeTechnicianId?: string; allowAutoPurge?: boolean }
 ): Unsubscribe {
   const tasksRef = collection(db, TASKS_COLLECTION);
-  const q = query(tasksRef, orderBy('createdAt', 'desc'));
+  const scopeTechId = options?.scopeTechnicianId?.trim();
+  const allowAutoPurge = options?.allowAutoPurge !== false && !scopeTechId;
+
+  // Use single-field `in` query for technicians (no composite index needed); sort in JS.
+  const q = scopeTechId
+    ? query(tasksRef, where('assignedToId', 'in', [scopeTechId, 'all', '']), limit(250))
+    : query(tasksRef, orderBy('createdAt', 'desc'), limit(350));
 
   return onSnapshot(
     q,
@@ -171,13 +199,16 @@ export function subscribeToFirestoreTasks(
       const tasks: MaintenanceTask[] = [];
       const expiredTaskIds: string[] = [];
       const now = Date.now();
+      const isFromCache = !!snapshot.metadata?.fromCache;
 
       snapshot.forEach((docSnap) => {
         const data = docSnap.data() as MaintenanceTask;
 
-        // Auto-purge demo tasks if they exist in Firestore
+        // Auto-purge demo tasks only on server-confirmed staff snapshots
         if (DEMO_TASK_IDS.has(docSnap.id) || DEMO_SUBSCRIBERS.has(data.subscriberName)) {
-          deleteDoc(doc(db, TASKS_COLLECTION, docSnap.id)).catch(() => {});
+          if (allowAutoPurge && !isFromCache) {
+            deleteDoc(doc(db, TASKS_COLLECTION, docSnap.id)).catch(() => {});
+          }
           return;
         }
 
@@ -186,15 +217,21 @@ export function subscribeToFirestoreTasks(
           id: docSnap.id,
         };
 
-        // Check 7-day retention rule: if older than 7 days, mark for auto-cleanup
+        // Check 7-day retention rule: if older than 7 days, mark for auto-cleanup (staff only)
         if (isTaskOlderThanOneWeek(task.createdAt, now)) {
-          expiredTaskIds.push(task.id);
+          if (allowAutoPurge && !isFromCache) {
+            expiredTaskIds.push(task.id);
+          }
         } else {
           tasks.push(task);
         }
       });
 
-      // Auto delete tasks older than 7 days from Firebase
+      if (scopeTechId) {
+        tasks.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+      }
+
+      // Auto delete tasks older than 7 days from Firebase (staff only)
       if (expiredTaskIds.length > 0) {
         for (const id of expiredTaskIds) {
           try {
@@ -1202,13 +1239,18 @@ export async function saveDeductionSettingsToFirebase(
 }
 
 /**
- * Subscribe to real-time deduction ledger entries
+ * Subscribe to real-time deduction ledger entries.
+ * When `scopeUserId` is passed (technician accounts), only that user's deductions are queried.
  */
 export function subscribeToDeductions(
-  onUpdate: (records: DeductionRecord[]) => void
+  onUpdate: (records: DeductionRecord[]) => void,
+  options?: { scopeUserId?: string }
 ): Unsubscribe {
   const dedRef = collection(db, DEDUCTIONS_COLLECTION);
-  const q = query(dedRef, orderBy('createdAt', 'desc'));
+  const scopeUserId = options?.scopeUserId?.trim();
+  const q = scopeUserId
+    ? query(dedRef, where('userId', '==', scopeUserId), limit(150))
+    : query(dedRef, orderBy('createdAt', 'desc'), limit(400));
 
   return onSnapshot(
     q,
@@ -1218,6 +1260,9 @@ export function subscribeToDeductions(
         const data = docSnap.data() as DeductionRecord;
         records.push({ ...data, id: docSnap.id });
       });
+      if (scopeUserId) {
+        records.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+      }
       onUpdate(records);
     },
     (error) => {
@@ -1410,9 +1455,23 @@ const TECH_INVENTORY_COLLECTION = 'technician_inventory';
 const MATERIAL_USAGES_COLLECTION = 'material_usages';
 const MATERIAL_TRANSFERS_COLLECTION = 'material_transfers';
 
+const MATERIALS_LOCAL_KEY = 'isp_materials_cache_v1';
+
 export function subscribeToMaterials(
   onUpdate: (materials: MaterialItem[]) => void
 ): Unsubscribe {
+  try {
+    const cached = localStorage.getItem(MATERIALS_LOCAL_KEY);
+    if (cached) {
+      const parsed = JSON.parse(cached) as MaterialItem[];
+      if (Array.isArray(parsed)) {
+        onUpdate(parsed);
+      }
+    }
+  } catch {
+    // Ignore storage errors
+  }
+
   const matRef = collection(db, MATERIALS_COLLECTION);
   const q = query(matRef, orderBy('createdAt', 'desc'), limit(200));
 
@@ -1424,6 +1483,11 @@ export function subscribeToMaterials(
         const data = docSnap.data() as MaterialItem;
         items.push({ ...data, id: docSnap.id });
       });
+      try {
+        localStorage.setItem(MATERIALS_LOCAL_KEY, JSON.stringify(items));
+      } catch {
+        // Ignore storage errors
+      }
       onUpdate(items);
     },
     (error) => {
@@ -1502,10 +1566,14 @@ export async function deleteTechnicianStockFromFirebase(stockId: string): Promis
 }
 
 export function subscribeToTechnicianInventories(
-  onUpdate: (stocks: TechnicianMaterialStock[]) => void
+  onUpdate: (stocks: TechnicianMaterialStock[]) => void,
+  options?: { scopeTechnicianId?: string }
 ): Unsubscribe {
   const ref = collection(db, TECH_INVENTORY_COLLECTION);
-  const q = query(ref, limit(500));
+  const scopeTechId = options?.scopeTechnicianId?.trim();
+  const q = scopeTechId
+    ? query(ref, where('technicianId', '==', scopeTechId), limit(150))
+    : query(ref, limit(400));
 
   return onSnapshot(
     q,
@@ -1683,10 +1751,14 @@ export async function returnMaterialFromTechnicianTransaction(params: {
 }
 
 export function subscribeToMaterialUsages(
-  onUpdate: (usages: MaterialUsageRecord[]) => void
+  onUpdate: (usages: MaterialUsageRecord[]) => void,
+  options?: { scopeTechnicianId?: string }
 ): Unsubscribe {
   const ref = collection(db, MATERIAL_USAGES_COLLECTION);
-  const q = query(ref, orderBy('createdAt', 'desc'), limit(400));
+  const scopeTechId = options?.scopeTechnicianId?.trim();
+  const q = scopeTechId
+    ? query(ref, where('technicianId', '==', scopeTechId), limit(200))
+    : query(ref, orderBy('createdAt', 'desc'), limit(350));
 
   return onSnapshot(
     q,
@@ -1696,6 +1768,9 @@ export function subscribeToMaterialUsages(
         const data = docSnap.data() as MaterialUsageRecord;
         usages.push({ ...data, id: docSnap.id });
       });
+      if (scopeTechId) {
+        usages.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+      }
       onUpdate(usages);
     },
     (error) => {
@@ -2251,7 +2326,7 @@ export function subscribeToCollectionRecords(
   onUpdate: (records: CollectionRecord[]) => void
 ): Unsubscribe {
   const ref = collection(db, COLLECTION_RECORDS_COLLECTION);
-  const q = query(ref, orderBy('settledAt', 'desc'), limit(1000));
+  const q = query(ref, orderBy('settledAt', 'desc'), limit(500));
 
   return onSnapshot(
     q,
@@ -2501,10 +2576,14 @@ export async function recordTechnicianLocationEventInFirebase(params: {
 const MATERIAL_REQUESTS_COLLECTION = 'material_requests';
 
 export function subscribeToMaterialRequests(
-  onUpdate: (requests: WarehouseMaterialRequest[]) => void
+  onUpdate: (requests: WarehouseMaterialRequest[]) => void,
+  options?: { scopeTechnicianId?: string }
 ): Unsubscribe {
   const ref = collection(db, MATERIAL_REQUESTS_COLLECTION);
-  const q = query(ref, orderBy('createdAt', 'desc'), limit(300));
+  const scopeTechId = options?.scopeTechnicianId?.trim();
+  const q = scopeTechId
+    ? query(ref, where('technicianId', '==', scopeTechId), limit(120))
+    : query(ref, orderBy('createdAt', 'desc'), limit(250));
 
   return onSnapshot(
     q,
@@ -2514,6 +2593,9 @@ export function subscribeToMaterialRequests(
         const data = docSnap.data() as WarehouseMaterialRequest;
         list.push({ ...data, id: docSnap.id });
       });
+      if (scopeTechId) {
+        list.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+      }
       onUpdate(list);
     },
     (error) => {
@@ -2941,10 +3023,14 @@ export async function rejectMaterialRequestByManagerInFirebase(params: {
 const QUIZ_ATTEMPTS_COLLECTION = 'quiz_attempts';
 
 export function subscribeToQuizAttempts(
-  onUpdate: (attempts: QuizAttempt[]) => void
+  onUpdate: (attempts: QuizAttempt[]) => void,
+  options?: { scopeTechnicianId?: string }
 ): Unsubscribe {
   const attemptsRef = collection(db, QUIZ_ATTEMPTS_COLLECTION);
-  const q = query(attemptsRef, orderBy('completedAt', 'desc'), limit(400));
+  const scopeTechId = options?.scopeTechnicianId?.trim();
+  const q = scopeTechId
+    ? query(attemptsRef, where('technicianId', '==', scopeTechId), limit(100))
+    : query(attemptsRef, orderBy('completedAt', 'desc'), limit(300));
 
   return onSnapshot(
     q,
@@ -2954,6 +3040,9 @@ export function subscribeToQuizAttempts(
         const data = docSnap.data() as QuizAttempt;
         list.push({ ...data, id: docSnap.id });
       });
+      if (scopeTechId) {
+        list.sort((a, b) => (b.completedAt || '').localeCompare(a.completedAt || ''));
+      }
       onUpdate(list);
     },
     (error) => {
@@ -3180,7 +3269,7 @@ export function subscribeToActivations(
   onLoaded?: () => void
 ): Unsubscribe {
   const colRef = collection(db, ACTIVATIONS_COLLECTION);
-  const q = query(colRef, orderBy('createdAt', 'desc'), limit(1000));
+  const q = query(colRef, orderBy('createdAt', 'desc'), limit(400));
 
   return onSnapshot(
     q,
@@ -3488,20 +3577,32 @@ export async function saveCardOrderSettingsToFirebase(
 }
 
 const COLLECTION_CYCLES_DOC_ID = 'collection_cycles';
+const COLLECTION_CYCLES_LOCAL_KEY = 'isp_collection_cycles_cache_v1';
 const COLLECTION_CYCLE_RESETS_COLLECTION = 'collection_cycle_resets';
 
 export function subscribeToCollectionCycleSettings(
   onUpdate: (settings: CollectionCycleSettings) => void
 ): Unsubscribe {
+  try {
+    const cached = localStorage.getItem(COLLECTION_CYCLES_LOCAL_KEY);
+    if (cached) {
+      onUpdate(JSON.parse(cached) as CollectionCycleSettings);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+
   const docRef = doc(db, SETTINGS_COLLECTION, COLLECTION_CYCLES_DOC_ID);
   return onSnapshot(
     docRef,
     (snapshot) => {
-      if (snapshot.exists()) {
-        onUpdate(snapshot.data() as CollectionCycleSettings);
-      } else {
-        onUpdate({});
+      const next = snapshot.exists() ? (snapshot.data() as CollectionCycleSettings) : {};
+      try {
+        localStorage.setItem(COLLECTION_CYCLES_LOCAL_KEY, JSON.stringify(next));
+      } catch {
+        // Ignore storage errors
       }
+      onUpdate(next);
     },
     (error) => {
       console.warn('Could not subscribe to collection cycle settings:', error);

@@ -310,12 +310,9 @@ export default function App() {
     return await captureCurrentGeolocation(meta, forceFresh);
   };
 
-  // Initialize users & session & live Firestore listeners
+  // 1) Minimal bootstrap: restore local session + subscribe only to users & cached card order.
+  //    All operational collections wait until the user logs in and are gated by role/permissions.
   useEffect(() => {
-    // Purge any remaining demo tasks and demo technicians immediately
-    purgeAllDemoTasks().catch(() => {});
-    purgeAllDemoTechnicians().catch(() => {});
-
     const localUsers = getUsers();
     setUsers(localUsers);
 
@@ -327,12 +324,13 @@ export default function App() {
       if (firstPage) {
         setCurrentPage(firstPage);
       }
+    } else {
+      setIsLoaded(true);
     }
 
-    // Subscribe to Firestore users collection for real-time technician credentials & management
+    // Subscribe to Firestore users collection for login verification & account management
     const unsubUsers = subscribeToFirestoreUsers((loadedUsers) => {
       setUsers(loadedUsers);
-      // Sync currentUser if credentials changed
       const active = currentUserRef.current;
       if (active) {
         const found = loadedUsers.find((u) => u.id === active.id);
@@ -343,187 +341,346 @@ export default function App() {
       }
     });
 
-    // Subscribe to Firebase Firestore real-time updates
-    const unsubTasks = subscribeToFirestoreTasks((incomingTasks) => {
-      setTasks(incomingTasks);
-      setIsLoaded(true);
-
-      const activeUser = currentUserRef.current;
-
-      if (isInitialSnapshotRef.current) {
-        incomingTasks.forEach((t) => {
-          knownTaskIdsRef.current.add(t.id);
-          if (t.lastBroadcastAt) {
-            knownBroadcastsRef.current.set(t.id, t.lastBroadcastAt);
-          }
-        });
-        isInitialSnapshotRef.current = false;
-      } else {
-        const newDispatchedTasks = incomingTasks.filter((t) => {
-          if (t.status === 'ready') return false;
-          const isNewTask = !knownTaskIdsRef.current.has(t.id);
-          const prevBroadcast = knownBroadcastsRef.current.get(t.id);
-          const isResentBroadcast =
-            !!t.lastBroadcastAt && t.lastBroadcastAt !== prevBroadcast;
-          return (isNewTask || isResentBroadcast) && (t.status === 'pending' || !t.acceptedAt);
-        });
-
-        if (newDispatchedTasks.length > 0) {
-          newDispatchedTasks.forEach((task) => {
-            knownTaskIdsRef.current.add(task.id);
-            if (task.lastBroadcastAt) {
-              knownBroadcastsRef.current.set(task.id, task.lastBroadcastAt);
-            }
-
-            // If user is a technician and task is assigned to them (or open to all)
-            if (activeUser && activeUser.role === 'technician') {
-              const isForThisTech = 
-                task.assignedToId === activeUser.id || 
-                task.assignedToId === 'all' || 
-                !task.assignedToId;
-
-              if (isForThisTech) {
-                // Device Push Notification + Audio Chime + Vibration
-                sendDevicePushNotification(task, () => {
-                  setCurrentPage('technician_queue');
-                  const isBroadcastTask = task.assignedToId === 'all' || !task.assignedToId;
-                  setTechSubPage(isBroadcastTask ? 'broadcast' : 'pending');
-                });
-
-                // In-App Notification Toast
-                setActivePushToastTask(task);
-              }
-            } else if (
-              activeUser &&
-              (activeUser.role === 'manager' || activeUser.role === 'supervisor')
-            ) {
-              playNewTaskAlertSound();
-            }
-          });
-        }
-
-        // Sync known task IDs and broadcast timestamps
-        incomingTasks.forEach((t) => {
-          knownTaskIdsRef.current.add(t.id);
-          if (t.lastBroadcastAt) {
-            knownBroadcastsRef.current.set(t.id, t.lastBroadcastAt);
-          }
-        });
-      }
-    });
-
-    // Subscribe to global customizable WhatsApp message templates
-    const unsubWhatsAppTemplate = subscribeToWhatsAppTemplate((tmpl) => {
-      setWhatsappTemplate(tmpl);
-    });
-    const unsubFollowUpWhatsAppTemplate = subscribeToFollowUpWhatsAppTemplate((tmpl) => {
-      setFollowUpWhatsAppTemplate(tmpl);
-    });
-    const unsubActivationSettings = subscribeToActivationSettings((cfg) => {
-      setActivationSettings(cfg);
-    });
-    const unsubActivations = subscribeToActivations((list) => {
-      setActivations(list);
-    });
-    const unsubOutletSettlements = subscribeToActivationOutletSettlements((list) => {
-      setOutletSettlements(list);
-    });
     const unsubCardOrder = subscribeToCardOrderSettings((cfg) => {
       setCardOrderSettings(cfg);
     });
 
-    // Subscribe to manager deduction settings & deduction records ledger
-    const unsubDeductionSettings = subscribeToDeductionSettings((cfg) => {
-      setDeductionSettings(cfg);
-    });
-    const unsubDeductions = subscribeToDeductions((records) => {
-      setDeductionRecords(records);
-    });
-
-    // Subscribe to warehouse materials, technician custody, usages, and transfers
-    const unsubMaterials = subscribeToMaterials((items) => {
-      setMaterials(items);
-    });
-    const unsubTechStocks = subscribeToTechnicianInventories((stocks) => {
-      setTechnicianStocks(stocks);
-    });
-    const unsubMaterialUsages = subscribeToMaterialUsages((usages) => {
-      setMaterialUsages(usages);
-    });
-    const unsubMaterialTransfers = subscribeToMaterialTransfers((transfers) => {
-      setMaterialTransfers(transfers);
-    });
-    const unsubCollectionRecords = subscribeToCollectionRecords((records) => {
-      setCollectionRecords(records);
-    });
-    const unsubCollectionCycleSettings = subscribeToCollectionCycleSettings((settings) => {
-      setCollectionCycleSettings(settings);
-    });
-    const unsubCollectionCycleResets = subscribeToCollectionCycleResets((resets) => {
-      setCollectionCycleResets(resets);
-    });
-    const unsubMaterialRequests = subscribeToMaterialRequests((reqs) => {
-      setMaterialRequests(reqs);
-      const activeUser = currentUserRef.current;
-
-      if (isInitialMatReqSnapshotRef.current) {
-        reqs.forEach((r) => knownMaterialReqStatusRef.current.set(r.id, r.status));
-        isInitialMatReqSnapshotRef.current = false;
-      } else {
-        let shouldAlert = false;
-        reqs.forEach((r) => {
-          const prevStatus = knownMaterialReqStatusRef.current.get(r.id);
-          if (prevStatus !== r.status) {
-            if (activeUser?.role === 'supervisor' && r.status === 'pending_supervisor') {
-              shouldAlert = true;
-            } else if (activeUser?.role === 'manager' && r.status === 'pending_manager') {
-              shouldAlert = true;
-            }
-          }
-          knownMaterialReqStatusRef.current.set(r.id, r.status);
-        });
-        if (shouldAlert) {
-          playNewTaskAlertSound();
-        }
-      }
-    });
-
-    const unsubQuizAttempts = subscribeToQuizAttempts((list) => {
-      setQuizAttempts(list);
-    });
-
-    const unsubWeeklyWinners = subscribeToWeeklyWinners(
-      (list) => {
-        setWeeklyWinners(list);
-      },
-      () => {
-        setWeeklyWinnersLoaded(true);
-      }
-    );
-
     return () => {
       unsubUsers();
-      unsubTasks();
-      unsubWhatsAppTemplate();
-      unsubFollowUpWhatsAppTemplate();
-      unsubActivationSettings();
-      unsubActivations();
-      unsubOutletSettlements();
       unsubCardOrder();
-      unsubDeductionSettings();
-      unsubDeductions();
-      unsubMaterials();
-      unsubTechStocks();
-      unsubMaterialUsages();
-      unsubMaterialTransfers();
-      unsubCollectionRecords();
-      unsubCollectionCycleSettings();
-      unsubCollectionCycleResets();
-      unsubMaterialRequests();
-      unsubQuizAttempts();
-      unsubWeeklyWinners();
     };
   }, []);
+
+  // 2) Role & permission-gated Firestore subscriptions: drastically cuts reads by
+  //    never subscribing unauthenticated screens, technicians, or follow-up users to unused collections,
+  //    and scoping technician queries to only their own records.
+  const activeUserId = currentUser?.id ?? null;
+  const activeUserRole = currentUser?.role ?? null;
+  const activePermsKey = currentUser
+    ? JSON.stringify(getEffectivePermissions(currentUser))
+    : '';
+
+  useEffect(() => {
+    if (!currentUser || !activeUserId || !activeUserRole) {
+      // Clear operational data cleanly on logout
+      setTasks([]);
+      setActivations([]);
+      setOutletSettlements([]);
+      setDeductionRecords([]);
+      setTechnicianStocks([]);
+      setMaterialUsages([]);
+      setMaterialTransfers([]);
+      setCollectionRecords([]);
+      setCollectionCycleResets([]);
+      setMaterialRequests([]);
+      setQuizAttempts([]);
+      setWeeklyWinners([]);
+      setWeeklyWinnersLoaded(false);
+      isInitialSnapshotRef.current = true;
+      isInitialMatReqSnapshotRef.current = true;
+      knownTaskIdsRef.current.clear();
+      knownBroadcastsRef.current.clear();
+      knownMaterialReqStatusRef.current.clear();
+      return;
+    }
+
+    const perms = getEffectivePermissions(currentUser);
+    const isTech = activeUserRole === 'technician';
+    const isManager = activeUserRole === 'manager';
+    const isSupervisor = activeUserRole === 'supervisor';
+    const isStaff = isManager || isSupervisor;
+
+    // One-time demo purge only for manager accounts (eliminates 2 full-collection scans per boot)
+    if (isManager) {
+      try {
+        const purgeFlagKey = 'isp_demo_purge_done_v1';
+        if (localStorage.getItem(purgeFlagKey) !== '1') {
+          localStorage.setItem(purgeFlagKey, '1');
+          void purgeAllDemoTasks().catch(() => {});
+          void purgeAllDemoTechnicians().catch(() => {});
+        }
+      } catch {
+        // Ignore storage errors
+      }
+    }
+
+    const unsubs: Array<() => void> = [];
+
+    // Tasks: technicians only subscribe to their own + broadcast tasks (no composite index needed)
+    const needsTasks =
+      isTech ||
+      perms.canDispatchTasks ||
+      perms.canUseTaskBoard ||
+      perms.canMonitorTasks ||
+      perms.canViewFollowUp ||
+      perms.canViewEvaluation ||
+      perms.canViewArchive ||
+      perms.canAccessWarehouse;
+
+    if (needsTasks) {
+      isInitialSnapshotRef.current = true;
+      unsubs.push(
+        subscribeToFirestoreTasks(
+          (incomingTasks) => {
+            setTasks(incomingTasks);
+            setIsLoaded(true);
+
+            const activeUser = currentUserRef.current;
+
+            if (isInitialSnapshotRef.current) {
+              incomingTasks.forEach((t) => {
+                knownTaskIdsRef.current.add(t.id);
+                if (t.lastBroadcastAt) {
+                  knownBroadcastsRef.current.set(t.id, t.lastBroadcastAt);
+                }
+              });
+              isInitialSnapshotRef.current = false;
+            } else {
+              const newDispatchedTasks = incomingTasks.filter((t) => {
+                if (t.status === 'ready') return false;
+                const isNewTask = !knownTaskIdsRef.current.has(t.id);
+                const prevBroadcast = knownBroadcastsRef.current.get(t.id);
+                const isResentBroadcast =
+                  !!t.lastBroadcastAt && t.lastBroadcastAt !== prevBroadcast;
+                return (isNewTask || isResentBroadcast) && (t.status === 'pending' || !t.acceptedAt);
+              });
+
+              if (newDispatchedTasks.length > 0) {
+                newDispatchedTasks.forEach((task) => {
+                  knownTaskIdsRef.current.add(task.id);
+                  if (task.lastBroadcastAt) {
+                    knownBroadcastsRef.current.set(task.id, task.lastBroadcastAt);
+                  }
+
+                  if (activeUser && activeUser.role === 'technician') {
+                    const isForThisTech =
+                      task.assignedToId === activeUser.id ||
+                      task.assignedToId === 'all' ||
+                      !task.assignedToId;
+
+                    if (isForThisTech) {
+                      sendDevicePushNotification(task, () => {
+                        setCurrentPage('technician_queue');
+                        const isBroadcastTask = task.assignedToId === 'all' || !task.assignedToId;
+                        setTechSubPage(isBroadcastTask ? 'broadcast' : 'pending');
+                      });
+                      setActivePushToastTask(task);
+                    }
+                  } else if (
+                    activeUser &&
+                    (activeUser.role === 'manager' || activeUser.role === 'supervisor')
+                  ) {
+                    playNewTaskAlertSound();
+                  }
+                });
+              }
+
+              incomingTasks.forEach((t) => {
+                knownTaskIdsRef.current.add(t.id);
+                if (t.lastBroadcastAt) {
+                  knownBroadcastsRef.current.set(t.id, t.lastBroadcastAt);
+                }
+              });
+            }
+          },
+          undefined,
+          isTech ? { scopeTechnicianId: activeUserId, allowAutoPurge: false } : undefined
+        )
+      );
+    } else {
+      setTasks([]);
+      setIsLoaded(true);
+    }
+
+    // WhatsApp template (cached in localStorage) — needed by techs, dispatchers, and template editors
+    if (isTech || perms.canDispatchTasks || perms.canMonitorTasks || perms.canEditWhatsAppTemplate) {
+      unsubs.push(
+        subscribeToWhatsAppTemplate((tmpl) => {
+          setWhatsappTemplate(tmpl);
+        })
+      );
+    }
+
+    // Follow-Up WhatsApp template — only for Follow-Up viewers or template editors
+    if (perms.canViewFollowUp || perms.canEditWhatsAppTemplate) {
+      unsubs.push(
+        subscribeToFollowUpWhatsAppTemplate((tmpl) => {
+          setFollowUpWhatsAppTemplate(tmpl);
+        })
+      );
+    }
+
+    // Activations & Outlet Settlements — only for users with Activations permission
+    if (perms.canViewActivations) {
+      unsubs.push(
+        subscribeToActivationSettings((cfg) => {
+          setActivationSettings(cfg);
+        })
+      );
+      unsubs.push(
+        subscribeToActivations((list) => {
+          setActivations(list);
+        })
+      );
+      unsubs.push(
+        subscribeToActivationOutletSettlements((list) => {
+          setOutletSettlements(list);
+        })
+      );
+    } else {
+      setActivations([]);
+      setOutletSettlements([]);
+    }
+
+    // Deductions settings & ledger — scoped to own userId for technicians
+    if (isTech || perms.canManageDeductions || perms.canViewEvaluation) {
+      unsubs.push(
+        subscribeToDeductionSettings((cfg) => {
+          setDeductionSettings(cfg);
+        })
+      );
+    }
+    if (isTech || perms.canManageDeductions) {
+      unsubs.push(
+        subscribeToDeductions(
+          (records) => {
+            setDeductionRecords(records);
+          },
+          isTech ? { scopeUserId: activeUserId } : undefined
+        )
+      );
+    } else {
+      setDeductionRecords([]);
+    }
+
+    // Warehouse catalog, custody & usages — scoped to own technicianId for technicians
+    if (isTech || perms.canAccessWarehouse) {
+      unsubs.push(
+        subscribeToMaterials((items) => {
+          setMaterials(items);
+        })
+      );
+      unsubs.push(
+        subscribeToTechnicianInventories(
+          (stocks) => {
+            setTechnicianStocks(stocks);
+          },
+          isTech ? { scopeTechnicianId: activeUserId } : undefined
+        )
+      );
+      unsubs.push(
+        subscribeToMaterialUsages(
+          (usages) => {
+            setMaterialUsages(usages);
+          },
+          isTech ? { scopeTechnicianId: activeUserId } : undefined
+        )
+      );
+    } else {
+      setTechnicianStocks([]);
+      setMaterialUsages([]);
+    }
+
+    // Warehouse-only ledgers (transfers, collections, cycle resets) — never loaded on tech or follow-up phones
+    if (perms.canAccessWarehouse) {
+      unsubs.push(
+        subscribeToMaterialTransfers((transfers) => {
+          setMaterialTransfers(transfers);
+        })
+      );
+      unsubs.push(
+        subscribeToCollectionRecords((records) => {
+          setCollectionRecords(records);
+        })
+      );
+      unsubs.push(
+        subscribeToCollectionCycleSettings((settings) => {
+          setCollectionCycleSettings(settings);
+        })
+      );
+      unsubs.push(
+        subscribeToCollectionCycleResets((resets) => {
+          setCollectionCycleResets(resets);
+        })
+      );
+    } else {
+      setMaterialTransfers([]);
+      setCollectionRecords([]);
+      setCollectionCycleResets([]);
+    }
+
+    // Material requests — technicians only see their own; staff see all
+    if (isTech || isStaff || perms.canAccessWarehouse) {
+      isInitialMatReqSnapshotRef.current = true;
+      unsubs.push(
+        subscribeToMaterialRequests(
+          (reqs) => {
+            setMaterialRequests(reqs);
+            const activeUser = currentUserRef.current;
+
+            if (isInitialMatReqSnapshotRef.current) {
+              reqs.forEach((r) => knownMaterialReqStatusRef.current.set(r.id, r.status));
+              isInitialMatReqSnapshotRef.current = false;
+            } else {
+              let shouldAlert = false;
+              reqs.forEach((r) => {
+                const prevStatus = knownMaterialReqStatusRef.current.get(r.id);
+                if (prevStatus !== r.status) {
+                  if (activeUser?.role === 'supervisor' && r.status === 'pending_supervisor') {
+                    shouldAlert = true;
+                  } else if (activeUser?.role === 'manager' && r.status === 'pending_manager') {
+                    shouldAlert = true;
+                  }
+                }
+                knownMaterialReqStatusRef.current.set(r.id, r.status);
+              });
+              if (shouldAlert) {
+                playNewTaskAlertSound();
+              }
+            }
+          },
+          isTech ? { scopeTechnicianId: activeUserId } : undefined
+        )
+      );
+    } else {
+      setMaterialRequests([]);
+    }
+
+    // Quiz attempts — technicians only load their own; staff see leaderboard
+    if (isTech || isStaff) {
+      unsubs.push(
+        subscribeToQuizAttempts(
+          (list) => {
+            setQuizAttempts(list);
+          },
+          isTech ? { scopeTechnicianId: activeUserId } : undefined
+        )
+      );
+    } else {
+      setQuizAttempts([]);
+    }
+
+    // Weekly winners — needed only for evaluation viewers and technicians
+    if (isTech || perms.canViewEvaluation) {
+      unsubs.push(
+        subscribeToWeeklyWinners(
+          (list) => {
+            setWeeklyWinners(list);
+          },
+          () => {
+            setWeeklyWinnersLoaded(true);
+          }
+        )
+      );
+    } else {
+      setWeeklyWinners([]);
+      setWeeklyWinnersLoaded(false);
+    }
+
+    return () => {
+      unsubs.forEach((fn) => fn());
+    };
+  }, [activeUserId, activeUserRole, activePermsKey]);
 
   // Periodic tick to detect Sunday 00:00 week rollover even while the tab stays open
   useEffect(() => {
@@ -533,10 +690,17 @@ export default function App() {
     return () => clearInterval(interval);
   }, []);
 
-  // Automatically record the 1st-place technician winner for any completed evaluation week
+  // Automatically record the 1st-place technician winner for any completed evaluation week (staff only)
   useEffect(() => {
     const active = currentUserRef.current || currentUser;
-    if (!isLoaded || !active || !weeklyWinnersLoaded) return;
+    if (
+      !isLoaded ||
+      !active ||
+      (active.role !== 'manager' && active.role !== 'supervisor') ||
+      !weeklyWinnersLoaded
+    ) {
+      return;
+    }
 
     const techList = users.filter((u) => u.role === 'technician');
     if (techList.length === 0 || tasks.length === 0) return;
