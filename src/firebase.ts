@@ -47,6 +47,8 @@ import {
   ActivationRecord,
   ActivationChannel,
   ActivationSettings,
+  ActivationOutletSettlement,
+  ACTIVATION_OUTLET_CHANNELS,
   CardOrderSettings,
   CollectionCategory,
   CollectionRecord,
@@ -3247,6 +3249,10 @@ export async function addActivationToFirebase(params: {
   const cleanNotes = (params.notes || '').trim().slice(0, 500);
   if (cleanNotes) record.notes = cleanNotes;
 
+  if (ACTIVATION_OUTLET_CHANNELS.includes(params.channel)) {
+    record.outletCollectionStatus = 'pending_outlet';
+  }
+
   try {
     await setDoc(doc(db, ACTIVATIONS_COLLECTION, id), record);
     return record;
@@ -3271,6 +3277,152 @@ export async function deleteActivationFromFirebase(id: string): Promise<void> {
     await deleteDoc(doc(db, ACTIVATIONS_COLLECTION, id));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `${ACTIVATIONS_COLLECTION}/${id}`);
+    throw error;
+  }
+}
+
+const ACTIVATION_OUTLET_SETTLEMENTS_COLLECTION = 'activation_outlet_settlements';
+
+export function subscribeToActivationOutletSettlements(
+  onUpdate: (settlements: ActivationOutletSettlement[]) => void
+): Unsubscribe {
+  const colRef = collection(db, ACTIVATION_OUTLET_SETTLEMENTS_COLLECTION);
+  const q = query(colRef, orderBy('settledAt', 'desc'), limit(250));
+
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list: ActivationOutletSettlement[] = [];
+      snapshot.forEach((docSnap) => {
+        const data = docSnap.data() as ActivationOutletSettlement;
+        list.push({ ...data, id: docSnap.id });
+      });
+      onUpdate(list);
+    },
+    (error) => {
+      console.error('Firestore activation_outlet_settlements onSnapshot error:', error);
+      handleFirestoreError(error, OperationType.LIST, ACTIVATION_OUTLET_SETTLEMENTS_COLLECTION);
+    }
+  );
+}
+
+export async function collectOutletActivationsToTechnicianBatch(params: {
+  activationIds: string[];
+  technicianId: string;
+  technicianName: string;
+  collectedBy: string;
+}): Promise<{ batchId: string; collectedAt: string }> {
+  const uniqueIds = Array.from(new Set(params.activationIds.map((id) => id.trim()).filter(Boolean)));
+  if (uniqueIds.length === 0) {
+    throw new Error('لا توجد تفعيلات معلقة لتحصيلها.');
+  }
+
+  const techId = params.technicianId.trim().slice(0, 128);
+  const techName = params.technicianName.trim().slice(0, 120);
+  if (!techId || !techName) {
+    throw new Error('يرجى اختيار الفني المستلم لمبلغ الوصولات.');
+  }
+
+  const nowIso = new Date().toISOString();
+  const batchId = `ocb_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  const collectedBy = (params.collectedBy || '').trim().slice(0, 120) || 'المدير';
+
+  const CHUNK_SIZE = 400;
+  try {
+    for (let i = 0; i < uniqueIds.length; i += CHUNK_SIZE) {
+      const chunk = uniqueIds.slice(i, i + CHUNK_SIZE);
+      const batch = writeBatch(db);
+      for (const actId of chunk) {
+        batch.update(doc(db, ACTIVATIONS_COLLECTION, actId), {
+          outletCollectionStatus: 'with_technician',
+          outletCollectorTechId: techId,
+          outletCollectorTechName: techName,
+          outletCollectedAt: nowIso,
+          outletCollectedBy: collectedBy,
+          outletCollectionBatchId: batchId,
+        });
+      }
+      await batch.commit();
+    }
+    return { batchId, collectedAt: nowIso };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, ACTIVATIONS_COLLECTION);
+    throw error;
+  }
+}
+
+export async function settleTechnicianOutletDebtBatch(params: {
+  activationIds: string[];
+  technicianId: string;
+  technicianName: string;
+  outlets: string[];
+  totalAmount: number;
+  collectedAt?: string;
+  settledBy: string;
+  note?: string;
+}): Promise<ActivationOutletSettlement> {
+  const uniqueIds = Array.from(new Set(params.activationIds.map((id) => id.trim()).filter(Boolean)));
+  if (uniqueIds.length === 0) {
+    throw new Error('لا توجد مبالغ في ذمة هذا الفني لتصفيرها.');
+  }
+
+  const cleanTotal = Number(params.totalAmount);
+  if (!Number.isFinite(cleanTotal) || cleanTotal <= 0) {
+    throw new Error('المبلغ المراد تصفيره غير صالح.');
+  }
+
+  const techId = params.technicianId.trim().slice(0, 128);
+  const techName = params.technicianName.trim().slice(0, 120);
+  const cleanOutlets = Array.from(new Set(params.outlets.map((o) => o.trim()).filter(Boolean))).slice(0, 10);
+  if (cleanOutlets.length === 0) {
+    cleanOutlets.push('منفذ');
+  }
+
+  const nowIso = new Date().toISOString();
+  const settlementId = `oset_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  const settledBy = (params.settledBy || '').trim().slice(0, 120) || 'المدير';
+
+  const settlement: ActivationOutletSettlement = {
+    id: settlementId,
+    technicianId: techId,
+    technicianName: techName,
+    outlets: cleanOutlets,
+    totalAmount: cleanTotal,
+    recordsCount: uniqueIds.length,
+    activationIds: uniqueIds.slice(0, 450),
+    settledAt: nowIso,
+    settledBy,
+  };
+
+  if (params.collectedAt && params.collectedAt.trim()) {
+    settlement.collectedAt = params.collectedAt.trim().slice(0, 50);
+  }
+  const cleanNote = (params.note || '').trim().slice(0, 400);
+  if (cleanNote) {
+    settlement.note = cleanNote;
+  }
+
+  const CHUNK_SIZE = 400;
+  try {
+    for (let i = 0; i < uniqueIds.length; i += CHUNK_SIZE) {
+      const chunk = uniqueIds.slice(i, i + CHUNK_SIZE);
+      const batch = writeBatch(db);
+      for (const actId of chunk) {
+        batch.update(doc(db, ACTIVATIONS_COLLECTION, actId), {
+          outletCollectionStatus: 'settled',
+          outletSettledAt: nowIso,
+          outletSettledBy: settledBy,
+          outletSettlementId: settlementId,
+        });
+      }
+      if (i === 0) {
+        batch.set(doc(db, ACTIVATION_OUTLET_SETTLEMENTS_COLLECTION, settlementId), settlement);
+      }
+      await batch.commit();
+    }
+    return settlement;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, ACTIVATION_OUTLET_SETTLEMENTS_COLLECTION);
     throw error;
   }
 }

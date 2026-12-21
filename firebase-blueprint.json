@@ -342,9 +342,40 @@
         "createdAt": { "type": "string", "maxLength": 50 },
         "createdById": { "type": "string", "maxLength": 128 },
         "createdByName": { "type": "string", "maxLength": 120 },
-        "whatsappSentAt": { "type": "string", "maxLength": 50 }
+        "whatsappSentAt": { "type": "string", "maxLength": 50 },
+        "outletCollectionStatus": {
+          "type": "string",
+          "enum": ["pending_outlet", "with_technician", "settled"]
+        },
+        "outletCollectorTechId": { "type": "string", "maxLength": 128 },
+        "outletCollectorTechName": { "type": "string", "maxLength": 120 },
+        "outletCollectedAt": { "type": "string", "maxLength": 50 },
+        "outletCollectedBy": { "type": "string", "maxLength": 120 },
+        "outletCollectionBatchId": { "type": "string", "maxLength": 128 },
+        "outletSettledAt": { "type": "string", "maxLength": 50 },
+        "outletSettledBy": { "type": "string", "maxLength": 120 },
+        "outletSettlementId": { "type": "string", "maxLength": 128 }
       },
       "required": ["id", "subscriberName", "bg", "price", "channel", "dateKey", "createdAt", "createdById", "createdByName"]
+    },
+    "ActivationOutletSettlement": {
+      "title": "ActivationOutletSettlement",
+      "description": "Immutable settlement record when a technician hands over collected outlet activation receipts",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "technicianId": { "type": "string", "maxLength": 128 },
+        "technicianName": { "type": "string", "maxLength": 120 },
+        "outlets": { "type": "array", "items": { "type": "string" } },
+        "totalAmount": { "type": "number" },
+        "recordsCount": { "type": "number" },
+        "activationIds": { "type": "array", "items": { "type": "string" } },
+        "collectedAt": { "type": "string", "maxLength": 50 },
+        "settledAt": { "type": "string", "maxLength": 50 },
+        "settledBy": { "type": "string", "maxLength": 120 },
+        "note": { "type": "string", "maxLength": 400 }
+      },
+      "required": ["id", "technicianId", "technicianName", "outlets", "totalAmount", "recordsCount", "activationIds", "settledAt", "settledBy"]
     },
     "CollectionRecord": {
       "title": "CollectionRecord",
@@ -435,6 +466,10 @@
     "/activations/{activationId}": {
       "schema": "ActivationRecord",
       "description": "Day-by-day subscriber activation records with Excel export support"
+    },
+    "/activation_outlet_settlements/{settlementId}": {
+      "schema": "ActivationOutletSettlement",
+      "description": "Immutable archive log of settled activation outlet receipts collected by technicians"
     },
     "/collection_records/{recordId}": {
       "schema": "CollectionRecord",

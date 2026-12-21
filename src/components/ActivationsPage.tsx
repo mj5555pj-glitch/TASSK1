@@ -3,10 +3,12 @@ import {
   ACTIVATION_CHANNELS,
   ACTIVATION_PRICE_PRESETS,
   ActivationChannel,
+  ActivationOutletSettlement,
   ActivationRecord,
   ActivationSettings,
   User,
 } from '../types';
+import { OutletCollectionsPanel } from './OutletCollectionsPanel';
 import { parsePastedActivationNotes } from '../utils/activationParser';
 import {
   buildActivationWhatsAppMessage,
@@ -15,6 +17,7 @@ import {
   formatTimeOnlyArabic,
   getActivationWhatsAppUrl,
   getChannelBadgeClasses,
+  getEffectiveOutletStatus,
   getLocalDateKey,
   shiftDateKey,
 } from '../utils/activations';
@@ -53,6 +56,7 @@ interface Props {
   currentUser: User;
   technicians: User[];
   activations: ActivationRecord[];
+  outletSettlements: ActivationOutletSettlement[];
   activationSettings: ActivationSettings;
   onAddActivation: (params: {
     subscriberName: string;
@@ -68,6 +72,20 @@ interface Props {
   }) => Promise<ActivationRecord>;
   onDeleteActivation: (id: string) => Promise<void>;
   onMarkWhatsAppSent: (id: string) => Promise<void>;
+  onCollectOutletToTechnician: (params: {
+    activationIds: string[];
+    technicianId: string;
+    technicianName: string;
+  }) => Promise<void>;
+  onSettleTechnicianOutletDebt: (params: {
+    activationIds: string[];
+    technicianId: string;
+    technicianName: string;
+    outlets: string[];
+    totalAmount: number;
+    collectedAt?: string;
+    note?: string;
+  }) => Promise<ActivationOutletSettlement>;
   onOpenWhatsAppSettings?: () => void;
 }
 
@@ -75,10 +93,13 @@ export const ActivationsPage: React.FC<Props> = ({
   currentUser,
   technicians,
   activations,
+  outletSettlements,
   activationSettings,
   onAddActivation,
   onDeleteActivation,
   onMarkWhatsAppSent,
+  onCollectOutletToTechnician,
+  onSettleTechnicianOutletDebt,
   onOpenWhatsAppSettings,
 }) => {
   // Form state
@@ -508,9 +529,31 @@ export const ActivationsPage: React.FC<Props> = ({
                         <UserCheck className="w-3.5 h-3.5 shrink-0" />
                         <span>{rec.deliveryTechnicianName || '—'}</span>
                       </span>
-                    ) : (
-                      <span className="text-slate-400">—</span>
-                    )}
+                    ) : (() => {
+                      const outletStatus = getEffectiveOutletStatus(rec);
+                      if (!outletStatus) return <span className="text-slate-400">—</span>;
+                      if (outletStatus === 'pending_outlet') {
+                        return (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-bold bg-amber-50 dark:bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-500/30">
+                            عند المنفذ
+                          </span>
+                        );
+                      }
+                      if (outletStatus === 'with_technician') {
+                        return (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-bold bg-violet-50 dark:bg-violet-500/15 text-violet-800 dark:text-violet-300 border border-violet-200 dark:border-violet-500/30">
+                            <UserCheck className="w-3 h-3 shrink-0" />
+                            <span>بذمة: {rec.outletCollectorTechName || 'فني'}</span>
+                          </span>
+                        );
+                      }
+                      return (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-bold bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-500/30">
+                          <CheckCircle2 className="w-3 h-3 shrink-0" />
+                          <span>مُصفّى{rec.outletCollectorTechName ? ` (${rec.outletCollectorTechName})` : ''}</span>
+                        </span>
+                      );
+                    })()}
                   </td>
                   <td
                     className="py-2.5 px-3 font-mono text-slate-700 dark:text-slate-300 whitespace-nowrap tabular-nums"
@@ -643,6 +686,31 @@ export const ActivationsPage: React.FC<Props> = ({
                     <span>{rec.deliveryTechnicianName}</span>
                   </span>
                 )}
+                {(() => {
+                  const outletStatus = getEffectiveOutletStatus(rec);
+                  if (!outletStatus) return null;
+                  if (outletStatus === 'pending_outlet') {
+                    return (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-amber-50 dark:bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-500/30 font-bold">
+                        عند المنفذ
+                      </span>
+                    );
+                  }
+                  if (outletStatus === 'with_technician') {
+                    return (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-violet-50 dark:bg-violet-500/15 text-violet-800 dark:text-violet-300 border border-violet-200 dark:border-violet-500/30 font-bold">
+                        <UserCheck className="w-3 h-3" />
+                        <span>بذمة: {rec.outletCollectorTechName || 'فني'}</span>
+                      </span>
+                    );
+                  }
+                  return (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-500/30 font-bold">
+                      <CheckCircle2 className="w-3 h-3" />
+                      <span>مُصفّى</span>
+                    </span>
+                  );
+                })()}
                 {rec.receiptNumber && (
                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-mono tabular-nums" dir="ltr">
                     #{rec.receiptNumber}
@@ -1077,6 +1145,19 @@ export const ActivationsPage: React.FC<Props> = ({
           </div>
         )}
       </form>
+
+      {/* Outlet Balances, Technician Custody & Settlements Panel */}
+      <OutletCollectionsPanel
+        technicians={technicians}
+        activations={activations}
+        outletSettlements={outletSettlements}
+        onCollectOutletToTechnician={onCollectOutletToTechnician}
+        onSettleTechnicianOutletDebt={onSettleTechnicianOutletDebt}
+        onFilterByOutlet={(ch) => {
+          setViewAllDays(true);
+          setChannelFilter(ch);
+        }}
+      />
 
       {/* Day-by-Day Records Section */}
       <div className="space-y-3">

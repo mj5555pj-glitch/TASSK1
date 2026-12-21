@@ -185,7 +185,10 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'subscriberName', 'bg', 'price', 'channel',
           'receiptNumber', 'deliveryTechnicianId', 'deliveryTechnicianName',
-          'notes', 'dateKey', 'createdAt', 'createdById', 'createdByName', 'whatsappSentAt'
+          'notes', 'dateKey', 'createdAt', 'createdById', 'createdByName', 'whatsappSentAt',
+          'outletCollectionStatus', 'outletCollectorTechId', 'outletCollectorTechName',
+          'outletCollectedAt', 'outletCollectedBy', 'outletCollectionBatchId',
+          'outletSettledAt', 'outletSettledBy', 'outletSettlementId'
         ])
         && data.id is string && data.id.size() >= 1 && data.id.size() <= 128
         && data.subscriberName is string && data.subscriberName.size() >= 1 && data.subscriberName.size() <= 120
@@ -200,7 +203,16 @@ service cloud.firestore {
         && data.createdAt is string && data.createdAt.size() >= 1 && data.createdAt.size() <= 50
         && data.createdById is string && data.createdById.size() >= 1 && data.createdById.size() <= 128
         && data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 120
-        && (!('whatsappSentAt' in data) || data.whatsappSentAt == null || (data.whatsappSentAt is string && data.whatsappSentAt.size() <= 50));
+        && (!('whatsappSentAt' in data) || data.whatsappSentAt == null || (data.whatsappSentAt is string && data.whatsappSentAt.size() <= 50))
+        && (!('outletCollectionStatus' in data) || data.outletCollectionStatus in ['pending_outlet', 'with_technician', 'settled'])
+        && (!('outletCollectorTechId' in data) || (data.outletCollectorTechId is string && data.outletCollectorTechId.size() <= 128))
+        && (!('outletCollectorTechName' in data) || (data.outletCollectorTechName is string && data.outletCollectorTechName.size() <= 120))
+        && (!('outletCollectedAt' in data) || data.outletCollectedAt == null || (data.outletCollectedAt is string && data.outletCollectedAt.size() <= 50))
+        && (!('outletCollectedBy' in data) || (data.outletCollectedBy is string && data.outletCollectedBy.size() <= 120))
+        && (!('outletCollectionBatchId' in data) || (data.outletCollectionBatchId is string && data.outletCollectionBatchId.size() <= 128))
+        && (!('outletSettledAt' in data) || data.outletSettledAt == null || (data.outletSettledAt is string && data.outletSettledAt.size() <= 50))
+        && (!('outletSettledBy' in data) || (data.outletSettledBy is string && data.outletSettledBy.size() <= 120))
+        && (!('outletSettlementId' in data) || (data.outletSettlementId is string && data.outletSettlementId.size() <= 128));
     }
 
     // Daily subscriber activation records
@@ -215,6 +227,39 @@ service cloud.firestore {
         && request.resource.data.createdAt == resource.data.createdAt
         && request.resource.data.createdById == resource.data.createdById;
       allow delete: if isValidRequestId(activationId);
+    }
+
+    function isValidActivationOutletSettlement(data) {
+      return data.keys().hasAll([
+          'id', 'technicianId', 'technicianName', 'outlets',
+          'totalAmount', 'recordsCount', 'activationIds', 'settledAt', 'settledBy'
+        ])
+        && data.keys().hasOnly([
+          'id', 'technicianId', 'technicianName', 'outlets',
+          'totalAmount', 'recordsCount', 'activationIds',
+          'collectedAt', 'settledAt', 'settledBy', 'note'
+        ])
+        && data.id is string && data.id.size() >= 1 && data.id.size() <= 128
+        && data.technicianId is string && data.technicianId.size() >= 1 && data.technicianId.size() <= 128
+        && data.technicianName is string && data.technicianName.size() >= 1 && data.technicianName.size() <= 120
+        && data.outlets is list && data.outlets.size() >= 1 && data.outlets.size() <= 10
+        && data.totalAmount is number && data.totalAmount > 0 && data.totalAmount <= 100000000
+        && data.recordsCount is number && data.recordsCount >= 1 && data.recordsCount <= 10000
+        && data.activationIds is list && data.activationIds.size() >= 1 && data.activationIds.size() <= 450
+        && (!('collectedAt' in data) || (data.collectedAt is string && data.collectedAt.size() <= 50))
+        && data.settledAt is string && data.settledAt.size() >= 1 && data.settledAt.size() <= 50
+        && data.settledBy is string && data.settledBy.size() >= 1 && data.settledBy.size() <= 120
+        && (!('note' in data) || (data.note is string && data.note.size() <= 400));
+    }
+
+    // Immutable archive log of settled activation outlet collections collected by technicians
+    match /activation_outlet_settlements/{settlementId} {
+      allow read: if true;
+      allow create: if isValidRequestId(settlementId)
+        && isValidActivationOutletSettlement(request.resource.data)
+        && request.resource.data.id == settlementId;
+      allow update: if false;
+      allow delete: if isValidRequestId(settlementId);
     }
 
     function isValidCollectionRecord(data) {

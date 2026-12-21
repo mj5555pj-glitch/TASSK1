@@ -23,6 +23,7 @@ import {
   ActivationRecord,
   ActivationChannel,
   ActivationSettings,
+  ActivationOutletSettlement,
   CardOrderSettings,
   CollectionCategory,
   CollectionRecord,
@@ -101,6 +102,9 @@ import {
   addActivationToFirebase,
   markActivationWhatsAppSentInFirebase,
   deleteActivationFromFirebase,
+  subscribeToActivationOutletSettlements,
+  collectOutletActivationsToTechnicianBatch,
+  settleTechnicianOutletDebtBatch,
   subscribeToCardOrderSettings,
   saveCardOrderSettingsToFirebase,
 } from './firebase';
@@ -185,6 +189,7 @@ export default function App() {
   const [followUpWhatsAppTemplate, setFollowUpWhatsAppTemplate] = useState<string>(DEFAULT_FOLLOW_UP_WHATSAPP_TEMPLATE);
   const [activationSettings, setActivationSettings] = useState<ActivationSettings>({ whatsappPhone: '' });
   const [activations, setActivations] = useState<ActivationRecord[]>([]);
+  const [outletSettlements, setOutletSettlements] = useState<ActivationOutletSettlement[]>([]);
   const [deductionSettings, setDeductionSettings] = useState<DeductionSettings>(DEFAULT_DEDUCTION_SETTINGS);
   const [deductionRecords, setDeductionRecords] = useState<DeductionRecord[]>([]);
   const [materials, setMaterials] = useState<MaterialItem[]>([]);
@@ -420,6 +425,9 @@ export default function App() {
     const unsubActivations = subscribeToActivations((list) => {
       setActivations(list);
     });
+    const unsubOutletSettlements = subscribeToActivationOutletSettlements((list) => {
+      setOutletSettlements(list);
+    });
     const unsubCardOrder = subscribeToCardOrderSettings((cfg) => {
       setCardOrderSettings(cfg);
     });
@@ -500,6 +508,7 @@ export default function App() {
       unsubFollowUpWhatsAppTemplate();
       unsubActivationSettings();
       unsubActivations();
+      unsubOutletSettlements();
       unsubCardOrder();
       unsubDeductionSettings();
       unsubDeductions();
@@ -1897,6 +1906,7 @@ export default function App() {
                 currentUser={currentUser}
                 technicians={technicians}
                 activations={activations}
+                outletSettlements={outletSettlements}
                 activationSettings={activationSettings}
                 onAddActivation={async (params) => {
                   return await addActivationToFirebase({
@@ -1910,6 +1920,18 @@ export default function App() {
                 }}
                 onMarkWhatsAppSent={async (id) => {
                   await markActivationWhatsAppSentInFirebase(id);
+                }}
+                onCollectOutletToTechnician={async (params) => {
+                  await collectOutletActivationsToTechnicianBatch({
+                    ...params,
+                    collectedBy: currentUser.fullName,
+                  });
+                }}
+                onSettleTechnicianOutletDebt={async (params) => {
+                  return await settleTechnicianOutletDebtBatch({
+                    ...params,
+                    settledBy: currentUser.fullName,
+                  });
                 }}
                 onOpenWhatsAppSettings={
                   effectivePerms.canEditWhatsAppTemplate

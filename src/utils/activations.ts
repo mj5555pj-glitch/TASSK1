@@ -1,5 +1,10 @@
 import * as XLSX from 'xlsx';
-import { ActivationChannel, ActivationRecord } from '../types';
+import {
+  ACTIVATION_OUTLET_CHANNELS,
+  ActivationChannel,
+  ActivationRecord,
+  OutletCollectionStatus,
+} from '../types';
 import {
   buildWhatsAppDirectUrl,
   normalizePhoneForWhatsApp,
@@ -103,6 +108,52 @@ export function getChannelBadgeClasses(channel: ActivationChannel): string {
   }
 }
 
+export function isOutletChannel(channel: ActivationChannel): boolean {
+  return ACTIVATION_OUTLET_CHANNELS.includes(channel);
+}
+
+export function getOutletShortName(channel: ActivationChannel): string {
+  switch (channel) {
+    case 'منفذ مكتبه شغف':
+      return 'شغف';
+    case 'منفذ اسواق حمودي':
+      return 'حمودي';
+    case 'منفذ اسواق ابو نورس':
+      return 'ابو نورس';
+    case 'منفذ اسواق الخير':
+      return 'الخير';
+    default:
+      return channel;
+  }
+}
+
+export function getEffectiveOutletStatus(record: ActivationRecord): OutletCollectionStatus | null {
+  if (!isOutletChannel(record.channel)) return null;
+  if (record.outletCollectionStatus === 'settled') return 'settled';
+  if (record.outletCollectionStatus === 'with_technician') return 'with_technician';
+  return 'pending_outlet';
+}
+
+export function getOutletStatusLabelAr(record: ActivationRecord): string {
+  const status = getEffectiveOutletStatus(record);
+  if (!status) return '—';
+  if (status === 'pending_outlet') return 'عند المنفذ';
+  if (status === 'with_technician') {
+    return record.outletCollectorTechName
+      ? `بذمة الفني: ${record.outletCollectorTechName}`
+      : 'بذمة الفني';
+  }
+  return 'مُصفّى';
+}
+
+/**
+ * Exact copy-ready cliché when dispatching a technician to collect receipts from an outlet.
+ */
+export function buildOutletCollectionCliche(technicianName: string): string {
+  const cleanName = technicianName.trim() || 'الفني';
+  return `تم ارسال الفني (${cleanName}) لغرض استلام مبلغ الوصولات`;
+}
+
 /**
  * Exports activation records to a genuine RTL Excel (.xlsx) workbook with a totals row.
  */
@@ -120,6 +171,7 @@ export function exportActivationsToExcel(
     'السعر',
     'التفعيل عن طريق',
     'الفني المستلم للمبلغ',
+    'حالة تحصيل المنفذ',
     'رقم الوصل',
     'الملاحظات',
     'سُجّل بواسطة',
@@ -133,7 +185,10 @@ export function exportActivationsToExcel(
     rec.bg,
     Number(rec.price) || 0,
     rec.channel,
-    rec.channel === 'دلفري' ? rec.deliveryTechnicianName || '—' : '—',
+    rec.channel === 'دلفري'
+      ? rec.deliveryTechnicianName || '—'
+      : rec.outletCollectorTechName || '—',
+    getOutletStatusLabelAr(rec),
     rec.receiptNumber || '—',
     rec.notes || '',
     rec.createdByName || '',
@@ -147,6 +202,7 @@ export function exportActivationsToExcel(
     `${records.length} تفعيل`,
     '',
     totalPrice,
+    '',
     '',
     '',
     '',
@@ -166,6 +222,7 @@ export function exportActivationsToExcel(
     { wch: 10 },
     { wch: 20 },
     { wch: 20 },
+    { wch: 22 },
     { wch: 14 },
     { wch: 28 },
     { wch: 18 },

@@ -382,6 +382,15 @@ export const ACTIVATION_CHANNELS: ActivationChannel[] = [
   'منفذ مكتبه شغف',
 ];
 
+export const ACTIVATION_OUTLET_CHANNELS: ActivationChannel[] = [
+  'منفذ مكتبه شغف',
+  'منفذ اسواق حمودي',
+  'منفذ اسواق ابو نورس',
+  'منفذ اسواق الخير',
+];
+
+export type OutletCollectionStatus = 'pending_outlet' | 'with_technician' | 'settled';
+
 export const ACTIVATION_PRICE_PRESETS = [35, 45, 65, 100] as const;
 
 export interface ActivationSettings {
@@ -405,6 +414,30 @@ export interface ActivationRecord {
   createdById: string;
   createdByName: string;
   whatsappSentAt?: string | null;
+  // Outlet collection & technician custody tracking (for the 4 outlet channels only)
+  outletCollectionStatus?: OutletCollectionStatus;
+  outletCollectorTechId?: string;
+  outletCollectorTechName?: string;
+  outletCollectedAt?: string | null;
+  outletCollectedBy?: string;
+  outletCollectionBatchId?: string;
+  outletSettledAt?: string | null;
+  outletSettledBy?: string;
+  outletSettlementId?: string;
+}
+
+export interface ActivationOutletSettlement {
+  id: string;
+  technicianId: string;
+  technicianName: string;
+  outlets: string[];
+  totalAmount: number;
+  recordsCount: number;
+  activationIds: string[];
+  collectedAt?: string;
+  settledAt: string;
+  settledBy: string;
+  note?: string;
 }
 
 export type TechCardOrderKey =

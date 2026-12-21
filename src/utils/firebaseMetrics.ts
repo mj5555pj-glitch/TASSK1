@@ -46,6 +46,7 @@ export const COLLECTION_LABELS_AR: Record<string, string> = {
   quiz_attempts: 'الاختبارات',
   weekly_winners: 'الفائزون الأسبوعيون',
   activations: 'التفعيلات',
+  activation_outlet_settlements: 'تصفيات منافذ التفعيلات',
   test: 'فحص الاتصال',
   unknown: 'غير محدد',
 };
