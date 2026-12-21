@@ -395,6 +395,7 @@ export const ACTIVATION_PRICE_PRESETS = [35, 45, 65, 100] as const;
 
 export interface ActivationSettings {
   whatsappPhone: string;
+  whatsappTemplate?: string;
   updatedAt?: string;
   updatedBy?: string;
 }

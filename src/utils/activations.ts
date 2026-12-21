@@ -62,30 +62,76 @@ export function formatTimeOnlyArabic(isoString?: string): string {
   }).format(date);
 }
 
-/**
- * Builds the strict minimal WhatsApp message for activation containing ONLY:
- * Name, BG, and Price.
- */
-export function buildActivationWhatsAppMessage(record: {
+export const DEFAULT_ACTIVATION_WHATSAPP_TEMPLATE =
+  `الاسم: {اسم_المشترك}\nBG: {BG}\nالسعر: {السعر}`;
+
+export const ACTIVATION_WHATSAPP_PLACEHOLDERS: ReadonlyArray<{ token: string; label: string }> = [
+  { token: '{اسم_المشترك}', label: 'اسم المشترك' },
+  { token: '{BG}', label: 'BG' },
+  { token: '{السعر}', label: 'السعر' },
+  { token: '{القناة}', label: 'التفعيل عن طريق' },
+  { token: '{الفني}', label: 'الفني المستلم' },
+  { token: '{رقم_الوصل}', label: 'رقم الوصل' },
+  { token: '{الملاحظات}', label: 'الملاحظات' },
+];
+
+export interface ActivationMessageData {
   subscriberName: string;
   bg: string;
   price: number;
-}): string {
-  return (
-    `الاسم: ${record.subscriberName.trim()}\n` +
-    `BG: ${record.bg.trim()}\n` +
-    `السعر: ${record.price}`
-  );
+  channel?: ActivationChannel;
+  deliveryTechnicianName?: string;
+  receiptNumber?: string;
+  notes?: string;
+}
+
+/**
+ * Builds the WhatsApp message for an activation using the editable template
+ * saved in Settings (falling back to Name, BG, and Price only).
+ */
+export function buildActivationWhatsAppMessage(
+  record: ActivationMessageData,
+  customTemplate?: string
+): string {
+  const rawTemplate =
+    customTemplate && customTemplate.trim().length > 0
+      ? customTemplate
+      : DEFAULT_ACTIVATION_WHATSAPP_TEMPLATE;
+
+  let msg = rawTemplate
+    .replace(/\{اسم_المشترك\}/g, record.subscriberName.trim())
+    .replace(/\{BG\}/gi, record.bg.trim())
+    .replace(/\{السعر\}/g, String(record.price))
+    .replace(/\{القناة\}/g, (record.channel || '').trim())
+    .replace(/\{الفني\}/g, (record.deliveryTechnicianName || '').trim())
+    .replace(/\{رقم_الوصل\}/g, (record.receiptNumber || '').trim())
+    .replace(/\{الملاحظات\}/g, (record.notes || '').trim());
+
+  // Clean up duplicate blank lines caused by empty optional placeholders
+  msg = msg
+    .split('\n')
+    .reduce<string[]>((acc, line) => {
+      const isBlank = line.trim() === '';
+      const prevIsBlank = acc.length > 0 && acc[acc.length - 1].trim() === '';
+      if (isBlank && prevIsBlank) return acc;
+      acc.push(line);
+      return acc;
+    }, [])
+    .join('\n')
+    .trim();
+
+  return msg;
 }
 
 export function getActivationWhatsAppUrl(
   targetPhone: string,
-  record: { subscriberName: string; bg: string; price: number },
+  record: ActivationMessageData,
   dialCode: string = '964',
-  mode: WhatsAppOpenMode = 'auto'
+  mode: WhatsAppOpenMode = 'auto',
+  customTemplate?: string
 ): string {
   const cleanNumber = normalizePhoneForWhatsApp(targetPhone, dialCode);
-  const text = buildActivationWhatsAppMessage(record);
+  const text = buildActivationWhatsAppMessage(record, customTemplate);
   return buildWhatsAppDirectUrl(cleanNumber, text, mode);
 }
 

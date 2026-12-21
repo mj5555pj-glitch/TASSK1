@@ -287,7 +287,7 @@ export const Navbar: React.FC<Props> = ({
                 الواتساب
               </div>
               <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
-                رسالة الفني، المتابعة، ورقم التفعيلات عبر الواتساب
+                رسالة الفني، المتابعة، والتفعيلات عبر الواتساب
               </div>
             </div>
           </div>

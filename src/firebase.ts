@@ -3225,6 +3225,8 @@ export function subscribeToActivationSettings(
         const data = snapshot.data() as ActivationSettings;
         const normalized: ActivationSettings = {
           whatsappPhone: typeof data.whatsappPhone === 'string' ? data.whatsappPhone : '',
+          whatsappTemplate:
+            typeof data.whatsappTemplate === 'string' ? data.whatsappTemplate : undefined,
           updatedAt: data.updatedAt,
           updatedBy: data.updatedBy,
         };
@@ -3247,6 +3249,9 @@ export async function saveActivationSettingsToFirebase(
 ): Promise<void> {
   const payload: ActivationSettings = {
     whatsappPhone: settings.whatsappPhone.trim().slice(0, 40),
+    ...(typeof settings.whatsappTemplate === 'string'
+      ? { whatsappTemplate: settings.whatsappTemplate.trim().slice(0, 3500) }
+      : {}),
     updatedAt: settings.updatedAt || new Date().toISOString(),
     updatedBy: (settings.updatedBy || '').trim().slice(0, 120),
   };

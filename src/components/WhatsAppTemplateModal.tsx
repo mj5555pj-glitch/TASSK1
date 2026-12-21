@@ -7,7 +7,11 @@ import {
   buildWhatsAppMessage,
   normalizePhoneForWhatsApp,
 } from '../utils/whatsapp';
-import { buildActivationWhatsAppMessage } from '../utils/activations';
+import {
+  DEFAULT_ACTIVATION_WHATSAPP_TEMPLATE,
+  ACTIVATION_WHATSAPP_PLACEHOLDERS,
+  buildActivationWhatsAppMessage,
+} from '../utils/activations';
 import {
   MessageSquare,
   X,
@@ -27,11 +31,15 @@ interface Props {
   currentTemplate: string;
   currentFollowUpTemplate?: string;
   currentActivationPhone?: string;
+  currentActivationTemplate?: string;
   initialTab?: 'technician' | 'follow_up' | 'activations';
   managerName: string;
   onSave: (newTemplate: string) => Promise<void>;
   onSaveFollowUp?: (newTemplate: string) => Promise<void>;
-  onSaveActivationPhone?: (phone: string) => Promise<void>;
+  onSaveActivationSettings?: (settings: {
+    whatsappPhone: string;
+    whatsappTemplate: string;
+  }) => Promise<void>;
   onClose: () => void;
 }
 
@@ -39,20 +47,26 @@ export const WhatsAppTemplateModal: React.FC<Props> = ({
   currentTemplate,
   currentFollowUpTemplate,
   currentActivationPhone = '',
+  currentActivationTemplate = '',
   initialTab = 'technician',
   onSave,
   onSaveFollowUp,
-  onSaveActivationPhone,
+  onSaveActivationSettings,
   onClose,
 }) => {
   const [activeTab, setActiveTab] = useState<'technician' | 'follow_up' | 'activations'>(
-    initialTab === 'activations' && onSaveActivationPhone
+    initialTab === 'activations' && onSaveActivationSettings
       ? 'activations'
       : initialTab === 'follow_up' && onSaveFollowUp
       ? 'follow_up'
       : 'technician'
   );
   const [activationPhone, setActivationPhone] = useState(currentActivationPhone);
+  const [activationTemplateText, setActivationTemplateText] = useState(
+    currentActivationTemplate && currentActivationTemplate.trim().length > 0
+      ? currentActivationTemplate
+      : DEFAULT_ACTIVATION_WHATSAPP_TEMPLATE
+  );
   const [techTemplateText, setTechTemplateText] = useState(
     currentTemplate && currentTemplate.trim().length > 0
       ? currentTemplate
@@ -69,18 +83,26 @@ export const WhatsAppTemplateModal: React.FC<Props> = ({
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   const isFollowUpTab = activeTab === 'follow_up' && !!onSaveFollowUp;
-  const isActivationsTab = activeTab === 'activations' && !!onSaveActivationPhone;
+  const isActivationsTab = activeTab === 'activations' && !!onSaveActivationSettings;
   const normalizedActivationPhone = normalizePhoneForWhatsApp(activationPhone, '964');
-  const activeText = isFollowUpTab ? followUpTemplateText : techTemplateText;
+  const activeText = isActivationsTab
+    ? activationTemplateText
+    : isFollowUpTab
+    ? followUpTemplateText
+    : techTemplateText;
   const setActiveText = (value: string) => {
-    if (isFollowUpTab) {
+    if (isActivationsTab) {
+      setActivationTemplateText(value);
+    } else if (isFollowUpTab) {
       setFollowUpTemplateText(value);
     } else {
       setTechTemplateText(value);
     }
   };
 
-  const activePlaceholders = isFollowUpTab
+  const activePlaceholders = isActivationsTab
+    ? ACTIVATION_WHATSAPP_PLACEHOLDERS
+    : isFollowUpTab
     ? FOLLOW_UP_WHATSAPP_PLACEHOLDERS
     : WHATSAPP_TEMPLATE_PLACEHOLDERS;
 
@@ -104,7 +126,13 @@ export const WhatsAppTemplateModal: React.FC<Props> = ({
   };
 
   const handleResetDefault = () => {
-    setActiveText(isFollowUpTab ? DEFAULT_FOLLOW_UP_WHATSAPP_TEMPLATE : DEFAULT_WHATSAPP_TEMPLATE);
+    setActiveText(
+      isActivationsTab
+        ? DEFAULT_ACTIVATION_WHATSAPP_TEMPLATE
+        : isFollowUpTab
+        ? DEFAULT_FOLLOW_UP_WHATSAPP_TEMPLATE
+        : DEFAULT_WHATSAPP_TEMPLATE
+    );
     setError(null);
   };
 
@@ -112,7 +140,7 @@ export const WhatsAppTemplateModal: React.FC<Props> = ({
     e.preventDefault();
     setError(null);
 
-    if (isActivationsTab && onSaveActivationPhone) {
+    if (isActivationsTab && onSaveActivationSettings) {
       const cleaned = activationPhone.trim();
       if (!cleaned) {
         setError('يرجى إدخال رقم واتساب التفعيلات.');
@@ -122,17 +150,28 @@ export const WhatsAppTemplateModal: React.FC<Props> = ({
         setError('رقم الهاتف غير مكتمل، يرجى إدخال رقم صحيح مثل 0770XXXXXXX.');
         return;
       }
+      if (!activationTemplateText.trim()) {
+        setError('لا يمكن حفظ رسالة فارغة، يرجى كتابة نص رسالة التفعيلات.');
+        return;
+      }
+      if (activationTemplateText.length > 3500) {
+        setError('نص رسالة التفعيلات طويل جداً، يرجى اختصاره لأقل من 3500 حرف.');
+        return;
+      }
       try {
         setSaving(true);
-        await onSaveActivationPhone(cleaned);
-        setSavedSuccess('تم حفظ رقم واتساب التفعيلات بنجاح!');
+        await onSaveActivationSettings({
+          whatsappPhone: cleaned,
+          whatsappTemplate: activationTemplateText,
+        });
+        setSavedSuccess('تم حفظ رقم ورسالة واتساب التفعيلات بنجاح!');
         setTimeout(() => {
           setSavedSuccess(null);
           onClose();
         }, 900);
       } catch (err) {
-        console.error('Failed to save activation WhatsApp phone:', err);
-        setError('تعذر حفظ رقم واتساب التفعيلات، يرجى المحاولة مرة أخرى.');
+        console.error('Failed to save activation WhatsApp settings:', err);
+        setError('تعذر حفظ إعدادات واتساب التفعيلات، يرجى المحاولة مرة أخرى.');
       } finally {
         setSaving(false);
       }
@@ -203,14 +242,14 @@ export const WhatsAppTemplateModal: React.FC<Props> = ({
             <div className="min-w-0">
               <h3 className="text-sm sm:text-lg font-bold text-slate-900 dark:text-white truncate">
                 {isActivationsTab
-                  ? 'رقم واتساب إرسال التفعيلات'
+                  ? 'تعديل رسالة ورقم واتساب التفعيلات'
                   : isFollowUpTab
                   ? 'تعديل رسالة الواتساب لقسم المتابعة'
                   : 'تعديل رسالة الواتساب المرسلة للمشترك'}
               </h3>
               <p className="text-[11px] sm:text-xs text-slate-600 dark:text-slate-400">
                 {isActivationsTab
-                  ? 'يُرسل إليه تلقائياً (الاسم + BG + السعر فقط) عند الضغط على زر تفعيل'
+                  ? 'حدد الرقم المستلم وعدّل قالب الرسالة التي تُرسل تلقائياً عند التفعيل'
                   : isFollowUpTab
                   ? 'يُستخدم هذا النص عند إرسال قسم المتابعة رسالة واتساب للمشترك بعد مراجعة المهمة'
                   : 'يُعتمد هذا القالب تلقائياً لجميع الفنيين عند إرسال رسالة واتساب لأي مشترك'}
@@ -229,10 +268,10 @@ export const WhatsAppTemplateModal: React.FC<Props> = ({
         </div>
 
         {/* Template & Number Tabs */}
-        {(onSaveFollowUp || onSaveActivationPhone) && (
+        {(onSaveFollowUp || onSaveActivationSettings) && (
           <div
             className={`grid gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 ${
-              onSaveFollowUp && onSaveActivationPhone ? 'grid-cols-3' : 'grid-cols-2'
+              onSaveFollowUp && onSaveActivationSettings ? 'grid-cols-3' : 'grid-cols-2'
             }`}
           >
             <button
@@ -267,7 +306,7 @@ export const WhatsAppTemplateModal: React.FC<Props> = ({
                 <span className="truncate">قسم المتابعة</span>
               </button>
             )}
-            {onSaveActivationPhone && (
+            {onSaveActivationSettings && (
               <button
                 type="button"
                 onClick={() => {
@@ -281,7 +320,7 @@ export const WhatsAppTemplateModal: React.FC<Props> = ({
                 }`}
               >
                 <Zap className="w-3.5 h-3.5 shrink-0" />
-                <span className="truncate">رقم التفعيلات</span>
+                <span className="truncate">التفعيلات</span>
               </button>
             )}
           </div>
@@ -301,131 +340,138 @@ export const WhatsAppTemplateModal: React.FC<Props> = ({
         )}
 
         <form onSubmit={handleSubmit} className="space-y-4">
-          {isActivationsTab ? (
-            <>
-              <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-3">
-                <label className="block text-xs font-bold text-slate-800 dark:text-slate-200">
-                  <span className="inline-flex items-center gap-1.5">
-                    <Phone className="w-4 h-4 text-teal-600 dark:text-teal-400" />
-                    <span>رقم واتساب المستلم لرسائل التفعيلات:</span>
-                  </span>
-                </label>
-                <input
-                  type="tel"
-                  value={activationPhone}
-                  onChange={(e) => {
-                    setActivationPhone(e.target.value);
-                    setError(null);
-                  }}
-                  placeholder="مثال: 07701234567"
-                  dir="ltr"
-                  className="w-full px-3.5 py-2.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl text-sm font-mono font-bold text-slate-900 dark:text-white focus:outline-none focus:border-teal-500 focus:ring-1 focus:ring-teal-500"
-                />
-                {normalizedActivationPhone.length >= 10 && (
-                  <div className="flex items-center gap-2 text-xs font-bold text-teal-700 dark:text-teal-300 bg-teal-50 dark:bg-teal-500/10 border border-teal-200 dark:border-teal-500/25 px-3 py-1.5 rounded-lg">
-                    <CheckCircle2 className="w-4 h-4 shrink-0" />
-                    <span>الرقم الدولي المعتمد للإرسال:</span>
-                    <span className="font-mono" dir="ltr">+{normalizedActivationPhone}</span>
-                  </div>
-                )}
-              </div>
-
-              <div className="p-3.5 rounded-xl bg-teal-50/70 dark:bg-teal-950/20 border border-teal-200 dark:border-teal-500/25 space-y-2">
-                <div className="flex items-center gap-1.5 text-xs font-bold text-teal-700 dark:text-teal-300">
-                  <Eye className="w-3.5 h-3.5" />
-                  <span>معاينة نص الرسالة التي ستُرسل (الاسم والـ BG والسعر فقط):</span>
+          {isActivationsTab && (
+            <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-3">
+              <label className="block text-xs font-bold text-slate-800 dark:text-slate-200">
+                <span className="inline-flex items-center gap-1.5">
+                  <Phone className="w-4 h-4 text-teal-600 dark:text-teal-400" />
+                  <span>رقم واتساب المستلم لرسائل التفعيلات:</span>
+                </span>
+              </label>
+              <input
+                type="tel"
+                value={activationPhone}
+                onChange={(e) => {
+                  setActivationPhone(e.target.value);
+                  setError(null);
+                }}
+                placeholder="مثال: 07701234567"
+                dir="ltr"
+                className="w-full px-3.5 py-2.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl text-sm font-mono font-bold text-slate-900 dark:text-white focus:outline-none focus:border-teal-500 focus:ring-1 focus:ring-teal-500"
+              />
+              {normalizedActivationPhone.length >= 10 && (
+                <div className="flex items-center gap-2 text-xs font-bold text-teal-700 dark:text-teal-300 bg-teal-50 dark:bg-teal-500/10 border border-teal-200 dark:border-teal-500/25 px-3 py-1.5 rounded-lg">
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  <span>الرقم الدولي المعتمد للإرسال:</span>
+                  <span className="font-mono" dir="ltr">+{normalizedActivationPhone}</span>
                 </div>
-                <div className="p-3 rounded-lg bg-white dark:bg-slate-950/90 border border-slate-200 dark:border-slate-800 text-xs font-mono text-slate-800 dark:text-slate-200 whitespace-pre-line leading-relaxed">
-                  {buildActivationWhatsAppMessage({
-                    subscriberName: 'أحمد محمد',
-                    bg: 'bg-11-11-11@hr',
-                    price: 45,
-                  })}
-                </div>
-              </div>
-            </>
-          ) : (
-            <>
-              {/* Dynamic Variable Chips */}
-              <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2">
-                <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <span className="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
-                    <Sparkles className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
-                    <span>متغيرات تلقائية (اضغط لإدراجها داخل النص):</span>
-                  </span>
-                  <button
-                    type="button"
-                    onClick={handleResetDefault}
-                    className="text-[11px] text-amber-700 dark:text-amber-400 hover:text-amber-600 dark:hover:text-amber-300 flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/20 transition-colors font-semibold cursor-pointer"
-                  >
-                    <RotateCcw className="w-3 h-3" />
-                    <span>استعادة النص الافتراضي</span>
-                  </button>
-                </div>
-
-                <div className="flex flex-wrap gap-1.5">
-                  {activePlaceholders.map((item) => (
-                    <button
-                      key={item.token}
-                      type="button"
-                      onClick={() => handleInsertToken(item.token)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 hover:bg-emerald-50 dark:hover:bg-emerald-600/20 text-emerald-700 dark:text-emerald-300 border border-slate-300 dark:border-slate-700 hover:border-emerald-400 dark:hover:border-emerald-500/40 text-[11px] font-semibold transition-all cursor-pointer"
-                    >
-                      <Plus className="w-3 h-3" />
-                      <span>{item.label}</span>
-                      <span className="text-[10px] text-slate-500 dark:text-slate-400 font-mono" dir="ltr">
-                        {item.token}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* Template Textarea */}
-              <div>
-                <label className="block text-xs font-bold text-slate-800 dark:text-slate-200 mb-1.5">
-                  {isFollowUpTab
-                    ? 'نص رسالة قسم المتابعة المرسلة للمشترك:'
-                    : 'نص الرسالة القابل للتعديل (أضف التفاصيل أو التعليمات التي تريدها):'}
-                </label>
-                <textarea
-                  ref={textareaRef}
-                  value={activeText}
-                  onChange={(e) => setActiveText(e.target.value)}
-                  rows={7}
-                  className="w-full p-3.5 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl text-xs sm:text-sm text-slate-900 dark:text-slate-100 leading-relaxed focus:outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 font-sans"
-                  placeholder={
-                    isFollowUpTab
-                      ? 'اكتب رسالة قسم المتابعة عبر الواتساب هنا...'
-                      : 'اكتب قالب رسالة الواتساب هنا...'
-                  }
-                />
-              </div>
-
-              {/* Live Preview */}
-              <div
-                className={`p-3.5 rounded-xl border space-y-2 ${
-                  isFollowUpTab
-                    ? 'bg-sky-50/70 dark:bg-sky-950/20 border-sky-200 dark:border-sky-500/25'
-                    : 'bg-emerald-50/70 dark:bg-emerald-950/20 border-emerald-200 dark:border-emerald-500/25'
-                }`}
-              >
-                <div
-                  className={`flex items-center gap-1.5 text-xs font-bold ${
-                    isFollowUpTab
-                      ? 'text-sky-700 dark:text-sky-300'
-                      : 'text-emerald-700 dark:text-emerald-300'
-                  }`}
-                >
-                  <Eye className="w-3.5 h-3.5" />
-                  <span>معاينة حية لشكل الرسالة التي ستصل للمشترك:</span>
-                </div>
-                <div className="p-3 rounded-lg bg-white dark:bg-slate-950/90 border border-slate-200 dark:border-slate-800 text-xs text-slate-800 dark:text-slate-200 whitespace-pre-line leading-relaxed">
-                  {livePreview}
-                </div>
-              </div>
-            </>
+              )}
+            </div>
           )}
+
+          {/* Dynamic Variable Chips */}
+          <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <span className="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+                <Sparkles className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+                <span>متغيرات تلقائية (اضغط لإدراجها داخل النص):</span>
+              </span>
+              <button
+                type="button"
+                onClick={handleResetDefault}
+                className="text-[11px] text-amber-700 dark:text-amber-400 hover:text-amber-600 dark:hover:text-amber-300 flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/20 transition-colors font-semibold cursor-pointer"
+              >
+                <RotateCcw className="w-3 h-3" />
+                <span>استعادة النص الافتراضي</span>
+              </button>
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
+              {activePlaceholders.map((item) => (
+                <button
+                  key={item.token}
+                  type="button"
+                  onClick={() => handleInsertToken(item.token)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 hover:bg-emerald-50 dark:hover:bg-emerald-600/20 text-emerald-700 dark:text-emerald-300 border border-slate-300 dark:border-slate-700 hover:border-emerald-400 dark:hover:border-emerald-500/40 text-[11px] font-semibold transition-all cursor-pointer"
+                >
+                  <Plus className="w-3 h-3" />
+                  <span>{item.label}</span>
+                  <span className="text-[10px] text-slate-500 dark:text-slate-400 font-mono" dir="ltr">
+                    {item.token}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Template Textarea */}
+          <div>
+            <label className="block text-xs font-bold text-slate-800 dark:text-slate-200 mb-1.5">
+              {isActivationsTab
+                ? 'نص رسالة التفعيلات المرسلة عبر الواتساب:'
+                : isFollowUpTab
+                ? 'نص رسالة قسم المتابعة المرسلة للمشترك:'
+                : 'نص الرسالة القابل للتعديل (أضف التفاصيل أو التعليمات التي تريدها):'}
+            </label>
+            <textarea
+              ref={textareaRef}
+              value={activeText}
+              onChange={(e) => setActiveText(e.target.value)}
+              rows={isActivationsTab ? 5 : 7}
+              className="w-full p-3.5 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl text-xs sm:text-sm text-slate-900 dark:text-slate-100 leading-relaxed focus:outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 font-sans"
+              placeholder={
+                isActivationsTab
+                  ? 'اكتب نص رسالة التفعيلات هنا...'
+                  : isFollowUpTab
+                  ? 'اكتب رسالة قسم المتابعة عبر الواتساب هنا...'
+                  : 'اكتب قالب رسالة الواتساب هنا...'
+              }
+            />
+          </div>
+
+          {/* Live Preview */}
+          <div
+            className={`p-3.5 rounded-xl border space-y-2 ${
+              isActivationsTab
+                ? 'bg-teal-50/70 dark:bg-teal-950/20 border-teal-200 dark:border-teal-500/25'
+                : isFollowUpTab
+                ? 'bg-sky-50/70 dark:bg-sky-950/20 border-sky-200 dark:border-sky-500/25'
+                : 'bg-emerald-50/70 dark:bg-emerald-950/20 border-emerald-200 dark:border-emerald-500/25'
+            }`}
+          >
+            <div
+              className={`flex items-center gap-1.5 text-xs font-bold ${
+                isActivationsTab
+                  ? 'text-teal-700 dark:text-teal-300'
+                  : isFollowUpTab
+                  ? 'text-sky-700 dark:text-sky-300'
+                  : 'text-emerald-700 dark:text-emerald-300'
+              }`}
+            >
+              <Eye className="w-3.5 h-3.5" />
+              <span>
+                {isActivationsTab
+                  ? 'معاينة حية لرسالة التفعيل التي ستُرسل:'
+                  : 'معاينة حية لشكل الرسالة التي ستصل للمشترك:'}
+              </span>
+            </div>
+            <div className="p-3 rounded-lg bg-white dark:bg-slate-950/90 border border-slate-200 dark:border-slate-800 text-xs text-slate-800 dark:text-slate-200 whitespace-pre-line leading-relaxed">
+              {isActivationsTab
+                ? buildActivationWhatsAppMessage(
+                    {
+                      subscriberName: 'أحمد محمد',
+                      bg: 'bg-11-11-11@hr',
+                      price: 45,
+                      channel: 'دلفري',
+                      deliveryTechnicianName: 'علي حسن',
+                      receiptNumber: '1234',
+                      notes: 'ملاحظة تجريبية',
+                    },
+                    activationTemplateText
+                  )
+                : livePreview}
+            </div>
+          </div>
 
           {/* Footer Actions */}
           <div className="pt-2 flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-end gap-2">
@@ -452,7 +498,7 @@ export const WhatsAppTemplateModal: React.FC<Props> = ({
                 {saving
                   ? 'جاري الحفظ...'
                   : isActivationsTab
-                  ? 'حفظ رقم واتساب التفعيلات'
+                  ? 'حفظ إعدادات ورسالة التفعيلات'
                   : isFollowUpTab
                   ? 'حفظ رسالة قسم المتابعة'
                   : 'حفظ الرسالة وتعميمها للفنيين'}

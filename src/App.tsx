@@ -2314,19 +2314,21 @@ export default function App() {
         />
       )}
 
-      {/* WhatsApp Message Template Editor Modal (Technician + Follow-Up + Activations Phone) */}
+      {/* WhatsApp Message Template Editor Modal (Technician + Follow-Up + Activations) */}
       {showWhatsAppTemplateModal && effectivePerms.canEditWhatsAppTemplate && (
         <WhatsAppTemplateModal
           currentTemplate={whatsappTemplate}
           currentFollowUpTemplate={followUpWhatsAppTemplate}
           currentActivationPhone={activationSettings.whatsappPhone}
+          currentActivationTemplate={activationSettings.whatsappTemplate}
           initialTab={whatsAppTemplateInitialTab}
           managerName={currentUser.fullName}
           onSave={handleSaveWhatsAppTemplate}
           onSaveFollowUp={handleSaveFollowUpWhatsAppTemplate}
-          onSaveActivationPhone={async (phone) => {
+          onSaveActivationSettings={async ({ whatsappPhone, whatsappTemplate: tpl }) => {
             await saveActivationSettingsToFirebase({
-              whatsappPhone: phone,
+              whatsappPhone,
+              whatsappTemplate: tpl,
               updatedAt: new Date().toISOString(),
               updatedBy: currentUser.fullName,
             });

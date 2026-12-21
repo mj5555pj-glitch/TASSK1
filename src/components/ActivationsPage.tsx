@@ -313,18 +313,25 @@ export const ActivationsPage: React.FC<Props> = ({
         markWhatsAppSent: hasWhatsAppPhone,
       });
 
-      const messageText = buildActivationWhatsAppMessage({
+      const messageData = {
         subscriberName: created.subscriberName,
         bg: created.bg,
         price: created.price,
-      });
+        channel: created.channel,
+        deliveryTechnicianName: created.deliveryTechnicianName,
+        receiptNumber: created.receiptNumber,
+        notes: created.notes,
+      };
+      const messageText = buildActivationWhatsAppMessage(
+        messageData,
+        activationSettings.whatsappTemplate
+      );
       const whatsappUrl = getActivationWhatsAppUrl(
         activationSettings.whatsappPhone || '',
-        {
-          subscriberName: created.subscriberName,
-          bg: created.bg,
-          price: created.price,
-        }
+        messageData,
+        '964',
+        'auto',
+        activationSettings.whatsappTemplate
       );
 
       setLastActivated({
@@ -567,16 +574,30 @@ export const ActivationsPage: React.FC<Props> = ({
 
       if (lastActivated?.record.id === editingRecord.id) {
         const updatedPrice = isSettled ? editingRecord.price : numericPrice;
-        const msgText = buildActivationWhatsAppMessage({
+        const updatedChannel = isSettled ? editingRecord.channel : editChannel;
+        const updatedReceipt = editReceiptNumber.trim() || undefined;
+        const updatedNotes = editNotes.trim() || undefined;
+        const updatedTechName = selectedTech?.fullName || (updatedChannel === 'دلفري' ? editingRecord.deliveryTechnicianName : undefined);
+        const msgData = {
           subscriberName: cleanName,
           bg: cleanBg,
           price: updatedPrice,
-        });
-        const waUrl = getActivationWhatsAppUrl(activationSettings.whatsappPhone || '', {
-          subscriberName: cleanName,
-          bg: cleanBg,
-          price: updatedPrice,
-        });
+          channel: updatedChannel,
+          deliveryTechnicianName: updatedTechName,
+          receiptNumber: updatedReceipt,
+          notes: updatedNotes,
+        };
+        const msgText = buildActivationWhatsAppMessage(
+          msgData,
+          activationSettings.whatsappTemplate
+        );
+        const waUrl = getActivationWhatsAppUrl(
+          activationSettings.whatsappPhone || '',
+          msgData,
+          '964',
+          'auto',
+          activationSettings.whatsappTemplate
+        );
         setLastActivated({
           record: {
             ...lastActivated.record,
@@ -627,16 +648,26 @@ export const ActivationsPage: React.FC<Props> = ({
           </thead>
           <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
             {list.map((rec) => {
-              const waUrl = getActivationWhatsAppUrl(activationSettings.whatsappPhone || '', {
+              const recMsgData = {
                 subscriberName: rec.subscriberName,
                 bg: rec.bg,
                 price: rec.price,
-              });
-              const msgText = buildActivationWhatsAppMessage({
-                subscriberName: rec.subscriberName,
-                bg: rec.bg,
-                price: rec.price,
-              });
+                channel: rec.channel,
+                deliveryTechnicianName: rec.deliveryTechnicianName,
+                receiptNumber: rec.receiptNumber,
+                notes: rec.notes,
+              };
+              const waUrl = getActivationWhatsAppUrl(
+                activationSettings.whatsappPhone || '',
+                recMsgData,
+                '964',
+                'auto',
+                activationSettings.whatsappTemplate
+              );
+              const msgText = buildActivationWhatsAppMessage(
+                recMsgData,
+                activationSettings.whatsappTemplate
+              );
               const canEdit = isManager || rec.createdById === currentUser.id;
               return (
                 <tr
@@ -790,16 +821,26 @@ export const ActivationsPage: React.FC<Props> = ({
       {/* Mobile Cards */}
       <div className="md:hidden divide-y divide-slate-100 dark:divide-slate-800">
         {list.map((rec) => {
-          const waUrl = getActivationWhatsAppUrl(activationSettings.whatsappPhone || '', {
+          const recMsgData = {
             subscriberName: rec.subscriberName,
             bg: rec.bg,
             price: rec.price,
-          });
-          const msgText = buildActivationWhatsAppMessage({
-            subscriberName: rec.subscriberName,
-            bg: rec.bg,
-            price: rec.price,
-          });
+            channel: rec.channel,
+            deliveryTechnicianName: rec.deliveryTechnicianName,
+            receiptNumber: rec.receiptNumber,
+            notes: rec.notes,
+          };
+          const waUrl = getActivationWhatsAppUrl(
+            activationSettings.whatsappPhone || '',
+            recMsgData,
+            '964',
+            'auto',
+            activationSettings.whatsappTemplate
+          );
+          const msgText = buildActivationWhatsAppMessage(
+            recMsgData,
+            activationSettings.whatsappTemplate
+          );
           const canEdit = isManager || rec.createdById === currentUser.id;
           return (
             <div key={rec.id} className="p-3.5 space-y-2">
@@ -1192,9 +1233,14 @@ export const ActivationsPage: React.FC<Props> = ({
                         subscriberName: lastActivated.record.subscriberName,
                         bg: lastActivated.record.bg,
                         price: lastActivated.record.price,
+                        channel: lastActivated.record.channel,
+                        deliveryTechnicianName: lastActivated.record.deliveryTechnicianName,
+                        receiptNumber: lastActivated.record.receiptNumber,
+                        notes: lastActivated.record.notes,
                       },
                       '964',
-                      'wa_me'
+                      'wa_me',
+                      activationSettings.whatsappTemplate
                     )}
                     target="_blank"
                     rel="noopener noreferrer"
@@ -1226,9 +1272,14 @@ export const ActivationsPage: React.FC<Props> = ({
                           subscriberName: lastActivated.record.subscriberName,
                           bg: lastActivated.record.bg,
                           price: lastActivated.record.price,
+                          channel: lastActivated.record.channel,
+                          deliveryTechnicianName: lastActivated.record.deliveryTechnicianName,
+                          receiptNumber: lastActivated.record.receiptNumber,
+                          notes: lastActivated.record.notes,
                         },
                         '964',
-                        'app'
+                        'app',
+                        activationSettings.whatsappTemplate
                       )}
                       target="_blank"
                       rel="noopener noreferrer"
