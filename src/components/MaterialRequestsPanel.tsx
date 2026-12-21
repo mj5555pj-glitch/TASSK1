@@ -164,7 +164,7 @@ export const MaterialRequestsPanel: React.FC<Props> = ({
           note: noteByRequestId[req.id] || '',
         });
         showToast(
-          `تمت الموافقة النهائية على "${req.materialName}" وتسجيله في ذمة الفني ${req.technicianName} (${formatIQD(req.disbursementPrice)}).`
+          `تمت الموافقة على "${req.materialName}" وتسجيله في ذمة الفني ${req.technicianName} (حتى لو كان مجانياً) لحين إتمام المهمة وتحديد المصروف وإرجاع الباقي للمخزن.`
         );
       } else {
         if (!onManagerReject) return;
@@ -186,7 +186,10 @@ export const MaterialRequestsPanel: React.FC<Props> = ({
     }
   };
 
-  const getStatusMeta = (status: MaterialRequestStatus) => {
+  const getStatusMeta = (
+    status: MaterialRequestStatus,
+    custodyStatus?: 'in_custody' | 'reconciled'
+  ) => {
     switch (status) {
       case 'pending_supervisor':
         return {
@@ -201,6 +204,20 @@ export const MaterialRequestsPanel: React.FC<Props> = ({
             'text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-500/15 border-indigo-200 dark:border-indigo-500/30',
         };
       case 'approved':
+        if (custodyStatus === 'in_custody') {
+          return {
+            label: 'بذمة الفني (بانتظار جرد المهمة)',
+            className:
+              'text-violet-700 dark:text-violet-300 bg-violet-50 dark:bg-violet-500/15 border-violet-200 dark:border-violet-500/30',
+          };
+        }
+        if (custodyStatus === 'reconciled') {
+          return {
+            label: 'تم الجرد وإرجاع الفائض للمخزن',
+            className:
+              'text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-500/15 border-emerald-200 dark:border-emerald-500/30',
+          };
+        }
         return {
           label: 'تمت الموافقة والتسجيل في ذمة الفني',
           className:
@@ -380,7 +397,7 @@ export const MaterialRequestsPanel: React.FC<Props> = ({
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
           {filteredRequests.map((req) => {
-            const statusMeta = getStatusMeta(req.status);
+            const statusMeta = getStatusMeta(req.status, req.custodyStatus);
             const items = getRequestItems(req);
             const isMultiItem = items.length > 1;
 

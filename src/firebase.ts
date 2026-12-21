@@ -2859,7 +2859,7 @@ export async function approveMaterialRequestByManagerTransaction(params: {
         }
       });
 
-      // Phase 2: Deduct aggregated warehouse stock & update tech inventory once per linked materialId
+      // Phase 2: Deduct aggregated warehouse stock & keep issued items IN technician custody (both paid and free)
       linkedMatIds.forEach((matId) => {
         const matSnap = matSnapById.get(matId);
         const stockSnap = stockSnapById.get(matId);
@@ -2882,8 +2882,8 @@ export async function approveMaterialRequestByManagerTransaction(params: {
               materialName: matData.name,
               unit: matData.unit,
               unitPrice: matData.unitPrice,
+              quantity: Number(((Number(prevStock.quantity) || 0) + needed).toFixed(3)),
               totalReceived: Number(((Number(prevStock.totalReceived) || 0) + needed).toFixed(3)),
-              totalUsed: Number(((Number(prevStock.totalUsed) || 0) + needed).toFixed(3)),
               updatedAt: nowIso,
             });
           } else {
@@ -2895,9 +2895,9 @@ export async function approveMaterialRequestByManagerTransaction(params: {
               materialName: matData.name,
               unit: matData.unit,
               unitPrice: matData.unitPrice,
-              quantity: 0,
+              quantity: Number(needed.toFixed(3)),
               totalReceived: Number(needed.toFixed(3)),
-              totalUsed: Number(needed.toFixed(3)),
+              totalUsed: 0,
               updatedAt: nowIso,
             };
             transaction.set(stockRef, newStock);
@@ -2905,60 +2905,18 @@ export async function approveMaterialRequestByManagerTransaction(params: {
         }
       });
 
-      // Phase 3: Create one MaterialUsageRecord + one MaterialTransferRecord per requested item
-      let totalDebtIncrease = 0;
-      let firstUsageId = '';
+      // Phase 3: Log MaterialTransferRecord (issue_to_tech) — actual consumption & debt happen after task completion
       let firstTransferId = '';
 
       items.forEach((it, idx) => {
         const qty = Number(it.quantity) || 1;
         const itemAmount = Math.max(0, Math.round(Number(it.disbursementPrice) || 0));
-        totalDebtIncrease += itemAmount;
+        const priceLabel = itemAmount > 0 ? `${itemAmount.toLocaleString('en-US')} د.ع` : 'مجاني';
 
-        const hasLinkedMat = !!it.materialId && it.materialId !== 'custom_request';
-        const refUnitPrice =
-          (hasLinkedMat ? refUnitPriceByMatId.get(it.materialId!) : undefined) ??
-          (qty > 0 ? Math.round(itemAmount / qty) : itemAmount);
-
-        const billingType: MaterialBillingType = itemAmount > 0 ? 'paid' : 'free';
-        const saleUnitPrice = itemAmount > 0 && qty > 0 ? Math.round(itemAmount / qty) : 0;
-        const combinedNote = [
-          reqData.note?.trim(),
-          `طلب من المهمة ${reqData.taskNumber} (موافقة مسؤول الصيانات والمدير)`,
-        ]
-          .filter(Boolean)
-          .join(' — ')
-          .slice(0, 300);
-
-        const usageId = `use_${Date.now()}_${idx}_${Math.random().toString(36).substring(2, 6)}`;
         const transferId = `tr_${Date.now()}_${idx}_${Math.random().toString(36).substring(2, 6)}`;
         if (idx === 0) {
-          firstUsageId = usageId;
           firstTransferId = transferId;
         }
-
-        const newUsage: MaterialUsageRecord = {
-          id: usageId,
-          taskId: reqData.taskId,
-          taskNumber: reqData.taskNumber,
-          subscriberName: reqData.subscriberName,
-          technicianId: reqData.technicianId,
-          technicianName: reqData.technicianName,
-          materialId: it.materialId || 'custom_request',
-          materialName: it.materialName,
-          unit: it.unit,
-          quantity: Number(qty.toFixed(3)),
-          referenceUnitPrice: refUnitPrice,
-          billingType,
-          saleUnitPrice,
-          totalAmount: itemAmount,
-          isSettled: billingType === 'free' || itemAmount === 0,
-          settledAt: billingType === 'free' || itemAmount === 0 ? nowIso : null,
-          settledBy: '',
-          note: combinedNote,
-          createdAt: nowIso,
-        };
-        transaction.set(doc(db, MATERIAL_USAGES_COLLECTION, usageId), newUsage);
 
         const transfer: MaterialTransferRecord = {
           id: transferId,
@@ -2970,30 +2928,20 @@ export async function approveMaterialRequestByManagerTransaction(params: {
           unit: it.unit,
           quantity: Number(qty.toFixed(3)),
           performedBy: params.manager.fullName,
-          note: `صرف طلب المهمة ${reqData.taskNumber} بسعر ${itemAmount.toLocaleString('en-US')} د.ع (موافقة مسؤول الصيانات ثم المدير)`.slice(0, 300),
+          note: `تسليم بذمة الفني لطلب المهمة ${reqData.taskNumber} (${priceLabel}) — بانتظار إتمام المهمة وتحديد المصروف والإرجاع`.slice(0, 300),
           createdAt: nowIso,
         };
         transaction.set(doc(db, MATERIAL_TRANSFERS_COLLECTION, transferId), transfer);
       });
 
-      // Record total debt increase once on technician's financial debt balance
-      if (totalDebtIncrease > 0 && userSnap.exists()) {
-        const userData = userSnap.data() as import('./types').User;
-        const currentDebt =
-          typeof userData.materialDebtBalance === 'number' ? userData.materialDebtBalance : 0;
-        transaction.update(userRef, {
-          materialDebtBalance: Math.max(0, Math.round(currentDebt + totalDebtIncrease)),
-        });
-      }
-
-      // Mark request approved and link first generated records
+      // Mark request approved and held in technician custody (free & paid stay in custody until task completion reconciliation)
       transaction.update(reqRef, {
         status: 'approved',
+        custodyStatus: 'in_custody',
         managerReviewedById: params.manager.id.slice(0, 128),
         managerReviewedBy: params.manager.fullName.slice(0, 120),
         managerReviewedAt: nowIso,
         managerNote: cleanNote,
-        usageRecordId: firstUsageId,
         transferRecordId: firstTransferId,
         updatedAt: nowIso,
       });
@@ -3008,6 +2956,376 @@ export async function approveMaterialRequestByManagerTransaction(params: {
       throw error;
     }
     handleFirestoreError(error, OperationType.WRITE, `${MATERIAL_REQUESTS_COLLECTION}/${params.requestId}`);
+    throw error;
+  }
+}
+
+export interface TaskRequestItemUsageInput {
+  requestId: string;
+  itemIndex: number;
+  usedQuantity: number;
+}
+
+export interface TaskExtraStockActionInput {
+  stockId: string;
+  materialId: string;
+  usedQuantity: number;
+  returnQuantity: number;
+  billingType: MaterialBillingType;
+  totalAmountIqd: number;
+}
+
+export interface ReconcileTaskMaterialsResult {
+  usedRecordsCount: number;
+  returnedItemsCount: number;
+  totalReturnedQty: number;
+  addedDebtAmount: number;
+}
+
+export async function reconcileTaskMaterialsTransaction(params: {
+  task: MaintenanceTask;
+  technician: { id: string; fullName: string };
+  requestItemUsages: TaskRequestItemUsageInput[];
+  extraStockActions?: TaskExtraStockActionInput[];
+  note?: string;
+}): Promise<ReconcileTaskMaterialsResult> {
+  const nowIso = new Date().toISOString();
+  const cleanNote = (params.note || '').trim().slice(0, 400);
+  const requestIds = Array.from(new Set(params.requestItemUsages.map((u) => u.requestId).filter(Boolean)));
+  const extraActions = (params.extraStockActions || []).filter(
+    (a) => (Number(a.usedQuantity) || 0) > 0 || (Number(a.returnQuantity) || 0) > 0
+  );
+
+  // Lookup map: `${requestId}::${itemIndex}` -> usedQuantity
+  const usedByReqItem = new Map<string, number>();
+  params.requestItemUsages.forEach((entry) => {
+    const q = Math.max(0, Number(entry.usedQuantity) || 0);
+    usedByReqItem.set(`${entry.requestId}::${entry.itemIndex}`, Number(q.toFixed(3)));
+  });
+
+  try {
+    return await runTransaction(db, async (transaction) => {
+      // Phase 1: Read user, all relevant material requests
+      const userRef = doc(db, USERS_COLLECTION, params.technician.id);
+      const reqRefs = requestIds.map((id) => doc(db, MATERIAL_REQUESTS_COLLECTION, id));
+      const [userSnap, reqSnaps] = await Promise.all([
+        transaction.get(userRef),
+        Promise.all(reqRefs.map((r) => transaction.get(r))),
+      ]);
+
+      // Collect all linked warehouse material IDs across requests + extra stock actions
+      const linkedMatIds = new Set<string>();
+      const validReqDocs: Array<{ ref: (typeof reqRefs)[number]; data: WarehouseMaterialRequest }> = [];
+
+      reqSnaps.forEach((snap, idx) => {
+        if (!snap.exists()) return;
+        const data = snap.data() as WarehouseMaterialRequest;
+        if (data.status !== 'approved' || data.custodyStatus !== 'in_custody') return;
+        validReqDocs.push({ ref: reqRefs[idx], data });
+        getRequestItems(data).forEach((it) => {
+          if (it.materialId && it.materialId !== 'custom_request') {
+            linkedMatIds.add(it.materialId);
+          }
+        });
+      });
+
+      extraActions.forEach((act) => {
+        if (act.materialId && act.materialId !== 'custom_request') {
+          linkedMatIds.add(act.materialId);
+        }
+      });
+
+      const matIdList = Array.from(linkedMatIds);
+      const [matSnapsList, stockSnapsList] = await Promise.all([
+        Promise.all(matIdList.map((matId) => transaction.get(doc(db, MATERIALS_COLLECTION, matId)))),
+        Promise.all(
+          matIdList.map((matId) =>
+            transaction.get(doc(db, TECH_INVENTORY_COLLECTION, `${params.technician.id}_${matId}`))
+          )
+        ),
+      ]);
+
+      const matSnapById = new Map<string, (typeof matSnapsList)[number]>();
+      const stockSnapById = new Map<string, (typeof stockSnapsList)[number]>();
+      matIdList.forEach((matId, idx) => {
+        matSnapById.set(matId, matSnapsList[idx]);
+        stockSnapById.set(matId, stockSnapsList[idx]);
+      });
+
+      // Phase 2: Compute inventory deltas and prepare usage/transfer docs
+      const stockDeltaByMatId = new Map<
+        string,
+        { custodySub: number; usedAdd: number; receivedSub: number; warehouseAdd: number }
+      >();
+      const ensureDelta = (matId: string) => {
+        let d = stockDeltaByMatId.get(matId);
+        if (!d) {
+          d = { custodySub: 0, usedAdd: 0, receivedSub: 0, warehouseAdd: 0 };
+          stockDeltaByMatId.set(matId, d);
+        }
+        return d;
+      };
+
+      let usedRecordsCount = 0;
+      let returnedItemsCount = 0;
+      let totalReturnedQty = 0;
+      let addedDebtAmount = 0;
+
+      const usagesToCreate: MaterialUsageRecord[] = [];
+      const transfersToCreate: MaterialTransferRecord[] = [];
+      const firstUsageIdByReqId = new Map<string, string>();
+
+      validReqDocs.forEach(({ data: reqData }) => {
+        const items = getRequestItems(reqData);
+        items.forEach((it, idx) => {
+          const issuedQty = Math.max(0, Number(it.quantity) || 0);
+          const rawUsed = usedByReqItem.get(`${reqData.id}::${idx}`);
+          const usedQty = Number(
+            Math.max(0, Math.min(issuedQty, rawUsed === undefined ? issuedQty : rawUsed)).toFixed(3)
+          );
+          const returnedQty = Number(Math.max(0, issuedQty - usedQty).toFixed(3));
+          const origPrice = Math.max(0, Math.round(Number(it.disbursementPrice) || 0));
+          const usedAmount =
+            issuedQty > 0 && origPrice > 0
+              ? usedQty >= issuedQty - 0.0005
+                ? origPrice
+                : Math.min(origPrice, Math.round((origPrice * usedQty) / issuedQty))
+              : 0;
+          const billingType: MaterialBillingType = origPrice > 0 ? 'paid' : 'free';
+          const hasLinkedMat = !!it.materialId && it.materialId !== 'custom_request';
+
+          if (hasLinkedMat) {
+            const d = ensureDelta(it.materialId!);
+            d.custodySub = Number((d.custodySub + issuedQty).toFixed(3));
+            d.usedAdd = Number((d.usedAdd + usedQty).toFixed(3));
+            d.receivedSub = Number((d.receivedSub + returnedQty).toFixed(3));
+            d.warehouseAdd = Number((d.warehouseAdd + returnedQty).toFixed(3));
+          }
+
+          if (usedQty > 0) {
+            const matSnap = hasLinkedMat ? matSnapById.get(it.materialId!) : undefined;
+            const refUnitPrice =
+              matSnap && matSnap.exists()
+                ? Number((matSnap.data() as MaterialItem).unitPrice) || 0
+                : origPrice > 0 && issuedQty > 0
+                  ? Math.round(origPrice / issuedQty)
+                  : 0;
+            const saleUnitPrice =
+              billingType === 'paid' && usedQty > 0 ? Math.round(usedAmount / usedQty) : 0;
+
+            const usageId = `use_${Date.now()}_${idx}_${Math.random().toString(36).substring(2, 6)}`;
+            if (!firstUsageIdByReqId.has(reqData.id)) {
+              firstUsageIdByReqId.set(reqData.id, usageId);
+            }
+
+            const noteParts = [
+              cleanNote || reqData.note?.trim(),
+              `صرف فعلي للمهمة ${params.task.taskNumber}`,
+              returnedQty > 0 ? `أُرجِع للمخزن ${returnedQty} ${it.unit}` : '',
+            ]
+              .filter(Boolean)
+              .join(' — ')
+              .slice(0, 300);
+
+            usagesToCreate.push({
+              id: usageId,
+              taskId: params.task.id,
+              taskNumber: params.task.taskNumber,
+              subscriberName: params.task.subscriberName,
+              technicianId: params.technician.id,
+              technicianName: params.technician.fullName,
+              materialId: it.materialId || 'custom_request',
+              materialName: it.materialName,
+              unit: it.unit,
+              quantity: usedQty,
+              referenceUnitPrice: refUnitPrice,
+              billingType,
+              saleUnitPrice,
+              totalAmount: usedAmount,
+              isSettled: billingType === 'free' || usedAmount === 0,
+              settledAt: billingType === 'free' || usedAmount === 0 ? nowIso : null,
+              settledBy: billingType === 'free' || usedAmount === 0 ? params.technician.fullName : '',
+              ...(returnedQty > 0 ? { returnedQuantity: returnedQty } : {}),
+              note: noteParts,
+              createdAt: nowIso,
+            });
+            usedRecordsCount += 1;
+            if (billingType === 'paid' && usedAmount > 0) {
+              addedDebtAmount += usedAmount;
+            }
+          }
+
+          if (returnedQty > 0) {
+            returnedItemsCount += 1;
+            totalReturnedQty = Number((totalReturnedQty + returnedQty).toFixed(3));
+            const transferId = `tr_${Date.now()}_r${idx}_${Math.random().toString(36).substring(2, 6)}`;
+            transfersToCreate.push({
+              id: transferId,
+              type: 'return_to_warehouse',
+              technicianId: params.technician.id,
+              technicianName: params.technician.fullName,
+              materialId: it.materialId || 'custom_request',
+              materialName: it.materialName,
+              unit: it.unit,
+              quantity: returnedQty,
+              performedBy: params.technician.fullName,
+              note: `إرجاع فائض للمخزن بعد إتمام المهمة ${params.task.taskNumber}${cleanNote ? ` — ${cleanNote}` : ''}`.slice(0, 300),
+              createdAt: nowIso,
+            });
+          }
+        });
+      });
+
+      // Validate and process extra custody stock actions (items issued directly from warehouse earlier)
+      extraActions.forEach((act, idx) => {
+        const stockSnap = stockSnapById.get(act.materialId);
+        if (!stockSnap || !stockSnap.exists()) return;
+        const stockData = stockSnap.data() as TechnicianMaterialStock;
+        const prevDelta = ensureDelta(act.materialId);
+        const remainingAvailable = Math.max(0, (Number(stockData.quantity) || 0) - prevDelta.custodySub);
+
+        const usedQty = Number(Math.max(0, Number(act.usedQuantity) || 0).toFixed(3));
+        const retQty = Number(Math.max(0, Number(act.returnQuantity) || 0).toFixed(3));
+        if (usedQty + retQty > remainingAvailable + 0.0005) {
+          throw new Error(
+            `المجموع (${usedQty + retQty}) للمادة "${stockData.materialName}" يتجاوز المتبقي بعهدتك (${remainingAvailable}).`
+          );
+        }
+
+        prevDelta.custodySub = Number((prevDelta.custodySub + usedQty + retQty).toFixed(3));
+        prevDelta.usedAdd = Number((prevDelta.usedAdd + usedQty).toFixed(3));
+        prevDelta.receivedSub = Number((prevDelta.receivedSub + retQty).toFixed(3));
+        prevDelta.warehouseAdd = Number((prevDelta.warehouseAdd + retQty).toFixed(3));
+
+        if (usedQty > 0) {
+          const isPaid = act.billingType === 'paid';
+          const amount = isPaid ? Math.max(0, Math.round(Number(act.totalAmountIqd) || 0)) : 0;
+          if (isPaid && amount <= 0) {
+            throw new Error(`يرجى إدخال مبلغ الصرف للمادة "${stockData.materialName}" أو اختيار «مجاني».`);
+          }
+          const usageId = `use_${Date.now()}_ex${idx}_${Math.random().toString(36).substring(2, 6)}`;
+          usagesToCreate.push({
+            id: usageId,
+            taskId: params.task.id,
+            taskNumber: params.task.taskNumber,
+            subscriberName: params.task.subscriberName,
+            technicianId: params.technician.id,
+            technicianName: params.technician.fullName,
+            materialId: stockData.materialId,
+            materialName: stockData.materialName,
+            unit: stockData.unit,
+            quantity: usedQty,
+            referenceUnitPrice: Number(stockData.unitPrice) || 0,
+            billingType: isPaid ? 'paid' : 'free',
+            saleUnitPrice: isPaid && usedQty > 0 ? Math.round(amount / usedQty) : 0,
+            totalAmount: amount,
+            isSettled: !isPaid || amount === 0,
+            settledAt: !isPaid || amount === 0 ? nowIso : null,
+            settledBy: !isPaid || amount === 0 ? params.technician.fullName : '',
+            ...(retQty > 0 ? { returnedQuantity: retQty } : {}),
+            note: [cleanNote, `صرف من العهدة بعد إتمام المهمة ${params.task.taskNumber}`]
+              .filter(Boolean)
+              .join(' — ')
+              .slice(0, 300),
+            createdAt: nowIso,
+          });
+          usedRecordsCount += 1;
+          if (isPaid && amount > 0) {
+            addedDebtAmount += amount;
+          }
+        }
+
+        if (retQty > 0) {
+          returnedItemsCount += 1;
+          totalReturnedQty = Number((totalReturnedQty + retQty).toFixed(3));
+          const transferId = `tr_${Date.now()}_exr${idx}_${Math.random().toString(36).substring(2, 6)}`;
+          transfersToCreate.push({
+            id: transferId,
+            type: 'return_to_warehouse',
+            technicianId: params.technician.id,
+            technicianName: params.technician.fullName,
+            materialId: stockData.materialId,
+            materialName: stockData.materialName,
+            unit: stockData.unit,
+            quantity: retQty,
+            performedBy: params.technician.fullName,
+            note: `إرجاع فائض من العهدة للمخزن بعد إتمام المهمة ${params.task.taskNumber}`.slice(0, 300),
+            createdAt: nowIso,
+          });
+        }
+      });
+
+      // Phase 3: Apply all writes atomically
+      stockDeltaByMatId.forEach((delta, matId) => {
+        const stockSnap = stockSnapById.get(matId);
+        if (stockSnap && stockSnap.exists()) {
+          const prevStock = stockSnap.data() as TechnicianMaterialStock;
+          transaction.update(stockSnap.ref, {
+            quantity: Number(Math.max(0, (Number(prevStock.quantity) || 0) - delta.custodySub).toFixed(3)),
+            totalUsed: Number(((Number(prevStock.totalUsed) || 0) + delta.usedAdd).toFixed(3)),
+            totalReceived: Number(
+              Math.max(0, (Number(prevStock.totalReceived) || 0) - delta.receivedSub).toFixed(3)
+            ),
+            updatedAt: nowIso,
+          });
+        }
+
+        if (delta.warehouseAdd > 0) {
+          const matSnap = matSnapById.get(matId);
+          if (matSnap && matSnap.exists()) {
+            const matData = matSnap.data() as MaterialItem;
+            transaction.update(matSnap.ref, {
+              stockQuantity: Number(((Number(matData.stockQuantity) || 0) + delta.warehouseAdd).toFixed(3)),
+              updatedAt: nowIso,
+            });
+          }
+        }
+      });
+
+      usagesToCreate.forEach((usage) => {
+        transaction.set(doc(db, MATERIAL_USAGES_COLLECTION, usage.id), usage);
+      });
+
+      transfersToCreate.forEach((transfer) => {
+        transaction.set(doc(db, MATERIAL_TRANSFERS_COLLECTION, transfer.id), transfer);
+      });
+
+      if (addedDebtAmount > 0 && userSnap.exists()) {
+        const userData = userSnap.data() as import('./types').User;
+        const currentDebt =
+          typeof userData.materialDebtBalance === 'number' ? userData.materialDebtBalance : 0;
+        transaction.update(userRef, {
+          materialDebtBalance: Math.max(0, Math.round(currentDebt + addedDebtAmount)),
+        });
+      }
+
+      validReqDocs.forEach(({ ref, data }) => {
+        const firstUsageId = firstUsageIdByReqId.get(data.id);
+        transaction.update(ref, {
+          custodyStatus: 'reconciled',
+          custodyReconciledAt: nowIso,
+          custodyReconciledBy: params.technician.fullName.slice(0, 120),
+          custodyReconciledNote: cleanNote,
+          ...(firstUsageId ? { usageRecordId: firstUsageId } : {}),
+          updatedAt: nowIso,
+        });
+      });
+
+      return {
+        usedRecordsCount,
+        returnedItemsCount,
+        totalReturnedQty,
+        addedDebtAmount,
+      };
+    });
+  } catch (error) {
+    if (error instanceof Error && (
+      error.message.includes('يتجاوز المتبقي') ||
+      error.message.includes('مبلغ الصرف')
+    )) {
+      throw error;
+    }
+    handleFirestoreError(error, OperationType.WRITE, `${MATERIAL_REQUESTS_COLLECTION}/reconcile`);
     throw error;
   }
 }

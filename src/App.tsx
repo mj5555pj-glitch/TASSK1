@@ -90,6 +90,10 @@ import {
   reviewMaterialRequestBySupervisorInFirebase,
   approveMaterialRequestByManagerTransaction,
   rejectMaterialRequestByManagerInFirebase,
+  reconcileTaskMaterialsTransaction,
+  TaskRequestItemUsageInput,
+  TaskExtraStockActionInput,
+  ReconcileTaskMaterialsResult,
   subscribeToQuizAttempts,
   saveQuizAttemptToFirebase,
   deleteQuizAttemptFromFirebase,
@@ -1704,6 +1708,25 @@ export default function App() {
     playSuccessSound();
   };
 
+  const handleReconcileTaskMaterials = async (params: {
+    task: MaintenanceTask;
+    requestItemUsages: TaskRequestItemUsageInput[];
+    extraStockActions?: TaskExtraStockActionInput[];
+    note?: string;
+  }): Promise<ReconcileTaskMaterialsResult> => {
+    const active = currentUserRef.current || currentUser;
+    if (!active) throw new Error('يرجى تسجيل الدخول أولاً.');
+    const result = await reconcileTaskMaterialsTransaction({
+      ...params,
+      technician: {
+        id: active.id,
+        fullName: active.fullName,
+      },
+    });
+    playSuccessSound();
+    return result;
+  };
+
   const handleManagerRejectMaterialRequest = async (params: {
     requestId: string;
     note?: string;
@@ -1945,6 +1968,7 @@ export default function App() {
             onCompleteTask={handleCompleteTask}
             onConsumeMaterialOnTask={handleConsumeMaterialOnTask}
             onCreateMaterialRequest={handleCreateMaterialRequest}
+            onReconcileTaskMaterials={handleReconcileTaskMaterials}
             onRefreshLocation={handleRefreshTechnicianLocation}
             quizAttempts={quizAttempts}
             onSubmitQuizAttempt={handleSubmitQuizAttempt}

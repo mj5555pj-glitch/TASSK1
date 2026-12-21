@@ -41,6 +41,10 @@ import { evaluateSingleTechnician } from '../utils/evaluation';
 import { TechnicianOwnEvaluationCard } from './TechnicianEvaluationSection';
 import { TechnicianQuizPage } from './TechnicianQuizPage';
 import { MaterialRequestFormCard } from './MaterialRequestFormCard';
+import {
+  TaskMaterialsReconciliationModal,
+  ReconcileTaskMaterialsPayload,
+} from './TaskMaterialsReconciliationModal';
 import { WhatsAppPreviewModal } from './WhatsAppPreviewModal';
 import { 
   Phone, 
@@ -108,6 +112,7 @@ interface Props {
     items: MaterialRequestItem[];
     note?: string;
   }) => Promise<void>;
+  onReconcileTaskMaterials?: (params: ReconcileTaskMaterialsPayload) => Promise<unknown>;
   onRefreshLocation?: () => Promise<void>;
   quizAttempts?: QuizAttempt[];
   onSubmitQuizAttempt?: (payload: {
@@ -148,6 +153,7 @@ export const TechnicianView: React.FC<Props> = ({
   onCompleteTask,
   onConsumeMaterialOnTask,
   onCreateMaterialRequest,
+  onReconcileTaskMaterials,
   onRefreshLocation,
   quizAttempts = [],
   onSubmitQuizAttempt,
@@ -187,6 +193,7 @@ export const TechnicianView: React.FC<Props> = ({
   const [consumeError, setConsumeError] = useState<string | null>(null);
   const [requestingTaskId, setRequestingTaskId] = useState<string | null>(null);
   const [reqSuccessMsg, setReqSuccessMsg] = useState<string | null>(null);
+  const [reconcilingTask, setReconcilingTask] = useState<MaintenanceTask | null>(null);
   const [currentTime, setCurrentTime] = useState(Date.now());
   const [actionLoading, setActionLoading] = useState(false);
   const [refreshingLocation, setRefreshingLocation] = useState(false);
@@ -307,6 +314,18 @@ export const TechnicianView: React.FC<Props> = ({
       await onCompleteTask(task, completionNotes);
       setCompletingTaskId(null);
       setCompletionNotes('');
+      const taskPendingCustodyReqs = materialRequests.filter(
+        (r) =>
+          r.taskId === task.id &&
+          r.status === 'approved' &&
+          r.custodyStatus === 'in_custody'
+      );
+      if (
+        onReconcileTaskMaterials &&
+        (taskPendingCustodyReqs.length > 0 || availableStocks.length > 0)
+      ) {
+        setReconcilingTask(task);
+      }
     } catch (err) {
       console.warn('Task completion blocked or failed:', err);
     } finally {
@@ -441,7 +460,10 @@ export const TechnicianView: React.FC<Props> = ({
     (r) => r.status === 'pending_supervisor' || r.status === 'pending_manager'
   ).length;
 
-  const getMaterialRequestStatusInfo = (status: MaterialRequestStatus) => {
+  const getMaterialRequestStatusInfo = (
+    status: MaterialRequestStatus,
+    custodyStatus?: 'in_custody' | 'reconciled'
+  ) => {
     switch (status) {
       case 'pending_supervisor':
         return {
@@ -454,6 +476,18 @@ export const TechnicianView: React.FC<Props> = ({
           badgeClass: 'bg-indigo-100 dark:bg-indigo-500/20 text-indigo-800 dark:text-indigo-300',
         };
       case 'approved':
+        if (custodyStatus === 'in_custody') {
+          return {
+            label: 'بذمتك (بانتظار جرد المهمة)',
+            badgeClass: 'bg-violet-100 dark:bg-violet-500/20 text-violet-800 dark:text-violet-300',
+          };
+        }
+        if (custodyStatus === 'reconciled') {
+          return {
+            label: 'تم الجرد وإرجاع الفائض',
+            badgeClass: 'bg-emerald-100 dark:bg-emerald-500/20 text-emerald-800 dark:text-emerald-300',
+          };
+        }
         return {
           label: 'تمت الموافقة (سُجل بذمتك)',
           badgeClass: 'bg-emerald-100 dark:bg-emerald-500/20 text-emerald-800 dark:text-emerald-300',
@@ -1149,8 +1183,12 @@ export const TechnicianView: React.FC<Props> = ({
                     </div>
                     <div className="space-y-1.5 max-h-52 overflow-y-auto">
                       {myMaterialRequests.slice(0, 20).map((req) => {
-                        const stInfo = getMaterialRequestStatusInfo(req.status);
+                        const stInfo = getMaterialRequestStatusInfo(req.status, req.custodyStatus);
                         const reqItems = getRequestItems(req);
+                        const linkedCompletedTask =
+                          req.status === 'approved' && req.custodyStatus === 'in_custody'
+                            ? completedTasks.find((t) => t.id === req.taskId)
+                            : undefined;
                         return (
                           <div
                             key={req.id}
@@ -1186,6 +1224,18 @@ export const TechnicianView: React.FC<Props> = ({
                                     {it.materialName} × {formatQuantity(it.quantity)} {it.unit}
                                   </span>
                                 ))}
+                              </div>
+                            )}
+                            {linkedCompletedTask && onReconcileTaskMaterials && (
+                              <div className="pt-1.5 flex justify-end">
+                                <button
+                                  type="button"
+                                  onClick={() => setReconcilingTask(linkedCompletedTask)}
+                                  className="px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-[11px] font-bold flex items-center gap-1 transition-colors cursor-pointer"
+                                >
+                                  <RotateCcw className="w-3 h-3" />
+                                  <span>تحديد المصروف وإرجاع الفائض للمخزن</span>
+                                </button>
                               </div>
                             )}
                           </div>
@@ -2063,7 +2113,7 @@ export const TechnicianView: React.FC<Props> = ({
                         </span>
                         <div className="space-y-1">
                           {taskReqs.map((req) => {
-                            const stInfo = getMaterialRequestStatusInfo(req.status);
+                            const stInfo = getMaterialRequestStatusInfo(req.status, req.custodyStatus);
                             const reqItems = getRequestItems(req);
                             return (
                               <div
@@ -2678,17 +2728,45 @@ export const TechnicianView: React.FC<Props> = ({
                     </div>
                   )}
 
-                  {isCompleted && (
-                    <div className="flex items-center justify-between text-xs text-emerald-700 dark:text-emerald-400 font-semibold bg-emerald-50 dark:bg-emerald-500/10 p-2.5 rounded-xl border border-emerald-200 dark:border-emerald-500/20">
-                      <span className="flex items-center gap-1.5">
-                        <CheckCircle2 className="w-4 h-4" />
-                        <span>تمت المهمة وتوثيق الوقت</span>
-                      </span>
-                      <span className="text-slate-600 dark:text-slate-300 text-[11px] font-normal">
-                        الوقت المستغرق: {task.durationFormatted}
-                      </span>
-                    </div>
-                  )}
+                  {isCompleted && (() => {
+                    const pendingCustodyReqs = materialRequests.filter(
+                      (r) =>
+                        r.taskId === task.id &&
+                        r.status === 'approved' &&
+                        r.custodyStatus === 'in_custody'
+                    );
+                    return (
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between text-xs text-emerald-700 dark:text-emerald-400 font-semibold bg-emerald-50 dark:bg-emerald-500/10 p-2.5 rounded-xl border border-emerald-200 dark:border-emerald-500/20">
+                          <span className="flex items-center gap-1.5">
+                            <CheckCircle2 className="w-4 h-4" />
+                            <span>تمت المهمة وتوثيق الوقت</span>
+                          </span>
+                          <span className="text-slate-600 dark:text-slate-300 text-[11px] font-normal">
+                            الوقت المستغرق: {task.durationFormatted}
+                          </span>
+                        </div>
+                        {pendingCustodyReqs.length > 0 && onReconcileTaskMaterials && (
+                          <div className="p-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-500/40 flex flex-wrap items-center justify-between gap-2 text-xs">
+                            <span className="font-bold text-amber-900 dark:text-amber-200 flex items-center gap-1.5">
+                              <AlertCircle className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                              <span>
+                                لديك {pendingCustodyReqs.length} طلب مواد بذمتك بانتظار تحديد المصروف وإرجاع الفائض للمخزن
+                              </span>
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setReconcilingTask(task)}
+                              className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
+                            >
+                              <RotateCcw className="w-3.5 h-3.5" />
+                              <span>تحديد المصروف وإرجاع للمخزن</span>
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
                 </div>
               </div>
             );
@@ -2703,6 +2781,28 @@ export const TechnicianView: React.FC<Props> = ({
           technicianName={technician.fullName}
           customTemplate={whatsappTemplate}
           onClose={() => setSelectedTaskForWhatsApp(null)}
+        />
+      )}
+
+      {/* Post-task material custody reconciliation modal */}
+      {reconcilingTask && onReconcileTaskMaterials && (
+        <TaskMaterialsReconciliationModal
+          task={reconcilingTask}
+          pendingRequests={materialRequests.filter(
+            (r) =>
+              r.taskId === reconcilingTask.id &&
+              r.status === 'approved' &&
+              r.custodyStatus === 'in_custody'
+          )}
+          availableStocks={availableStocks}
+          onConfirm={async (payload) => {
+            await onReconcileTaskMaterials(payload);
+            setReqSuccessMsg(
+              `تم جرد مواد المهمة ${reconcilingTask.taskNumber} وتسجيل المصروف وإرجاع المتبقي إلى المخزن بنجاح.`
+            );
+            setReconcilingTask(null);
+          }}
+          onClose={() => setReconcilingTask(null)}
         />
       )}
     </div>

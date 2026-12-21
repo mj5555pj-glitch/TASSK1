@@ -313,6 +313,10 @@ export interface WarehouseMaterialRequest {
   managerNote?: string;
   usageRecordId?: string;
   transferRecordId?: string;
+  custodyStatus?: 'in_custody' | 'reconciled';
+  custodyReconciledAt?: string | null;
+  custodyReconciledBy?: string;
+  custodyReconciledNote?: string;
 }
 
 export type QuizTopicId =

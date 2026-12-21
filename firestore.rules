@@ -61,7 +61,8 @@ service cloud.firestore {
           'status', 'createdAt', 'updatedAt',
           'supervisorReviewedById', 'supervisorReviewedBy', 'supervisorReviewedAt', 'supervisorNote',
           'managerReviewedById', 'managerReviewedBy', 'managerReviewedAt', 'managerNote',
-          'usageRecordId', 'transferRecordId'
+          'usageRecordId', 'transferRecordId',
+          'custodyStatus', 'custodyReconciledAt', 'custodyReconciledBy', 'custodyReconciledNote'
         ])
         && data.id is string && data.id.size() <= 128
         && data.taskId is string && data.taskId.size() <= 128
@@ -88,7 +89,11 @@ service cloud.firestore {
         && (!('managerReviewedAt' in data) || data.managerReviewedAt == null || (data.managerReviewedAt is string && data.managerReviewedAt.size() <= 50))
         && (!('managerNote' in data) || (data.managerNote is string && data.managerNote.size() <= 400))
         && (!('usageRecordId' in data) || (data.usageRecordId is string && data.usageRecordId.size() <= 128))
-        && (!('transferRecordId' in data) || (data.transferRecordId is string && data.transferRecordId.size() <= 128));
+        && (!('transferRecordId' in data) || (data.transferRecordId is string && data.transferRecordId.size() <= 128))
+        && (!('custodyStatus' in data) || data.custodyStatus in ['in_custody', 'reconciled'])
+        && (!('custodyReconciledAt' in data) || data.custodyReconciledAt == null || (data.custodyReconciledAt is string && data.custodyReconciledAt.size() <= 50))
+        && (!('custodyReconciledBy' in data) || (data.custodyReconciledBy is string && data.custodyReconciledBy.size() <= 120))
+        && (!('custodyReconciledNote' in data) || (data.custodyReconciledNote is string && data.custodyReconciledNote.size() <= 400));
     }
 
     // Technician warehouse material requests (two-stage approval: supervisor -> manager)
@@ -103,7 +108,14 @@ service cloud.firestore {
         && request.resource.data.taskId == resource.data.taskId
         && request.resource.data.technicianId == resource.data.technicianId
         && request.resource.data.createdAt == resource.data.createdAt
-        && resource.data.status in ['pending_supervisor', 'pending_manager'];
+        && (
+          resource.data.status in ['pending_supervisor', 'pending_manager']
+          || (
+            resource.data.status == 'approved'
+            && request.resource.data.status == 'approved'
+            && request.resource.data.custodyStatus == 'reconciled'
+          )
+        );
       allow delete: if isValidRequestId(requestId);
     }
 
