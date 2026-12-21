@@ -42,13 +42,14 @@ import {
   ChevronLeft,
   Download,
   Search,
-  Trash2,
+  Pencil,
   Copy,
   Check,
   ExternalLink,
   Wallet,
   Send,
   UserCheck,
+  Lock,
   X,
 } from 'lucide-react';
 
@@ -70,7 +71,17 @@ interface Props {
     dateKey: string;
     markWhatsAppSent?: boolean;
   }) => Promise<ActivationRecord>;
-  onDeleteActivation: (id: string) => Promise<void>;
+  onUpdateActivation: (params: {
+    existing: ActivationRecord;
+    subscriberName: string;
+    bg: string;
+    price: number;
+    channel: ActivationChannel;
+    receiptNumber?: string;
+    deliveryTechnicianId?: string;
+    deliveryTechnicianName?: string;
+    notes?: string;
+  }) => Promise<void>;
   onMarkWhatsAppSent: (id: string) => Promise<void>;
   onCollectOutletToTechnician: (params: {
     activationIds: string[];
@@ -96,7 +107,7 @@ export const ActivationsPage: React.FC<Props> = ({
   outletSettlements,
   activationSettings,
   onAddActivation,
-  onDeleteActivation,
+  onUpdateActivation,
   onMarkWhatsAppSent,
   onCollectOutletToTechnician,
   onSettleTechnicianOutletDebt,
@@ -135,8 +146,16 @@ export const ActivationsPage: React.FC<Props> = ({
   const [selectedDateKey, setSelectedDateKey] = useState<string>(todayKey);
   const [channelFilter, setChannelFilter] = useState<'all' | ActivationChannel>('all');
   const [searchQuery, setSearchQuery] = useState('');
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
-  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [editingRecord, setEditingRecord] = useState<ActivationRecord | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editBg, setEditBg] = useState('');
+  const [editPrice, setEditPrice] = useState('');
+  const [editChannel, setEditChannel] = useState<ActivationChannel>('الشوب');
+  const [editDeliveryTechId, setEditDeliveryTechId] = useState('');
+  const [editReceiptNumber, setEditReceiptNumber] = useState('');
+  const [editNotes, setEditNotes] = useState('');
+  const [editError, setEditError] = useState<string | null>(null);
+  const [savingEdit, setSavingEdit] = useState(false);
 
   const normalizedTargetPhone = normalizePhoneForWhatsApp(
     activationSettings.whatsappPhone || '',
@@ -399,9 +418,16 @@ export const ActivationsPage: React.FC<Props> = ({
       totalAmount += amt;
 
       if (r.channel === 'دلفري') {
-        collectedCount += 1;
-        collectedAmount += amt;
-        deliveryAmount += amt;
+        const deliveryStatus = getEffectiveOutletStatus(r);
+        if (deliveryStatus === 'settled') {
+          collectedCount += 1;
+          collectedAmount += amt;
+          deliveryAmount += amt;
+        } else {
+          uncollectedCount += 1;
+          uncollectedAmount += amt;
+          withTechniciansAmount += amt;
+        }
         return;
       }
 
@@ -475,18 +501,109 @@ export const ActivationsPage: React.FC<Props> = ({
     exportActivationsToExcel(filteredRecords, sheetTitle, fileName);
   };
 
-  const handleConfirmDelete = async (id: string) => {
-    try {
-      setDeletingId(id);
-      await onDeleteActivation(id);
-      setConfirmDeleteId(null);
-      if (lastActivated?.record.id === id) {
-        setLastActivated(null);
+  const openEditModal = (rec: ActivationRecord) => {
+    setEditingRecord(rec);
+    setEditName(rec.subscriberName);
+    setEditBg(rec.bg);
+    setEditPrice(String(rec.price));
+    setEditChannel(rec.channel);
+    setEditDeliveryTechId(rec.deliveryTechnicianId || rec.outletCollectorTechId || '');
+    setEditReceiptNumber(rec.receiptNumber || '');
+    setEditNotes(rec.notes || '');
+    setEditError(null);
+  };
+
+  const closeEditModal = () => {
+    if (savingEdit) return;
+    setEditingRecord(null);
+    setEditError(null);
+  };
+
+  const handleSaveEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingRecord) return;
+    setEditError(null);
+
+    const isSettled = editingRecord.outletCollectionStatus === 'settled';
+    const cleanName = editName.trim();
+    const cleanBg = editBg.trim();
+    const numericPrice = Number(editPrice);
+
+    if (!cleanName) {
+      setEditError('يرجى إدخال اسم المشترك.');
+      return;
+    }
+    if (!cleanBg) {
+      setEditError('يرجى إدخال BG الخاص بالمشترك.');
+      return;
+    }
+    if (!isSettled && (!Number.isFinite(numericPrice) || numericPrice <= 0)) {
+      setEditError('يرجى تحديد سعر صحيح للتفعيل.');
+      return;
+    }
+
+    let selectedTech: User | undefined;
+    if (!isSettled && editChannel === 'دلفري') {
+      selectedTech = technicians.find((t) => t.id === editDeliveryTechId);
+      if (!selectedTech) {
+        setEditError('عند اختيار الدلفري يجب تحديد الفني المستلم للمبلغ.');
+        return;
       }
+    }
+
+    try {
+      setSavingEdit(true);
+      await onUpdateActivation({
+        existing: editingRecord,
+        subscriberName: cleanName,
+        bg: cleanBg,
+        price: isSettled ? editingRecord.price : numericPrice,
+        channel: isSettled ? editingRecord.channel : editChannel,
+        receiptNumber: editReceiptNumber.trim() || undefined,
+        deliveryTechnicianId: selectedTech?.id,
+        deliveryTechnicianName: selectedTech?.fullName,
+        notes: editNotes.trim() || undefined,
+      });
+
+      if (lastActivated?.record.id === editingRecord.id) {
+        const updatedPrice = isSettled ? editingRecord.price : numericPrice;
+        const msgText = buildActivationWhatsAppMessage({
+          subscriberName: cleanName,
+          bg: cleanBg,
+          price: updatedPrice,
+        });
+        const waUrl = getActivationWhatsAppUrl(activationSettings.whatsappPhone || '', {
+          subscriberName: cleanName,
+          bg: cleanBg,
+          price: updatedPrice,
+        });
+        setLastActivated({
+          record: {
+            ...lastActivated.record,
+            subscriberName: cleanName,
+            bg: cleanBg,
+            price: updatedPrice,
+            channel: isSettled ? editingRecord.channel : editChannel,
+            receiptNumber: editReceiptNumber.trim() || undefined,
+            notes: editNotes.trim() || undefined,
+            ...(selectedTech
+              ? {
+                  deliveryTechnicianId: selectedTech.id,
+                  deliveryTechnicianName: selectedTech.fullName,
+                }
+              : {}),
+          },
+          whatsappUrl: waUrl,
+          messageText: msgText,
+        });
+      }
+
+      setEditingRecord(null);
     } catch (err) {
-      console.error('Failed to delete activation:', err);
+      console.error('Failed to update activation:', err);
+      setEditError(err instanceof Error ? err.message : 'تعذر تعديل السجل، يرجى المحاولة مرة أخرى.');
     } finally {
-      setDeletingId(null);
+      setSavingEdit(false);
     }
   };
 
@@ -520,7 +637,7 @@ export const ActivationsPage: React.FC<Props> = ({
                 bg: rec.bg,
                 price: rec.price,
               });
-              const canDelete = isManager || rec.createdById === currentUser.id;
+              const canEdit = isManager || rec.createdById === currentUser.id;
               return (
                 <tr
                   key={rec.id}
@@ -557,10 +674,24 @@ export const ActivationsPage: React.FC<Props> = ({
                   </td>
                   <td className="py-2.5 px-3 text-slate-700 dark:text-slate-300 whitespace-nowrap">
                     {rec.channel === 'دلفري' ? (
-                      <span className="inline-flex items-center gap-1 font-bold text-amber-800 dark:text-amber-300">
-                        <UserCheck className="w-3.5 h-3.5 shrink-0" />
-                        <span>{rec.deliveryTechnicianName || '—'}</span>
-                      </span>
+                      getEffectiveOutletStatus(rec) === 'settled' ? (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-bold bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-500/30">
+                          <CheckCircle2 className="w-3 h-3 shrink-0" />
+                          <span>
+                            مُصفّى
+                            {rec.outletCollectorTechName || rec.deliveryTechnicianName
+                              ? ` (${rec.outletCollectorTechName || rec.deliveryTechnicianName})`
+                              : ''}
+                          </span>
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-bold bg-violet-50 dark:bg-violet-500/15 text-violet-800 dark:text-violet-300 border border-violet-200 dark:border-violet-500/30">
+                          <UserCheck className="w-3 h-3 shrink-0" />
+                          <span>
+                            بذمة: {rec.outletCollectorTechName || rec.deliveryTechnicianName || 'فني'}
+                          </span>
+                        </span>
+                      )
                     ) : (() => {
                       const outletStatus = getEffectiveOutletStatus(rec);
                       if (!outletStatus) return <span className="text-slate-400">—</span>;
@@ -637,35 +768,15 @@ export const ActivationsPage: React.FC<Props> = ({
                           <Copy className="w-3.5 h-3.5" />
                         )}
                       </button>
-                      {canDelete && (
-                        confirmDeleteId === rec.id ? (
-                          <div className="flex items-center gap-1 bg-rose-50 dark:bg-rose-500/15 px-1.5 py-0.5 rounded-lg border border-rose-200 dark:border-rose-500/30">
-                            <button
-                              type="button"
-                              disabled={deletingId === rec.id}
-                              onClick={() => handleConfirmDelete(rec.id)}
-                              className="text-[10px] font-black text-rose-700 dark:text-rose-300 hover:underline cursor-pointer"
-                            >
-                              حذف
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setConfirmDeleteId(null)}
-                              className="text-[10px] font-bold text-slate-600 dark:text-slate-400 cursor-pointer"
-                            >
-                              لا
-                            </button>
-                          </div>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => setConfirmDeleteId(rec.id)}
-                            className="p-1.5 rounded-lg bg-rose-50 hover:bg-rose-600 dark:bg-rose-500/10 dark:hover:bg-rose-600 text-rose-600 dark:text-rose-400 hover:text-white border border-rose-200 dark:border-rose-500/25 transition-colors cursor-pointer"
-                            title="حذف السجل"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        )
+                      {canEdit && (
+                        <button
+                          type="button"
+                          onClick={() => openEditModal(rec)}
+                          className="p-1.5 rounded-lg bg-blue-50 hover:bg-blue-600 dark:bg-blue-500/15 dark:hover:bg-blue-600 text-blue-700 dark:text-blue-300 hover:text-white border border-blue-200 dark:border-blue-500/30 transition-colors cursor-pointer"
+                          title="تعديل السجل"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
                       )}
                     </div>
                   </td>
@@ -689,7 +800,7 @@ export const ActivationsPage: React.FC<Props> = ({
             bg: rec.bg,
             price: rec.price,
           });
-          const canDelete = isManager || rec.createdById === currentUser.id;
+          const canEdit = isManager || rec.createdById === currentUser.id;
           return (
             <div key={rec.id} className="p-3.5 space-y-2">
               <div className="flex items-start justify-between gap-2">
@@ -712,12 +823,6 @@ export const ActivationsPage: React.FC<Props> = ({
                 >
                   {rec.channel}
                 </span>
-                {rec.channel === 'دلفري' && rec.deliveryTechnicianName && (
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-amber-50 dark:bg-amber-500/10 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-500/25 font-bold">
-                    <UserCheck className="w-3 h-3" />
-                    <span>{rec.deliveryTechnicianName}</span>
-                  </span>
-                )}
                 {(() => {
                   const outletStatus = getEffectiveOutletStatus(rec);
                   if (!outletStatus) return null;
@@ -732,14 +837,21 @@ export const ActivationsPage: React.FC<Props> = ({
                     return (
                       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-violet-50 dark:bg-violet-500/15 text-violet-800 dark:text-violet-300 border border-violet-200 dark:border-violet-500/30 font-bold">
                         <UserCheck className="w-3 h-3" />
-                        <span>بذمة: {rec.outletCollectorTechName || 'فني'}</span>
+                        <span>
+                          بذمة: {rec.outletCollectorTechName || rec.deliveryTechnicianName || 'فني'}
+                        </span>
                       </span>
                     );
                   }
                   return (
                     <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-500/30 font-bold">
                       <CheckCircle2 className="w-3 h-3" />
-                      <span>مُصفّى</span>
+                      <span>
+                        مُصفّى
+                        {rec.outletCollectorTechName || rec.deliveryTechnicianName
+                          ? ` (${rec.outletCollectorTechName || rec.deliveryTechnicianName})`
+                          : ''}
+                      </span>
                     </span>
                   );
                 })()}
@@ -794,35 +906,15 @@ export const ActivationsPage: React.FC<Props> = ({
                 >
                   {copiedId === rec.id ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
                 </button>
-                {canDelete && (
-                  confirmDeleteId === rec.id ? (
-                    <div className="flex items-center gap-1.5 px-2 py-1 rounded-lg bg-rose-50 dark:bg-rose-500/15 border border-rose-200 dark:border-rose-500/30">
-                      <button
-                        type="button"
-                        disabled={deletingId === rec.id}
-                        onClick={() => handleConfirmDelete(rec.id)}
-                        className="text-xs font-black text-rose-700 dark:text-rose-300 cursor-pointer"
-                      >
-                        تأكيد
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setConfirmDeleteId(null)}
-                        className="text-xs text-slate-600 dark:text-slate-400 cursor-pointer"
-                      >
-                        إلغاء
-                      </button>
-                    </div>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => setConfirmDeleteId(rec.id)}
-                      className="px-2.5 py-1.5 rounded-lg bg-rose-50 dark:bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-200 dark:border-rose-500/25 cursor-pointer"
-                      title="حذف"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  )
+                {canEdit && (
+                  <button
+                    type="button"
+                    onClick={() => openEditModal(rec)}
+                    className="px-2.5 py-1.5 rounded-lg bg-blue-50 dark:bg-blue-500/15 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-500/30 cursor-pointer"
+                    title="تعديل السجل"
+                  >
+                    <Pencil className="w-3.5 h-3.5" />
+                  </button>
                 )}
               </div>
             </div>
@@ -1367,7 +1459,7 @@ export const ActivationsPage: React.FC<Props> = ({
               {stats.collectedAmount}
             </div>
             <div className="text-[10px] font-semibold text-slate-500 dark:text-slate-400 mt-1 tabular-nums truncate">
-              شوب: {stats.shopAmount} · دلفري: {stats.deliveryAmount} · منافذ: {stats.settledOutletsAmount}
+              شوب: {stats.shopAmount} · دلفري مُصفّى: {stats.deliveryAmount} · منافذ مُصفّاة: {stats.settledOutletsAmount}
             </div>
           </div>
 
@@ -1494,6 +1586,229 @@ export const ActivationsPage: React.FC<Props> = ({
           </div>
         )}
       </div>
+
+      {/* Edit Activation Modal (replaces record deletion) */}
+      {editingRecord && (() => {
+        const isSettled = editingRecord.outletCollectionStatus === 'settled';
+        return (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-sm"
+            onClick={closeEditModal}
+            dir="rtl"
+          >
+            <form
+              onSubmit={handleSaveEdit}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-lg max-h-[90vh] overflow-y-auto bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl p-5 space-y-4"
+            >
+              <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-100 dark:border-slate-800">
+                <div className="flex items-center gap-2">
+                  <div className="w-8 h-8 rounded-xl bg-blue-50 dark:bg-blue-500/15 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-500/30 flex items-center justify-center shrink-0">
+                    <Pencil className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <h3 className="text-sm sm:text-base font-black text-slate-900 dark:text-white">
+                      تعديل سجل التفعيل
+                    </h3>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                      تاريخ التسجيل: {editingRecord.dateKey} · {formatTimeOnlyArabic(editingRecord.createdAt)}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={closeEditModal}
+                  disabled={savingEdit}
+                  className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                  title="إغلاق"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {isSettled && (
+                <div className="p-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/30 text-[11px] font-bold text-emerald-800 dark:text-emerald-300 flex items-start gap-2">
+                  <Lock className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>
+                    هذا السجل مُصفّى مالياً بالفعل، لذلك السعر وجهة التفعيل والفني مقفلة لحماية دقة الحسابات. يمكنك تعديل الاسم وBG ورقم الوصل والملاحظات فقط.
+                  </span>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    اسم المشترك <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={editName}
+                    onChange={(e) => setEditName(e.target.value)}
+                    maxLength={120}
+                    className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/40"
+                    placeholder="اسم المشترك"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    BG <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={editBg}
+                    onChange={(e) => setEditBg(e.target.value)}
+                    maxLength={120}
+                    dir="ltr"
+                    className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-sm font-mono text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/40"
+                    placeholder="BG-..."
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    السعر <span className="text-rose-500">*</span>
+                  </label>
+                  <div className="flex flex-wrap gap-1.5 mb-1.5">
+                    {ACTIVATION_PRICE_PRESETS.map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        disabled={isSettled}
+                        onClick={() => setEditPrice(String(preset))}
+                        className={`px-2.5 py-1 rounded-lg text-xs font-black border tabular-nums transition-colors ${
+                          Number(editPrice) === preset
+                            ? 'bg-emerald-600 text-white border-emerald-600'
+                            : 'bg-slate-50 dark:bg-slate-950 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                        } ${isSettled ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'}`}
+                      >
+                        {preset}
+                      </button>
+                    ))}
+                  </div>
+                  <input
+                    type="number"
+                    min={1}
+                    max={10000000}
+                    disabled={isSettled}
+                    value={editPrice}
+                    onChange={(e) => setEditPrice(e.target.value)}
+                    className={`w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-sm font-bold tabular-nums text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/40 ${
+                      isSettled ? 'opacity-60 cursor-not-allowed' : ''
+                    }`}
+                    placeholder="السعر"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    رقم الوصل
+                  </label>
+                  <input
+                    type="text"
+                    value={editReceiptNumber}
+                    onChange={(e) => setEditReceiptNumber(e.target.value)}
+                    maxLength={60}
+                    dir="ltr"
+                    className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-sm font-mono tabular-nums text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/40"
+                    placeholder="اختياري"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
+                  التفعيل عن طريق
+                </label>
+                <div className="flex flex-wrap gap-1.5">
+                  {ACTIVATION_CHANNELS.map((ch) => (
+                    <button
+                      key={ch}
+                      type="button"
+                      disabled={isSettled}
+                      onClick={() => {
+                        setEditChannel(ch);
+                        if (ch !== 'دلفري') setEditDeliveryTechId('');
+                      }}
+                      className={`px-2.5 py-1.5 rounded-xl text-xs font-bold border transition-colors ${
+                        editChannel === ch
+                          ? 'bg-teal-600 text-white border-teal-600'
+                          : 'bg-slate-50 dark:bg-slate-950 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                      } ${isSettled ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'}`}
+                    >
+                      {ch}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {editChannel === 'دلفري' && (
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    الفني المستلم (يبقى المبلغ بذمته لحين التصفير) <span className="text-rose-500">*</span>
+                  </label>
+                  <select
+                    disabled={isSettled}
+                    value={editDeliveryTechId}
+                    onChange={(e) => setEditDeliveryTechId(e.target.value)}
+                    className={`w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-sm font-bold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/40 ${
+                      isSettled ? 'opacity-60 cursor-not-allowed' : ''
+                    }`}
+                  >
+                    <option value="">اختر الفني...</option>
+                    {technicians.map((tech) => (
+                      <option key={tech.id} value={tech.id}>
+                        {tech.fullName}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  ملاحظات
+                </label>
+                <textarea
+                  value={editNotes}
+                  onChange={(e) => setEditNotes(e.target.value)}
+                  maxLength={500}
+                  rows={2}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/40 resize-none"
+                  placeholder="ملاحظات اختيارية..."
+                />
+              </div>
+
+              {editError && (
+                <div className="p-2.5 rounded-xl bg-rose-50 dark:bg-rose-500/15 border border-rose-200 dark:border-rose-500/30 text-xs font-bold text-rose-700 dark:text-rose-300 flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 shrink-0" />
+                  <span>{editError}</span>
+                </div>
+              )}
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={closeEditModal}
+                  disabled={savingEdit}
+                  className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 text-xs font-bold cursor-pointer"
+                >
+                  إلغاء
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingEdit}
+                  className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-black shadow-sm disabled:opacity-60 cursor-pointer"
+                >
+                  <Check className="w-4 h-4" />
+                  <span>{savingEdit ? 'جاري الحفظ...' : 'حفظ التعديل'}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        );
+      })()}
     </div>
   );
 };

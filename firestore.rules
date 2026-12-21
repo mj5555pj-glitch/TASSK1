@@ -226,7 +226,7 @@ service cloud.firestore {
         && request.resource.data.id == resource.data.id
         && request.resource.data.createdAt == resource.data.createdAt
         && request.resource.data.createdById == resource.data.createdById;
-      allow delete: if isValidRequestId(activationId);
+      allow delete: if false;
     }
 
     function isValidActivationOutletSettlement(data) {

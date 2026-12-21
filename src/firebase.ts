@@ -10,6 +10,7 @@ import {
   orderBy,
   limit,
   where,
+  deleteField,
   Unsubscribe,
 } from 'firebase/firestore';
 import {
@@ -3333,6 +3334,13 @@ export async function addActivationToFirebase(params: {
     const techName = (params.deliveryTechnicianName || '').trim().slice(0, 120);
     if (techId) record.deliveryTechnicianId = techId;
     if (techName) record.deliveryTechnicianName = techName;
+    if (techId && techName) {
+      record.outletCollectionStatus = 'with_technician';
+      record.outletCollectorTechId = techId;
+      record.outletCollectorTechName = techName;
+      record.outletCollectedAt = nowIso;
+      record.outletCollectedBy = record.createdByName;
+    }
   }
 
   const cleanNotes = (params.notes || '').trim().slice(0, 500);
@@ -3361,11 +3369,92 @@ export async function markActivationWhatsAppSentInFirebase(id: string): Promise<
   }
 }
 
-export async function deleteActivationFromFirebase(id: string): Promise<void> {
+export async function updateActivationInFirebase(params: {
+  existing: ActivationRecord;
+  subscriberName: string;
+  bg: string;
+  price: number;
+  channel: ActivationChannel;
+  receiptNumber?: string;
+  deliveryTechnicianId?: string;
+  deliveryTechnicianName?: string;
+  notes?: string;
+  updatedBy: string;
+}): Promise<void> {
+  const { existing } = params;
+  const isSettled = existing.outletCollectionStatus === 'settled';
+  const nowIso = new Date().toISOString();
+
+  const cleanName = params.subscriberName.trim().slice(0, 120);
+  const cleanBg = params.bg.trim().slice(0, 120);
+  const cleanReceipt = (params.receiptNumber || '').trim().slice(0, 60);
+  const cleanNotes = (params.notes || '').trim().slice(0, 500);
+
+  if (!cleanName) throw new Error('يرجى إدخال اسم المشترك.');
+  if (!cleanBg) throw new Error('يرجى إدخال BG الخاص بالمشترك.');
+
+  const updates: Record<string, unknown> = {
+    subscriberName: cleanName,
+    bg: cleanBg,
+    receiptNumber: cleanReceipt ? cleanReceipt : deleteField(),
+    notes: cleanNotes ? cleanNotes : deleteField(),
+  };
+
+  if (!isSettled) {
+    const cleanPrice = Number(params.price);
+    if (!Number.isFinite(cleanPrice) || cleanPrice <= 0 || cleanPrice > 10000000) {
+      throw new Error('يرجى تحديد سعر صحيح للتفعيل.');
+    }
+    updates.price = cleanPrice;
+    updates.channel = params.channel;
+
+    if (params.channel === 'دلفري') {
+      const techId = (params.deliveryTechnicianId || '').trim().slice(0, 128);
+      const techName = (params.deliveryTechnicianName || '').trim().slice(0, 120);
+      if (!techId || !techName) {
+        throw new Error('عند اختيار الدلفري يجب تحديد الفني المستلم للمبلغ.');
+      }
+      updates.deliveryTechnicianId = techId;
+      updates.deliveryTechnicianName = techName;
+      updates.outletCollectionStatus = 'with_technician';
+      updates.outletCollectorTechId = techId;
+      updates.outletCollectorTechName = techName;
+      updates.outletCollectedAt =
+        existing.channel === 'دلفري' && existing.outletCollectorTechId === techId && existing.outletCollectedAt
+          ? existing.outletCollectedAt
+          : nowIso;
+      updates.outletCollectedBy = params.updatedBy.trim().slice(0, 120) || existing.createdByName;
+      updates.outletCollectionBatchId = deleteField();
+    } else if (params.channel === 'الشوب') {
+      updates.deliveryTechnicianId = deleteField();
+      updates.deliveryTechnicianName = deleteField();
+      updates.outletCollectionStatus = deleteField();
+      updates.outletCollectorTechId = deleteField();
+      updates.outletCollectorTechName = deleteField();
+      updates.outletCollectedAt = deleteField();
+      updates.outletCollectedBy = deleteField();
+      updates.outletCollectionBatchId = deleteField();
+    } else {
+      // Outlet channel
+      updates.deliveryTechnicianId = deleteField();
+      updates.deliveryTechnicianName = deleteField();
+      const keepCollectedSameOutlet =
+        existing.channel === params.channel && existing.outletCollectionStatus === 'with_technician';
+      if (!keepCollectedSameOutlet) {
+        updates.outletCollectionStatus = 'pending_outlet';
+        updates.outletCollectorTechId = deleteField();
+        updates.outletCollectorTechName = deleteField();
+        updates.outletCollectedAt = deleteField();
+        updates.outletCollectedBy = deleteField();
+        updates.outletCollectionBatchId = deleteField();
+      }
+    }
+  }
+
   try {
-    await deleteDoc(doc(db, ACTIVATIONS_COLLECTION, id));
+    await updateDoc(doc(db, ACTIVATIONS_COLLECTION, existing.id), updates);
   } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, `${ACTIVATIONS_COLLECTION}/${id}`);
+    handleFirestoreError(error, OperationType.UPDATE, `${ACTIVATIONS_COLLECTION}/${existing.id}`);
     throw error;
   }
 }

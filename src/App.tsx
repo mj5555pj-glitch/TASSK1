@@ -101,7 +101,7 @@ import {
   subscribeToActivations,
   addActivationToFirebase,
   markActivationWhatsAppSentInFirebase,
-  deleteActivationFromFirebase,
+  updateActivationInFirebase,
   subscribeToActivationOutletSettlements,
   collectOutletActivationsToTechnicianBatch,
   settleTechnicianOutletDebtBatch,
@@ -2079,8 +2079,11 @@ export default function App() {
                     createdByName: currentUser.fullName,
                   });
                 }}
-                onDeleteActivation={async (id) => {
-                  await deleteActivationFromFirebase(id);
+                onUpdateActivation={async (params) => {
+                  await updateActivationInFirebase({
+                    ...params,
+                    updatedBy: currentUser.fullName,
+                  });
                 }}
                 onMarkWhatsAppSent={async (id) => {
                   await markActivationWhatsAppSentInFirebase(id);

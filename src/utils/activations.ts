@@ -128,6 +128,9 @@ export function getOutletShortName(channel: ActivationChannel): string {
 }
 
 export function getEffectiveOutletStatus(record: ActivationRecord): OutletCollectionStatus | null {
+  if (record.channel === 'دلفري') {
+    return record.outletCollectionStatus === 'settled' ? 'settled' : 'with_technician';
+  }
   if (!isOutletChannel(record.channel)) return null;
   if (record.outletCollectionStatus === 'settled') return 'settled';
   if (record.outletCollectionStatus === 'with_technician') return 'with_technician';
@@ -139,9 +142,8 @@ export function getOutletStatusLabelAr(record: ActivationRecord): string {
   if (!status) return '—';
   if (status === 'pending_outlet') return 'عند المنفذ';
   if (status === 'with_technician') {
-    return record.outletCollectorTechName
-      ? `بذمة الفني: ${record.outletCollectorTechName}`
-      : 'بذمة الفني';
+    const techName = record.outletCollectorTechName || record.deliveryTechnicianName;
+    return techName ? `بذمة الفني: ${techName}` : 'بذمة الفني';
   }
   return 'مُصفّى';
 }

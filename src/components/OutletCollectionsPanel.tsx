@@ -167,8 +167,9 @@ export const OutletCollectionsPanel: React.FC<Props> = ({
     const map = new Map<string, TechDebtBucket>();
     activations.forEach((rec) => {
       if (getEffectiveOutletStatus(rec) !== 'with_technician') return;
-      const techId = rec.outletCollectorTechId || 'unknown';
-      const techName = rec.outletCollectorTechName || 'فني غير محدد';
+      const techId = rec.outletCollectorTechId || rec.deliveryTechnicianId || 'unknown';
+      const techName = rec.outletCollectorTechName || rec.deliveryTechnicianName || 'فني غير محدد';
+      const effectiveCollectedAt = rec.outletCollectedAt || rec.createdAt || undefined;
       let bucket = map.get(techId);
       if (!bucket) {
         bucket = {
@@ -177,17 +178,17 @@ export const OutletCollectionsPanel: React.FC<Props> = ({
           records: [],
           totalAmount: 0,
           byOutlet: [],
-          latestCollectedAt: rec.outletCollectedAt || undefined,
+          latestCollectedAt: effectiveCollectedAt,
         };
         map.set(techId, bucket);
       }
       bucket.records.push(rec);
       bucket.totalAmount += Number(rec.price) || 0;
       if (
-        rec.outletCollectedAt &&
-        (!bucket.latestCollectedAt || rec.outletCollectedAt > bucket.latestCollectedAt)
+        effectiveCollectedAt &&
+        (!bucket.latestCollectedAt || effectiveCollectedAt > bucket.latestCollectedAt)
       ) {
-        bucket.latestCollectedAt = rec.outletCollectedAt;
+        bucket.latestCollectedAt = effectiveCollectedAt;
       }
     });
 
@@ -341,7 +342,7 @@ export const OutletCollectionsPanel: React.FC<Props> = ({
               صندوق المنافذ وتحصيل الوصولات
             </h3>
             <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              تجميع مبالغ المنافذ (شغف، حمودي، ابو نورس، الخير) وتحويلها على ذمة الفني عند التحصيل
+              تجميع مبالغ المنافذ والدلفري وتحويلها على ذمة الفني لحين تصفيره
             </p>
           </div>
         </div>
@@ -520,7 +521,7 @@ export const OutletCollectionsPanel: React.FC<Props> = ({
           <div className="flex items-center justify-between gap-2">
             <h4 className="text-xs sm:text-sm font-black text-violet-800 dark:text-violet-300 flex items-center gap-1.5">
               <UserCheck className="w-4 h-4 shrink-0" />
-              <span>مبالغ المنافذ على ذمة الفنيين ({techDebtBuckets.length})</span>
+              <span>مبالغ الوصولات على ذمة الفنيين ({techDebtBuckets.length})</span>
             </h4>
             <span className="text-xs font-black text-violet-700 dark:text-violet-300 tabular-nums">
               الإجمالي: {formatNumber(totalWithTechnicians)}
