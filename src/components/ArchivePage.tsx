@@ -9,6 +9,7 @@ import { WhatsAppPreviewModal } from './WhatsAppPreviewModal';
 import { TaskEditModal, TaskModalMode, TaskEditPayload } from './TaskEditModal';
 import { LegacyBoardAttributionBanner } from './LegacyBoardAttributionBanner';
 import { ConfirmDeleteTaskModal } from './ConfirmDeleteTaskModal';
+import { SpeedTestSummaryCard } from './SpeedTestSummaryCard';
 import {
   CheckCircle2,
   Calendar,
@@ -252,6 +253,9 @@ export const ArchivePage: React.FC<Props> = ({
       'مبلغ التحصيل (د.ع)',
       'حالة التصفير',
       'السبب (رفض/تعليق/إيقاف)',
+      'التنزيل (Mbps)',
+      'الرفع (Mbps)',
+      'الشركة المجهزة',
       'ملاحظات',
     ];
     const rows = filteredTasks.map((t) => {
@@ -285,6 +289,9 @@ export const ArchivePage: React.FC<Props> = ({
         `${collectAmt}`,
         `"${settleLabel}"`,
         `"${reason}"`,
+        t.speedTest ? `${t.speedTest.downloadMbps}` : '',
+        t.speedTest ? `${t.speedTest.uploadMbps}` : '',
+        `"${(t.speedTest?.ispName || '').replace(/"/g, '""')}"`,
         `"${t.completionNotes || t.notes || ''}"`,
       ];
     });
@@ -747,6 +754,12 @@ export const ArchivePage: React.FC<Props> = ({
                   <div className="mt-2 p-2.5 bg-emerald-50 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-900/30 rounded-xl text-xs text-slate-700 dark:text-slate-300">
                     <span className="text-emerald-700 dark:text-emerald-400 font-semibold block mb-0.5">ملاحظات الإنجاز من الفني:</span>
                     {task.completionNotes}
+                  </div>
+                )}
+
+                {task.speedTest && (
+                  <div className="mt-2.5">
+                    <SpeedTestSummaryCard speedTest={task.speedTest} compact />
                   </div>
                 )}
 

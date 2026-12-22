@@ -58,6 +58,7 @@ import {
   CollectionRecord,
   CollectionCycleSettings,
   CollectionCycleResetRecord,
+  TaskSpeedTestRecord,
 } from './types';
 import { getCollectionCategory } from './utils/collections';
 import {
@@ -726,7 +727,8 @@ export async function rejectTaskInFirebase(
 export async function completeTaskInFirebase(
   task: MaintenanceTask,
   completionNotes?: string,
-  completeLocation?: GeoPointRecord | null
+  completeLocation?: GeoPointRecord | null,
+  speedTest?: TaskSpeedTestRecord | null
 ): Promise<void> {
   const now = new Date();
   const completedAtIso = now.toISOString();
@@ -756,6 +758,21 @@ export async function completeTaskInFirebase(
     };
     if (completeLocation) {
       updatePayload.completeLocation = completeLocation;
+    }
+    if (speedTest) {
+      const sanitizedSpeedTest: TaskSpeedTestRecord = {
+        downloadMbps: Math.max(0, Math.round(Number(speedTest.downloadMbps) * 100) / 100),
+        uploadMbps: Math.max(0, Math.round(Number(speedTest.uploadMbps) * 100) / 100),
+        ispName: String(speedTest.ispName || '').trim().slice(0, 150),
+        testedAt: String(speedTest.testedAt || completedAtIso).slice(0, 50),
+      };
+      if (speedTest.publicIp) {
+        sanitizedSpeedTest.publicIp = String(speedTest.publicIp).trim().slice(0, 64);
+      }
+      if (speedTest.serverSource) {
+        sanitizedSpeedTest.serverSource = String(speedTest.serverSource).trim().slice(0, 80);
+      }
+      updatePayload.speedTest = sanitizedSpeedTest;
     }
     await updateDoc(taskDocRef, updatePayload);
   } catch (error) {

@@ -11,6 +11,7 @@ import {
 import { formatArabicDateTime } from '../utils/time';
 import { getTelUrl } from '../utils/whatsapp';
 import { WhatsAppPreviewModal } from './WhatsAppPreviewModal';
+import { SpeedTestSummaryCard } from './SpeedTestSummaryCard';
 import {
   ClipboardCheck,
   CheckCircle2,
@@ -182,6 +183,7 @@ export const FollowUpPage: React.FC<Props> = ({
           task.suspendReason || '',
           task.pauseReason || '',
           task.followUpNote || '',
+          task.speedTest?.ispName || '',
           ...(task.followUpRejectionHistory || []).flatMap((h) => [
             h.followUpNote || '',
             h.previousCompletionNotes || '',
@@ -680,6 +682,10 @@ export const FollowUpPage: React.FC<Props> = ({
                       </span>
                       {techNote.text}
                     </div>
+                  )}
+
+                  {task.speedTest && (
+                    <SpeedTestSummaryCard speedTest={task.speedTest} compact />
                   )}
 
                   {/* Full Rejection & Prior Completion Notes History */}

@@ -59,6 +59,18 @@
         "dispatchLocation": { "type": "object" },
         "acceptLocation": { "type": "object" },
         "completeLocation": { "type": "object" },
+        "speedTest": {
+          "type": "object",
+          "description": "Mandatory in-app internet speed test captured before completing the task (download, upload, and ISP name)",
+          "properties": {
+            "downloadMbps": { "type": "number" },
+            "uploadMbps": { "type": "number" },
+            "ispName": { "type": "string", "maxLength": 150 },
+            "publicIp": { "type": "string", "maxLength": 64 },
+            "serverSource": { "type": "string", "maxLength": 80 },
+            "testedAt": { "type": "string", "maxLength": 50 }
+          }
+        },
         "status": {
           "type": "string",
           "enum": ["ready", "pending", "in_progress", "paused", "suspended", "rejected", "completed"]

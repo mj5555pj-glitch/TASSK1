@@ -16,6 +16,7 @@ import {
   QuizCategoryId,
   WeeklyWinnerRecord,
   TechCardOrderKey,
+  TaskSpeedTestRecord,
 } from '../types';
 import { normalizeTechCardsOrder } from '../utils/cardOrder';
 import { 
@@ -45,6 +46,8 @@ import {
   TaskMaterialsReconciliationModal,
   ReconcileTaskMaterialsPayload,
 } from './TaskMaterialsReconciliationModal';
+import { TaskSpeedTestModal } from './TaskSpeedTestModal';
+import { SpeedTestSummaryCard } from './SpeedTestSummaryCard';
 import { WhatsAppPreviewModal } from './WhatsAppPreviewModal';
 import { 
   Phone, 
@@ -98,7 +101,11 @@ interface Props {
   onSuspendTask: (task: MaintenanceTask, suspendReason?: string) => Promise<void>;
   onResumeTask: (taskId: string) => Promise<void>;
   onRejectTask: (task: MaintenanceTask, rejectReason: string) => Promise<void>;
-  onCompleteTask: (task: MaintenanceTask, notes?: string) => Promise<void>;
+  onCompleteTask: (
+    task: MaintenanceTask,
+    notes?: string,
+    speedTest?: TaskSpeedTestRecord | null
+  ) => Promise<void>;
   onConsumeMaterialOnTask?: (params: {
     task: MaintenanceTask;
     materialId: string;
@@ -174,6 +181,7 @@ export const TechnicianView: React.FC<Props> = ({
   };
   const [deductionListCollapsed, setDeductionListCollapsed] = useState(false);
   const [selectedTaskForWhatsApp, setSelectedTaskForWhatsApp] = useState<MaintenanceTask | null>(null);
+  const [speedTestTask, setSpeedTestTask] = useState<MaintenanceTask | null>(null);
   const [completingTaskId, setCompletingTaskId] = useState<string | null>(null);
   const [completionNotes, setCompletionNotes] = useState('');
   const [pausingTaskId, setPausingTaskId] = useState<string | null>(null);
@@ -300,18 +308,26 @@ export const TechnicianView: React.FC<Props> = ({
   })();
 
   const handleStartComplete = (taskId: string) => {
-    setCompletingTaskId(taskId);
+    const target = tasks.find((t) => t.id === taskId) || null;
+    if (!target) return;
+    setCompletingTaskId(null);
     setPausingTaskId(null);
     setSuspendingTaskId(null);
     setRejectingTaskId(null);
     setRejectError(null);
     setCompletionNotes('');
+    setSpeedTestTask(target);
   };
 
-  const handleConfirmComplete = async (task: MaintenanceTask) => {
+  const handleConfirmCompleteWithSpeedTest = async (
+    task: MaintenanceTask,
+    notes: string,
+    speedTest: TaskSpeedTestRecord
+  ) => {
+    setActionLoading(true);
     try {
-      setActionLoading(true);
-      await onCompleteTask(task, completionNotes);
+      await onCompleteTask(task, notes, speedTest);
+      setSpeedTestTask(null);
       setCompletingTaskId(null);
       setCompletionNotes('');
       const taskPendingCustodyReqs = materialRequests.filter(
@@ -326,8 +342,6 @@ export const TechnicianView: React.FC<Props> = ({
       ) {
         setReconcilingTask(task);
       }
-    } catch (err) {
-      console.warn('Task completion blocked or failed:', err);
     } finally {
       setActionLoading(false);
     }
@@ -2075,6 +2089,13 @@ export const TechnicianView: React.FC<Props> = ({
                     </div>
                   )}
 
+                  {/* نتيجة فحص سرعة الإنترنت المسجلة داخل المهمة */}
+                  {task.speedTest && (
+                    <div className="mt-2">
+                      <SpeedTestSummaryCard speedTest={task.speedTest} compact />
+                    </div>
+                  )}
+
                   {/* المواد المصروفة على هذه المهمة */}
                   {(() => {
                     const taskUsages = materialUsages.filter((u) => u.taskId === task.id);
@@ -2336,32 +2357,19 @@ export const TechnicianView: React.FC<Props> = ({
                   {(isInProgress || isPaused || isSuspended) && (
                     <>
                       {completingTaskId === task.id ? (
-                        <div className="space-y-2 p-3 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl">
-                          <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                            {task.returnedByFollowUp
-                              ? 'ملاحظة الإنجاز الجديدة بعد التعديل (تُحفظ الملاحظة الأولى تلقائياً):'
-                              : 'ملاحظة إنجاز الصيانة (اختياري):'}
-                          </label>
-                          <textarea
-                            value={completionNotes}
-                            onChange={(e) => setCompletionNotes(e.target.value)}
-                            rows={2}
-                            placeholder={
-                              task.returnedByFollowUp
-                                ? 'اكتب ما تم إصلاحه رداً على ملاحظة قسم المتابعة...'
-                                : 'مثال: تم فحص الإشارة وضبط الراوتر والتأكد من السرعة...'
-                            }
-                            className="w-full p-2 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-xs text-slate-900 dark:text-slate-200 focus:outline-none focus:border-blue-500"
-                          />
+                        <div className="space-y-2 p-3 bg-sky-50 dark:bg-sky-950/30 border border-sky-200 dark:border-sky-500/40 rounded-xl text-xs">
+                          <p className="font-semibold text-sky-900 dark:text-sky-200">
+                            يجب إجراء فحص سرعة الإنترنت داخل التطبيق قبل إتمام المهمة.
+                          </p>
                           <div className="flex items-center gap-2">
                             <button
                               type="button"
                               disabled={actionLoading}
-                              onClick={() => handleConfirmComplete(task)}
-                              className="flex-1 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold rounded-lg transition-colors flex items-center justify-center gap-1.5 disabled:opacity-50"
+                              onClick={() => handleStartComplete(task.id)}
+                              className="flex-1 py-2 bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold rounded-lg transition-colors flex items-center justify-center gap-1.5 disabled:opacity-50"
                             >
                               <Check className="w-3.5 h-3.5" />
-                              <span>تأكيد إتمام المهمة وتوثيق الوقت</span>
+                              <span>فتح فحص السرعة وإتمام المهمة</span>
                             </button>
                             <button
                               type="button"
@@ -2790,10 +2798,22 @@ export const TechnicianView: React.FC<Props> = ({
         />
       )}
 
+      {/* Mandatory pre-completion in-app internet speed test modal */}
+      {speedTestTask && (
+        <TaskSpeedTestModal
+          task={speedTestTask}
+          onConfirmComplete={async (notes, speedTest) => {
+            await handleConfirmCompleteWithSpeedTest(speedTestTask, notes, speedTest);
+          }}
+          onClose={() => setSpeedTestTask(null)}
+        />
+      )}
+
       {/* Post-task material custody reconciliation modal */}
       {reconcilingTask && onReconcileTaskMaterials && (
         <TaskMaterialsReconciliationModal
           task={reconcilingTask}
+          mandatory
           pendingRequests={materialRequests.filter(
             (r) =>
               r.taskId === reconcilingTask.id &&

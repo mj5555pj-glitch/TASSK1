@@ -29,6 +29,7 @@ import {
   CollectionRecord,
   CollectionCycleSettings,
   CollectionCycleResetRecord,
+  TaskSpeedTestRecord,
 } from './types';
 import { getUsers, getCurrentUser, setCurrentUser, saveUsersCache } from './utils/storage';
 import { 
@@ -1214,7 +1215,11 @@ export default function App() {
   };
 
   // Technician completes task
-  const handleCompleteTask = async (task: MaintenanceTask, notes?: string) => {
+  const handleCompleteTask = async (
+    task: MaintenanceTask,
+    notes?: string,
+    speedTest?: TaskSpeedTestRecord | null
+  ) => {
     const completePoint = await captureLocationIfRequired(
       {
         eventType: 'complete',
@@ -1227,7 +1232,7 @@ export default function App() {
       true
     );
 
-    await completeTaskInFirebase(task, notes, completePoint);
+    await completeTaskInFirebase(task, notes, completePoint, speedTest);
 
     if (isTrackedFieldRole(currentUser?.role) && completePoint && currentUser) {
       await updateUserLastLocationInFirebase(currentUser.id, completePoint);

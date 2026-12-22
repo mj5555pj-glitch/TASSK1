@@ -108,6 +108,16 @@ export interface MaintenanceTask {
   followUpWhatsAppSentBy?: string;
   returnedByFollowUp?: boolean;
   followUpRejectionHistory?: FollowUpRejectionRecord[];
+  speedTest?: TaskSpeedTestRecord | null;
+}
+
+export interface TaskSpeedTestRecord {
+  downloadMbps: number;
+  uploadMbps: number;
+  ispName: string;
+  publicIp?: string;
+  serverSource?: string;
+  testedAt: string;
 }
 
 export type FollowUpReviewStatus = 'pending_review' | 'approved' | 'rejected';

@@ -15,6 +15,7 @@ import { WhatsAppPreviewModal } from './WhatsAppPreviewModal';
 import { TaskEditModal, TaskModalMode, TaskEditPayload } from './TaskEditModal';
 import { LegacyBoardAttributionBanner } from './LegacyBoardAttributionBanner';
 import { ConfirmDeleteTaskModal } from './ConfirmDeleteTaskModal';
+import { SpeedTestSummaryCard } from './SpeedTestSummaryCard';
 import { 
   Clock, 
   Play, 
@@ -1654,6 +1655,12 @@ export const MonitoringPage: React.FC<Props> = ({
                         <div className="mt-2.5 p-2.5 bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-500/30 rounded-xl text-xs text-emerald-900 dark:text-emerald-200">
                           <span className="text-emerald-700 dark:text-emerald-400 font-semibold block mb-0.5">ملاحظات الإنجاز:</span>
                           {task.completionNotes}
+                        </div>
+                      )}
+
+                      {task.speedTest && (
+                        <div className="mt-2.5">
+                          <SpeedTestSummaryCard speedTest={task.speedTest} compact />
                         </div>
                       )}
 
