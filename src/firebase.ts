@@ -1739,8 +1739,10 @@ export async function returnMaterialFromTechnicianTransaction(params: {
         throw new Error(`الكمية المراد إرجاعها (${qty}) أكبر من المتوفر بعهدة الفني (${heldQty}).`);
       }
 
+      const nextHeldQty = Number((heldQty - qty).toFixed(3));
       transaction.update(stockRef, {
-        quantity: Number((heldQty - qty).toFixed(3)),
+        quantity: nextHeldQty,
+        totalReceived: Number(Math.max(0, (Number(stockData.totalReceived) || 0) - qty).toFixed(3)),
         updatedAt: nowIso,
       });
 
@@ -1751,6 +1753,22 @@ export async function returnMaterialFromTechnicianTransaction(params: {
           updatedAt: nowIso,
         });
       }
+
+      const transferId = `tr_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+      const transfer: MaterialTransferRecord = {
+        id: transferId,
+        type: 'return_to_warehouse',
+        technicianId: params.technicianId,
+        technicianName: params.technicianName,
+        materialId: params.materialId,
+        materialName: stockData.materialName,
+        unit: stockData.unit,
+        quantity: qty,
+        performedBy: params.performedBy,
+        note: (params.note || 'إرجاع من عهدة الفني إلى المخزن').slice(0, 300),
+        createdAt: nowIso,
+      };
+      transaction.set(doc(db, MATERIAL_TRANSFERS_COLLECTION, transferId), transfer);
     });
   } catch (error) {
     if (error instanceof Error && (
@@ -3143,8 +3161,8 @@ export interface TaskExtraStockActionInput {
 
 export interface ReconcileTaskMaterialsResult {
   usedRecordsCount: number;
-  returnedItemsCount: number;
-  totalReturnedQty: number;
+  pendingReturnItemsCount: number;
+  totalPendingReturnQty: number;
   addedDebtAmount: number;
 }
 
@@ -3159,7 +3177,7 @@ export async function reconcileTaskMaterialsTransaction(params: {
   const cleanNote = (params.note || '').trim().slice(0, 400);
   const requestIds = Array.from(new Set(params.requestItemUsages.map((u) => u.requestId).filter(Boolean)));
   const extraActions = (params.extraStockActions || []).filter(
-    (a) => (Number(a.usedQuantity) || 0) > 0 || (Number(a.returnQuantity) || 0) > 0
+    (a) => (Number(a.usedQuantity) || 0) > 0
   );
 
   // Lookup map: `${requestId}::${itemIndex}` -> usedQuantity
@@ -3218,38 +3236,38 @@ export async function reconcileTaskMaterialsTransaction(params: {
         stockSnapById.set(matId, stockSnapsList[idx]);
       });
 
-      // Phase 2: Compute inventory deltas and prepare usage/transfer docs
-      const stockDeltaByMatId = new Map<
-        string,
-        { custodySub: number; usedAdd: number; receivedSub: number; warehouseAdd: number }
-      >();
+      // Phase 2: Compute ONLY consumed deltas.
+      // Any unspent quantity (even if FREE) STAYS in technician custody until physically returned & cleared by warehouse!
+      const stockDeltaByMatId = new Map<string, { consumedSub: number; usedAdd: number }>();
       const ensureDelta = (matId: string) => {
         let d = stockDeltaByMatId.get(matId);
         if (!d) {
-          d = { custodySub: 0, usedAdd: 0, receivedSub: 0, warehouseAdd: 0 };
+          d = { consumedSub: 0, usedAdd: 0 };
           stockDeltaByMatId.set(matId, d);
         }
         return d;
       };
 
       let usedRecordsCount = 0;
-      let returnedItemsCount = 0;
-      let totalReturnedQty = 0;
+      let pendingReturnItemsCount = 0;
+      let totalPendingReturnQty = 0;
       let addedDebtAmount = 0;
 
       const usagesToCreate: MaterialUsageRecord[] = [];
-      const transfersToCreate: MaterialTransferRecord[] = [];
       const firstUsageIdByReqId = new Map<string, string>();
+      const pendingReturnByReqId = new Map<string, MaterialRequestItem[]>();
 
       validReqDocs.forEach(({ data: reqData }) => {
         const items = getRequestItems(reqData);
+        const unspentList: MaterialRequestItem[] = [];
+
         items.forEach((it, idx) => {
           const issuedQty = Math.max(0, Number(it.quantity) || 0);
           const rawUsed = usedByReqItem.get(`${reqData.id}::${idx}`);
           const usedQty = Number(
             Math.max(0, Math.min(issuedQty, rawUsed === undefined ? issuedQty : rawUsed)).toFixed(3)
           );
-          const returnedQty = Number(Math.max(0, issuedQty - usedQty).toFixed(3));
+          const unspentQty = Number(Math.max(0, issuedQty - usedQty).toFixed(3));
           const origPrice = Math.max(0, Math.round(Number(it.disbursementPrice) || 0));
           const usedAmount =
             issuedQty > 0 && origPrice > 0
@@ -3257,15 +3275,15 @@ export async function reconcileTaskMaterialsTransaction(params: {
                 ? origPrice
                 : Math.min(origPrice, Math.round((origPrice * usedQty) / issuedQty))
               : 0;
+          const unspentPrice = Math.max(0, origPrice - usedAmount);
           const billingType: MaterialBillingType = origPrice > 0 ? 'paid' : 'free';
           const hasLinkedMat = !!it.materialId && it.materialId !== 'custom_request';
 
-          if (hasLinkedMat) {
+          // Only deduct the CONSUMED portion from technician custody; unspent stays in custody!
+          if (hasLinkedMat && usedQty > 0) {
             const d = ensureDelta(it.materialId!);
-            d.custodySub = Number((d.custodySub + issuedQty).toFixed(3));
+            d.consumedSub = Number((d.consumedSub + usedQty).toFixed(3));
             d.usedAdd = Number((d.usedAdd + usedQty).toFixed(3));
-            d.receivedSub = Number((d.receivedSub + returnedQty).toFixed(3));
-            d.warehouseAdd = Number((d.warehouseAdd + returnedQty).toFixed(3));
           }
 
           if (usedQty > 0) {
@@ -3287,7 +3305,7 @@ export async function reconcileTaskMaterialsTransaction(params: {
             const noteParts = [
               cleanNote || reqData.note?.trim(),
               `صرف فعلي للمهمة ${params.task.taskNumber}`,
-              returnedQty > 0 ? `أُرجِع للمخزن ${returnedQty} ${it.unit}` : '',
+              unspentQty > 0 ? `متبقٍ بذمة الفني بانتظار الإرجاع: ${unspentQty} ${it.unit}` : '',
             ]
               .filter(Boolean)
               .join(' — ')
@@ -3311,7 +3329,6 @@ export async function reconcileTaskMaterialsTransaction(params: {
               isSettled: billingType === 'free' || usedAmount === 0,
               settledAt: billingType === 'free' || usedAmount === 0 ? nowIso : null,
               settledBy: billingType === 'free' || usedAmount === 0 ? params.technician.fullName : '',
-              ...(returnedQty > 0 ? { returnedQuantity: returnedQty } : {}),
               note: noteParts,
               createdAt: nowIso,
             });
@@ -3321,139 +3338,93 @@ export async function reconcileTaskMaterialsTransaction(params: {
             }
           }
 
-          if (returnedQty > 0) {
-            returnedItemsCount += 1;
-            totalReturnedQty = Number((totalReturnedQty + returnedQty).toFixed(3));
-            const transferId = `tr_${Date.now()}_r${idx}_${Math.random().toString(36).substring(2, 6)}`;
-            transfersToCreate.push({
-              id: transferId,
-              type: 'return_to_warehouse',
-              technicianId: params.technician.id,
-              technicianName: params.technician.fullName,
-              materialId: it.materialId || 'custom_request',
+          if (unspentQty > 0) {
+            pendingReturnItemsCount += 1;
+            totalPendingReturnQty = Number((totalPendingReturnQty + unspentQty).toFixed(3));
+            unspentList.push({
+              ...(it.materialId ? { materialId: it.materialId } : {}),
               materialName: it.materialName,
               unit: it.unit,
-              quantity: returnedQty,
-              performedBy: params.technician.fullName,
-              note: `إرجاع فائض للمخزن بعد إتمام المهمة ${params.task.taskNumber}${cleanNote ? ` — ${cleanNote}` : ''}`.slice(0, 300),
-              createdAt: nowIso,
+              quantity: unspentQty,
+              disbursementPrice: unspentPrice,
             });
           }
         });
+
+        pendingReturnByReqId.set(reqData.id, unspentList);
       });
 
-      // Validate and process extra custody stock actions (items issued directly from warehouse earlier)
+      // Validate and process extra custody stock consumption only (returns are confirmed by warehouse)
       extraActions.forEach((act, idx) => {
         const stockSnap = stockSnapById.get(act.materialId);
         if (!stockSnap || !stockSnap.exists()) return;
         const stockData = stockSnap.data() as TechnicianMaterialStock;
         const prevDelta = ensureDelta(act.materialId);
-        const remainingAvailable = Math.max(0, (Number(stockData.quantity) || 0) - prevDelta.custodySub);
+        const remainingAvailable = Math.max(0, (Number(stockData.quantity) || 0) - prevDelta.consumedSub);
 
         const usedQty = Number(Math.max(0, Number(act.usedQuantity) || 0).toFixed(3));
-        const retQty = Number(Math.max(0, Number(act.returnQuantity) || 0).toFixed(3));
-        if (usedQty + retQty > remainingAvailable + 0.0005) {
+        if (usedQty <= 0) return;
+        if (usedQty > remainingAvailable + 0.0005) {
           throw new Error(
-            `المجموع (${usedQty + retQty}) للمادة "${stockData.materialName}" يتجاوز المتبقي بعهدتك (${remainingAvailable}).`
+            `الكمية المصروفة (${usedQty}) للمادة "${stockData.materialName}" تتجاوز المتبقي بعهدتك (${remainingAvailable}).`
           );
         }
 
-        prevDelta.custodySub = Number((prevDelta.custodySub + usedQty + retQty).toFixed(3));
+        prevDelta.consumedSub = Number((prevDelta.consumedSub + usedQty).toFixed(3));
         prevDelta.usedAdd = Number((prevDelta.usedAdd + usedQty).toFixed(3));
-        prevDelta.receivedSub = Number((prevDelta.receivedSub + retQty).toFixed(3));
-        prevDelta.warehouseAdd = Number((prevDelta.warehouseAdd + retQty).toFixed(3));
 
-        if (usedQty > 0) {
-          const isPaid = act.billingType === 'paid';
-          const amount = isPaid ? Math.max(0, Math.round(Number(act.totalAmountIqd) || 0)) : 0;
-          if (isPaid && amount <= 0) {
-            throw new Error(`يرجى إدخال مبلغ الصرف للمادة "${stockData.materialName}" أو اختيار «مجاني».`);
-          }
-          const usageId = `use_${Date.now()}_ex${idx}_${Math.random().toString(36).substring(2, 6)}`;
-          usagesToCreate.push({
-            id: usageId,
-            taskId: params.task.id,
-            taskNumber: params.task.taskNumber,
-            subscriberName: params.task.subscriberName,
-            technicianId: params.technician.id,
-            technicianName: params.technician.fullName,
-            materialId: stockData.materialId,
-            materialName: stockData.materialName,
-            unit: stockData.unit,
-            quantity: usedQty,
-            referenceUnitPrice: Number(stockData.unitPrice) || 0,
-            billingType: isPaid ? 'paid' : 'free',
-            saleUnitPrice: isPaid && usedQty > 0 ? Math.round(amount / usedQty) : 0,
-            totalAmount: amount,
-            isSettled: !isPaid || amount === 0,
-            settledAt: !isPaid || amount === 0 ? nowIso : null,
-            settledBy: !isPaid || amount === 0 ? params.technician.fullName : '',
-            ...(retQty > 0 ? { returnedQuantity: retQty } : {}),
-            note: [cleanNote, `صرف من العهدة بعد إتمام المهمة ${params.task.taskNumber}`]
-              .filter(Boolean)
-              .join(' — ')
-              .slice(0, 300),
-            createdAt: nowIso,
-          });
-          usedRecordsCount += 1;
-          if (isPaid && amount > 0) {
-            addedDebtAmount += amount;
-          }
+        const isPaid = act.billingType === 'paid';
+        const amount = isPaid ? Math.max(0, Math.round(Number(act.totalAmountIqd) || 0)) : 0;
+        if (isPaid && amount <= 0) {
+          throw new Error(`يرجى إدخال مبلغ الصرف للمادة "${stockData.materialName}" أو اختيار «مجاني».`);
         }
-
-        if (retQty > 0) {
-          returnedItemsCount += 1;
-          totalReturnedQty = Number((totalReturnedQty + retQty).toFixed(3));
-          const transferId = `tr_${Date.now()}_exr${idx}_${Math.random().toString(36).substring(2, 6)}`;
-          transfersToCreate.push({
-            id: transferId,
-            type: 'return_to_warehouse',
-            technicianId: params.technician.id,
-            technicianName: params.technician.fullName,
-            materialId: stockData.materialId,
-            materialName: stockData.materialName,
-            unit: stockData.unit,
-            quantity: retQty,
-            performedBy: params.technician.fullName,
-            note: `إرجاع فائض من العهدة للمخزن بعد إتمام المهمة ${params.task.taskNumber}`.slice(0, 300),
-            createdAt: nowIso,
-          });
+        const usageId = `use_${Date.now()}_ex${idx}_${Math.random().toString(36).substring(2, 6)}`;
+        usagesToCreate.push({
+          id: usageId,
+          taskId: params.task.id,
+          taskNumber: params.task.taskNumber,
+          subscriberName: params.task.subscriberName,
+          technicianId: params.technician.id,
+          technicianName: params.technician.fullName,
+          materialId: stockData.materialId,
+          materialName: stockData.materialName,
+          unit: stockData.unit,
+          quantity: usedQty,
+          referenceUnitPrice: Number(stockData.unitPrice) || 0,
+          billingType: isPaid ? 'paid' : 'free',
+          saleUnitPrice: isPaid && usedQty > 0 ? Math.round(amount / usedQty) : 0,
+          totalAmount: amount,
+          isSettled: !isPaid || amount === 0,
+          settledAt: !isPaid || amount === 0 ? nowIso : null,
+          settledBy: !isPaid || amount === 0 ? params.technician.fullName : '',
+          note: [cleanNote, `صرف من العهدة بعد إتمام المهمة ${params.task.taskNumber}`]
+            .filter(Boolean)
+            .join(' — ')
+            .slice(0, 300),
+          createdAt: nowIso,
+        });
+        usedRecordsCount += 1;
+        if (isPaid && amount > 0) {
+          addedDebtAmount += amount;
         }
       });
 
       // Phase 3: Apply all writes atomically
       stockDeltaByMatId.forEach((delta, matId) => {
+        if (delta.consumedSub <= 0) return;
         const stockSnap = stockSnapById.get(matId);
         if (stockSnap && stockSnap.exists()) {
           const prevStock = stockSnap.data() as TechnicianMaterialStock;
           transaction.update(stockSnap.ref, {
-            quantity: Number(Math.max(0, (Number(prevStock.quantity) || 0) - delta.custodySub).toFixed(3)),
+            quantity: Number(Math.max(0, (Number(prevStock.quantity) || 0) - delta.consumedSub).toFixed(3)),
             totalUsed: Number(((Number(prevStock.totalUsed) || 0) + delta.usedAdd).toFixed(3)),
-            totalReceived: Number(
-              Math.max(0, (Number(prevStock.totalReceived) || 0) - delta.receivedSub).toFixed(3)
-            ),
             updatedAt: nowIso,
           });
-        }
-
-        if (delta.warehouseAdd > 0) {
-          const matSnap = matSnapById.get(matId);
-          if (matSnap && matSnap.exists()) {
-            const matData = matSnap.data() as MaterialItem;
-            transaction.update(matSnap.ref, {
-              stockQuantity: Number(((Number(matData.stockQuantity) || 0) + delta.warehouseAdd).toFixed(3)),
-              updatedAt: nowIso,
-            });
-          }
         }
       });
 
       usagesToCreate.forEach((usage) => {
         transaction.set(doc(db, MATERIAL_USAGES_COLLECTION, usage.id), usage);
-      });
-
-      transfersToCreate.forEach((transfer) => {
-        transaction.set(doc(db, MATERIAL_TRANSFERS_COLLECTION, transfer.id), transfer);
       });
 
       if (addedDebtAmount > 0 && userSnap.exists()) {
@@ -3467,20 +3438,43 @@ export async function reconcileTaskMaterialsTransaction(params: {
 
       validReqDocs.forEach(({ ref, data }) => {
         const firstUsageId = firstUsageIdByReqId.get(data.id);
-        transaction.update(ref, {
-          custodyStatus: 'reconciled',
-          custodyReconciledAt: nowIso,
-          custodyReconciledBy: params.technician.fullName.slice(0, 120),
-          custodyReconciledNote: cleanNote,
-          ...(firstUsageId ? { usageRecordId: firstUsageId } : {}),
-          updatedAt: nowIso,
-        });
+        const unspentList = pendingReturnByReqId.get(data.id) || [];
+        const hasPendingReturn = unspentList.length > 0;
+
+        if (hasPendingReturn) {
+          const summaryText = unspentList
+            .map((it) => `${it.materialName} (${it.quantity} ${it.unit}${it.disbursementPrice === 0 ? ' - مجاني' : ''})`)
+            .join('، ');
+          transaction.update(ref, {
+            custodyStatus: 'pending_return',
+            pendingReturnItems: unspentList.slice(0, 30),
+            custodyReconciledAt: nowIso,
+            custodyReconciledBy: params.technician.fullName.slice(0, 120),
+            custodyReconciledNote: (
+              cleanNote
+                ? `${cleanNote} — بانتظار الإرجاع للمخزن: ${summaryText}`
+                : `لم يُصرف — يبقى بذمة الفني بانتظار الإرجاع للمخزن وتصفير الذمة: ${summaryText}`
+            ).slice(0, 400),
+            ...(firstUsageId ? { usageRecordId: firstUsageId } : {}),
+            updatedAt: nowIso,
+          });
+        } else {
+          transaction.update(ref, {
+            custodyStatus: 'reconciled',
+            pendingReturnItems: deleteField(),
+            custodyReconciledAt: nowIso,
+            custodyReconciledBy: params.technician.fullName.slice(0, 120),
+            custodyReconciledNote: cleanNote || 'تم صرف كامل الكمية على المهمة',
+            ...(firstUsageId ? { usageRecordId: firstUsageId } : {}),
+            updatedAt: nowIso,
+          });
+        }
       });
 
       return {
         usedRecordsCount,
-        returnedItemsCount,
-        totalReturnedQty,
+        pendingReturnItemsCount,
+        totalPendingReturnQty,
         addedDebtAmount,
       };
     });
@@ -3492,6 +3486,141 @@ export async function reconcileTaskMaterialsTransaction(params: {
       throw error;
     }
     handleFirestoreError(error, OperationType.WRITE, `${MATERIAL_REQUESTS_COLLECTION}/reconcile`);
+    throw error;
+  }
+}
+
+export async function confirmReturnPendingRequestTransaction(params: {
+  requestId: string;
+  performedBy: string;
+  note?: string;
+}): Promise<{ returnedItemsCount: number; totalReturnedQty: number }> {
+  const reqRef = doc(db, MATERIAL_REQUESTS_COLLECTION, params.requestId);
+  const nowIso = new Date().toISOString();
+  const cleanNote = (params.note || '').trim().slice(0, 300);
+
+  try {
+    return await runTransaction(db, async (transaction) => {
+      const reqSnap = await transaction.get(reqRef);
+      if (!reqSnap.exists()) {
+        throw new Error('طلب المواد غير موجود.');
+      }
+      const reqData = reqSnap.data() as WarehouseMaterialRequest;
+      if (reqData.status !== 'approved' || reqData.custodyStatus !== 'pending_return') {
+        throw new Error('هذا الطلب ليس بانتظار الإرجاع للمخزن.');
+      }
+
+      const itemsToReturn =
+        Array.isArray(reqData.pendingReturnItems) && reqData.pendingReturnItems.length > 0
+          ? reqData.pendingReturnItems
+          : getRequestItems(reqData);
+
+      const linkedMatIds = Array.from(
+        new Set(
+          itemsToReturn
+            .map((it) => it.materialId)
+            .filter((id): id is string => !!id && id !== 'custom_request')
+        )
+      );
+
+      const [matSnaps, stockSnaps] = await Promise.all([
+        Promise.all(linkedMatIds.map((mid) => transaction.get(doc(db, MATERIALS_COLLECTION, mid)))),
+        Promise.all(
+          linkedMatIds.map((mid) =>
+            transaction.get(doc(db, TECH_INVENTORY_COLLECTION, `${reqData.technicianId}_${mid}`))
+          )
+        ),
+      ]);
+
+      const matById = new Map<string, (typeof matSnaps)[number]>();
+      const stockById = new Map<string, (typeof stockSnaps)[number]>();
+      linkedMatIds.forEach((mid, i) => {
+        matById.set(mid, matSnaps[i]);
+        stockById.set(mid, stockSnaps[i]);
+      });
+
+      const returnQtyByMatId = new Map<string, number>();
+      let returnedItemsCount = 0;
+      let totalReturnedQty = 0;
+      const transfers: MaterialTransferRecord[] = [];
+
+      itemsToReturn.forEach((it, idx) => {
+        const qty = Number(Math.max(0, Number(it.quantity) || 0).toFixed(3));
+        if (qty <= 0) return;
+
+        if (it.materialId && it.materialId !== 'custom_request') {
+          returnQtyByMatId.set(
+            it.materialId,
+            Number(((returnQtyByMatId.get(it.materialId) || 0) + qty).toFixed(3))
+          );
+        }
+
+        returnedItemsCount += 1;
+        totalReturnedQty = Number((totalReturnedQty + qty).toFixed(3));
+        const transferId = `tr_${Date.now()}_pr${idx}_${Math.random().toString(36).substring(2, 6)}`;
+        transfers.push({
+          id: transferId,
+          type: 'return_to_warehouse',
+          technicianId: reqData.technicianId,
+          technicianName: reqData.technicianName,
+          materialId: it.materialId || 'custom_request',
+          materialName: it.materialName,
+          unit: it.unit,
+          quantity: qty,
+          performedBy: params.performedBy.slice(0, 120),
+          note: (
+            cleanNote ||
+            `استلام مرتجع من ذمة الفني للمهمة ${reqData.taskNumber}${it.disbursementPrice === 0 ? ' (مجاني)' : ''}`
+          ).slice(0, 300),
+          createdAt: nowIso,
+        });
+      });
+
+      returnQtyByMatId.forEach((qty, matId) => {
+        const stockSnap = stockById.get(matId);
+        if (stockSnap && stockSnap.exists()) {
+          const prev = stockSnap.data() as TechnicianMaterialStock;
+          transaction.update(stockSnap.ref, {
+            quantity: Number(Math.max(0, (Number(prev.quantity) || 0) - qty).toFixed(3)),
+            totalReceived: Number(Math.max(0, (Number(prev.totalReceived) || 0) - qty).toFixed(3)),
+            updatedAt: nowIso,
+          });
+        }
+        const matSnap = matById.get(matId);
+        if (matSnap && matSnap.exists()) {
+          const prevMat = matSnap.data() as MaterialItem;
+          transaction.update(matSnap.ref, {
+            stockQuantity: Number(((Number(prevMat.stockQuantity) || 0) + qty).toFixed(3)),
+            updatedAt: nowIso,
+          });
+        }
+      });
+
+      transfers.forEach((t) => {
+        transaction.set(doc(db, MATERIAL_TRANSFERS_COLLECTION, t.id), t);
+      });
+
+      transaction.update(reqRef, {
+        custodyStatus: 'reconciled',
+        pendingReturnItems: deleteField(),
+        custodyReconciledAt: nowIso,
+        custodyReconciledBy: params.performedBy.slice(0, 120),
+        custodyReconciledNote: (
+          cleanNote || `تم استلام المرتجع للمخزن وتصفير الذمة بواسطة ${params.performedBy}`
+        ).slice(0, 400),
+        updatedAt: nowIso,
+      });
+
+      return { returnedItemsCount, totalReturnedQty };
+    });
+  } catch (error) {
+    if (error instanceof Error && (
+      error.message.includes('طلب المواد') ||
+      error.message.includes('بانتظار الإرجاع')
+    )) {
+      throw error;
+    }
+    handleFirestoreError(error, OperationType.WRITE, `${MATERIAL_REQUESTS_COLLECTION}/${params.requestId}`);
     throw error;
   }
 }

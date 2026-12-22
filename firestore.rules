@@ -62,7 +62,7 @@ service cloud.firestore {
           'supervisorReviewedById', 'supervisorReviewedBy', 'supervisorReviewedAt', 'supervisorNote',
           'managerReviewedById', 'managerReviewedBy', 'managerReviewedAt', 'managerNote',
           'usageRecordId', 'transferRecordId',
-          'custodyStatus', 'custodyReconciledAt', 'custodyReconciledBy', 'custodyReconciledNote'
+          'custodyStatus', 'pendingReturnItems', 'custodyReconciledAt', 'custodyReconciledBy', 'custodyReconciledNote'
         ])
         && data.id is string && data.id.size() <= 128
         && data.taskId is string && data.taskId.size() <= 128
@@ -90,7 +90,8 @@ service cloud.firestore {
         && (!('managerNote' in data) || (data.managerNote is string && data.managerNote.size() <= 400))
         && (!('usageRecordId' in data) || (data.usageRecordId is string && data.usageRecordId.size() <= 128))
         && (!('transferRecordId' in data) || (data.transferRecordId is string && data.transferRecordId.size() <= 128))
-        && (!('custodyStatus' in data) || data.custodyStatus in ['in_custody', 'reconciled'])
+        && (!('custodyStatus' in data) || data.custodyStatus in ['in_custody', 'pending_return', 'reconciled'])
+        && (!('pendingReturnItems' in data) || (data.pendingReturnItems is list && data.pendingReturnItems.size() <= 30))
         && (!('custodyReconciledAt' in data) || data.custodyReconciledAt == null || (data.custodyReconciledAt is string && data.custodyReconciledAt.size() <= 50))
         && (!('custodyReconciledBy' in data) || (data.custodyReconciledBy is string && data.custodyReconciledBy.size() <= 120))
         && (!('custodyReconciledNote' in data) || (data.custodyReconciledNote is string && data.custodyReconciledNote.size() <= 400));
@@ -113,7 +114,7 @@ service cloud.firestore {
           || (
             resource.data.status == 'approved'
             && request.resource.data.status == 'approved'
-            && request.resource.data.custodyStatus == 'reconciled'
+            && request.resource.data.custodyStatus in ['pending_return', 'reconciled']
           )
         );
       allow delete: if isValidRequestId(requestId);

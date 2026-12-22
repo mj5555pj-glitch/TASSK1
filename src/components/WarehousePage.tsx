@@ -144,6 +144,10 @@ interface Props {
     requestId: string;
     note?: string;
   }) => Promise<void>;
+  onConfirmReturnPendingRequest?: (params: {
+    requestId: string;
+    note?: string;
+  }) => Promise<void>;
   openRequestsSignal?: number;
 }
 
@@ -179,6 +183,7 @@ export const WarehousePage: React.FC<Props> = ({
   onSupervisorReviewMaterialRequest,
   onManagerApproveMaterialRequest,
   onManagerRejectMaterialRequest,
+  onConfirmReturnPendingRequest,
   openRequestsSignal = 0,
 }) => {
   const [activeTab, setActiveTab] = useState<WarehouseTab>('materials');
@@ -189,11 +194,114 @@ export const WarehousePage: React.FC<Props> = ({
     }
   }, [openRequestsSignal]);
 
+  const pendingReturnRequests = materialRequests.filter(
+    (r) => r.status === 'approved' && r.custodyStatus === 'pending_return'
+  );
   const actionableRequestsCount = materialRequests.filter((r) =>
     manager.role === 'supervisor'
       ? r.status === 'pending_supervisor'
       : r.status === 'pending_manager'
   ).length;
+
+  const handleConfirmPendingReturn = async (req: WarehouseMaterialRequest) => {
+    if (!onConfirmReturnPendingRequest) return;
+    setError(null);
+    try {
+      setBusyKey(`ret_req_${req.id}`);
+      await onConfirmReturnPendingRequest({ requestId: req.id });
+      showSuccessToast(`تم استلام مرتجع المهمة ${req.taskNumber} من الفني ${req.technicianName} وإرجاعه للمخزن وتصفير الذمة.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'تعذر استلام المرتجع وتصفير الذمة.');
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const renderPendingReturnBanner = () => {
+    if (pendingReturnRequests.length === 0) return null;
+    return (
+      <div className="bg-amber-50/90 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-500/40 rounded-2xl p-4 sm:p-5 space-y-3 shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-amber-200 dark:border-amber-500/30">
+          <div className="flex items-center gap-2">
+            <Undo2 className="w-5 h-5 text-amber-700 dark:text-amber-300 shrink-0" />
+            <div>
+              <h3 className="text-sm sm:text-base font-black text-amber-950 dark:text-amber-100">
+                أغراض بذمة الفنيين بانتظار الإرجاع للمخزن ({pendingReturnRequests.length})
+              </h3>
+              <p className="text-[11px] text-amber-800 dark:text-amber-300">
+                تشمل المواد المجانية والمدفوعة التي لم تُصرف في المهام — تبقى بذمة الفني لحين تأكيد استلامها وتصفير الذمة.
+              </p>
+            </div>
+          </div>
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          {pendingReturnRequests.map((req) => {
+            const itemsList =
+              Array.isArray(req.pendingReturnItems) && req.pendingReturnItems.length > 0
+                ? req.pendingReturnItems
+                : req.items && req.items.length > 0
+                  ? req.items
+                  : [
+                      {
+                        materialId: req.materialId,
+                        materialName: req.materialName,
+                        unit: req.unit,
+                        quantity: req.quantity,
+                        disbursementPrice: req.disbursementPrice,
+                      },
+                    ];
+            const isBusy = busyKey === `ret_req_${req.id}`;
+            return (
+              <div
+                key={req.id}
+                className="bg-white dark:bg-slate-900 border border-amber-200 dark:border-amber-500/35 rounded-xl p-3.5 space-y-2.5"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <div className="text-xs sm:text-sm font-black text-slate-900 dark:text-white">
+                      {req.technicianName}
+                    </div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                      المهمة <span className="font-mono font-bold text-blue-600 dark:text-blue-400" dir="ltr">{req.taskNumber}</span> · {req.subscriberName}
+                    </div>
+                  </div>
+                  <span className="px-2 py-0.5 rounded-lg bg-amber-100 dark:bg-amber-500/20 text-amber-800 dark:text-amber-300 text-[10px] font-bold shrink-0">
+                    بانتظار الإرجاع
+                  </span>
+                </div>
+                <div className="space-y-1 text-xs">
+                  {itemsList.map((it, idx) => (
+                    <div
+                      key={`${req.id}_wpr_${idx}`}
+                      className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800"
+                    >
+                      <span className="font-bold text-slate-900 dark:text-white">
+                        {it.materialName} — {formatQuantity(it.quantity)} {it.unit}
+                      </span>
+                      <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400" dir="ltr">
+                        {it.disbursementPrice > 0 ? formatIQD(it.disbursementPrice) : 'مجاني'}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+                {canSettleDebts && onConfirmReturnPendingRequest && (
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => handleConfirmPendingReturn(req)}
+                    className="w-full py-2 px-3 rounded-xl bg-teal-600 hover:bg-teal-500 disabled:opacity-50 text-white text-xs font-black flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <CheckCircle2 className="w-4 h-4 shrink-0" />
+                    <span>{isBusy ? 'جاري الاستلام والتصفير...' : 'استلام وإرجاع للمخزن وتصفير الذمة'}</span>
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    );
+  };
   const [searchQuery, setSearchQuery] = useState('');
   const [toast, setToast] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -1057,6 +1165,13 @@ export const WarehousePage: React.FC<Props> = ({
         >
           <Send className="w-4 h-4 shrink-0" />
           <span>عهدة الفنيين</span>
+          {pendingReturnRequests.length > 0 && (
+            <span className={`px-1.5 py-0.5 rounded-md text-[10px] font-black tabular-nums ${
+              activeTab === 'custody' ? 'bg-white text-indigo-700' : 'bg-amber-100 dark:bg-amber-500/20 text-amber-800 dark:text-amber-300'
+            }`}>
+              {pendingReturnRequests.length}
+            </span>
+          )}
         </button>
 
         <button
@@ -1122,6 +1237,7 @@ export const WarehousePage: React.FC<Props> = ({
           onSupervisorReview={onSupervisorReviewMaterialRequest}
           onManagerApprove={onManagerApproveMaterialRequest}
           onManagerReject={onManagerRejectMaterialRequest}
+          onConfirmReturnPendingRequest={onConfirmReturnPendingRequest}
         />
       )}
 
@@ -1410,6 +1526,7 @@ export const WarehousePage: React.FC<Props> = ({
       {/* TAB 2: Issue to Technician & Technician Custody */}
       {activeTab === 'custody' && (
         <div className="space-y-6">
+          {renderPendingReturnBanner()}
           {/* Issue Material to Technician Form */}
           <form
             onSubmit={handleIssueSubmit}
@@ -1714,6 +1831,7 @@ export const WarehousePage: React.FC<Props> = ({
       {/* TAB 3: Technician Warehouse MATERIAL Debts & Settlement (STRICTLY separated from task collections) */}
       {activeTab === 'debts' && (
         <div className="space-y-6">
+          {renderPendingReturnBanner()}
           {/* Technician Material Debt Settlement Cards */}
           <div className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">

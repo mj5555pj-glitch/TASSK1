@@ -280,7 +280,20 @@
         "managerNote": { "type": "string", "maxLength": 400 },
         "usageRecordId": { "type": "string", "maxLength": 128 },
         "transferRecordId": { "type": "string", "maxLength": 128 },
-        "custodyStatus": { "type": "string", "enum": ["in_custody", "reconciled"] },
+        "custodyStatus": { "type": "string", "enum": ["in_custody", "pending_return", "reconciled"] },
+        "pendingReturnItems": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "materialId": { "type": "string", "maxLength": 128 },
+              "materialName": { "type": "string", "maxLength": 150 },
+              "unit": { "type": "string", "maxLength": 50 },
+              "quantity": { "type": "number" },
+              "disbursementPrice": { "type": "number" }
+            }
+          }
+        },
         "custodyReconciledAt": { "type": "string", "maxLength": 50 },
         "custodyReconciledBy": { "type": "string", "maxLength": 120 },
         "custodyReconciledNote": { "type": "string", "maxLength": 400 }

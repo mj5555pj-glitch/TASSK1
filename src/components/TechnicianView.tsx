@@ -462,7 +462,7 @@ export const TechnicianView: React.FC<Props> = ({
 
   const getMaterialRequestStatusInfo = (
     status: MaterialRequestStatus,
-    custodyStatus?: 'in_custody' | 'reconciled'
+    custodyStatus?: 'in_custody' | 'pending_return' | 'reconciled'
   ) => {
     switch (status) {
       case 'pending_supervisor':
@@ -478,13 +478,19 @@ export const TechnicianView: React.FC<Props> = ({
       case 'approved':
         if (custodyStatus === 'in_custody') {
           return {
-            label: 'بذمتك (بانتظار جرد المهمة)',
+            label: 'بذمتك (بانتظار تحديد المصروف)',
             badgeClass: 'bg-violet-100 dark:bg-violet-500/20 text-violet-800 dark:text-violet-300',
+          };
+        }
+        if (custodyStatus === 'pending_return') {
+          return {
+            label: 'بذمتك — بانتظار الإرجاع للمخزن',
+            badgeClass: 'bg-amber-100 dark:bg-amber-500/20 text-amber-800 dark:text-amber-300',
           };
         }
         if (custodyStatus === 'reconciled') {
           return {
-            label: 'تم الجرد وإرجاع الفائض',
+            label: 'تم الجرد وتصفير الذمة',
             badgeClass: 'bg-emerald-100 dark:bg-emerald-500/20 text-emerald-800 dark:text-emerald-300',
           };
         }
@@ -1234,7 +1240,7 @@ export const TechnicianView: React.FC<Props> = ({
                                   className="px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-[11px] font-bold flex items-center gap-1 transition-colors cursor-pointer"
                                 >
                                   <RotateCcw className="w-3 h-3" />
-                                  <span>تحديد المصروف وإرجاع الفائض للمخزن</span>
+                                  <span>تحديد المصروف للمهمة</span>
                                 </button>
                               </div>
                             )}
@@ -2751,7 +2757,7 @@ export const TechnicianView: React.FC<Props> = ({
                             <span className="font-bold text-amber-900 dark:text-amber-200 flex items-center gap-1.5">
                               <AlertCircle className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
                               <span>
-                                لديك {pendingCustodyReqs.length} طلب مواد بذمتك بانتظار تحديد المصروف وإرجاع الفائض للمخزن
+                                لديك {pendingCustodyReqs.length} طلب مواد بذمتك بانتظار تحديد المصروف للمهمة
                               </span>
                             </span>
                             <button
@@ -2760,7 +2766,7 @@ export const TechnicianView: React.FC<Props> = ({
                               className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
                             >
                               <RotateCcw className="w-3.5 h-3.5" />
-                              <span>تحديد المصروف وإرجاع للمخزن</span>
+                              <span>تحديد المصروف</span>
                             </button>
                           </div>
                         )}
@@ -2798,7 +2804,7 @@ export const TechnicianView: React.FC<Props> = ({
           onConfirm={async (payload) => {
             await onReconcileTaskMaterials(payload);
             setReqSuccessMsg(
-              `تم جرد مواد المهمة ${reconcilingTask.taskNumber} وتسجيل المصروف وإرجاع المتبقي إلى المخزن بنجاح.`
+              `تم تسجيل مصروف المهمة ${reconcilingTask.taskNumber}. أي غرض لم يُصرف (حتى لو كان مجانياً) يبقى مسجلاً بذمتك لحين إرجاعه للمخزن وتصفير الذمة.`
             );
             setReconcilingTask(null);
           }}

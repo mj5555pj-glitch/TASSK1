@@ -40,6 +40,10 @@ interface Props {
     requestId: string;
     note?: string;
   }) => Promise<void>;
+  onConfirmReturnPendingRequest?: (params: {
+    requestId: string;
+    note?: string;
+  }) => Promise<void>;
   standalone?: boolean;
 }
 
@@ -52,6 +56,7 @@ export const MaterialRequestsPanel: React.FC<Props> = ({
   onSupervisorReview,
   onManagerApprove,
   onManagerReject,
+  onConfirmReturnPendingRequest,
   standalone = false,
 }) => {
   const isSupervisor = currentUser.role === 'supervisor';
@@ -188,7 +193,7 @@ export const MaterialRequestsPanel: React.FC<Props> = ({
 
   const getStatusMeta = (
     status: MaterialRequestStatus,
-    custodyStatus?: 'in_custody' | 'reconciled'
+    custodyStatus?: 'in_custody' | 'pending_return' | 'reconciled'
   ) => {
     switch (status) {
       case 'pending_supervisor':
@@ -206,14 +211,21 @@ export const MaterialRequestsPanel: React.FC<Props> = ({
       case 'approved':
         if (custodyStatus === 'in_custody') {
           return {
-            label: 'بذمة الفني (بانتظار جرد المهمة)',
+            label: 'بذمة الفني (بانتظار تحديد المصروف)',
             className:
               'text-violet-700 dark:text-violet-300 bg-violet-50 dark:bg-violet-500/15 border-violet-200 dark:border-violet-500/30',
           };
         }
+        if (custodyStatus === 'pending_return') {
+          return {
+            label: 'بذمة الفني — بانتظار الإرجاع للمخزن',
+            className:
+              'text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-500/15 border-amber-300 dark:border-amber-500/40',
+          };
+        }
         if (custodyStatus === 'reconciled') {
           return {
-            label: 'تم الجرد وإرجاع الفائض للمخزن',
+            label: 'تم الجرد وتصفير الذمة',
             className:
               'text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-500/15 border-emerald-200 dark:border-emerald-500/30',
           };
@@ -678,6 +690,57 @@ export const MaterialRequestsPanel: React.FC<Props> = ({
                   <div className="pt-2.5 border-t border-slate-200 dark:border-slate-800 text-[11px] text-amber-700 dark:text-amber-300 font-semibold flex items-center gap-1.5">
                     <Clock className="w-3.5 h-3.5 shrink-0" />
                     <span>بانتظار موافقة مسؤول الصيانات أولاً قبل وصوله للموافقة النهائية.</span>
+                  </div>
+                )}
+
+                {req.status === 'approved' && req.custodyStatus === 'pending_return' && (
+                  <div className="pt-3 border-t border-amber-200 dark:border-amber-500/35 space-y-2">
+                    <div className="p-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-500/35 space-y-1 text-[11px]">
+                      <div className="font-black text-amber-900 dark:text-amber-200">
+                        أغراض لم تُصرف — بذمة الفني لحين الإرجاع للمخزن:
+                      </div>
+                      {(req.pendingReturnItems && req.pendingReturnItems.length > 0
+                        ? req.pendingReturnItems
+                        : getRequestItems(req)
+                      ).map((it, idx) => (
+                        <div key={`${req.id}_pr_${idx}`} className="flex items-center justify-between gap-2 text-amber-900 dark:text-amber-200">
+                          <span className="font-bold">
+                            {it.materialName} × {formatQuantity(it.quantity)} {it.unit}
+                          </span>
+                          <span className="font-mono font-bold" dir="ltr">
+                            {it.disbursementPrice > 0 ? formatIQD(it.disbursementPrice) : 'مجاني'}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+
+                    {isManager && onConfirmReturnPendingRequest && (
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={async () => {
+                          setError(null);
+                          setToast(null);
+                          setBusyId(req.id);
+                          try {
+                            await onConfirmReturnPendingRequest({
+                              requestId: req.id,
+                              note: (noteByRequestId[req.id] || '').trim() || undefined,
+                            });
+                            setNoteByRequestId((prev) => ({ ...prev, [req.id]: '' }));
+                            setToast(`تم استلام المرتجع من الفني (${req.technicianName}) وإرجاعه للمخزن وتصفير الذمة.`);
+                          } catch (err) {
+                            setError(err instanceof Error ? err.message : 'تعذر تأكيد استلام المرتجع.');
+                          } finally {
+                            setBusyId(null);
+                          }
+                        }}
+                        className="w-full py-2 px-3 rounded-xl bg-teal-600 hover:bg-teal-500 disabled:opacity-50 text-white text-xs font-black flex items-center justify-center gap-1.5 shadow-sm cursor-pointer"
+                      >
+                        <CheckCircle2 className="w-4 h-4 shrink-0" />
+                        <span>{isBusy ? 'جاري الاستلام والتصفير...' : 'استلام المرتجع للمخزن وتصفير الذمة'}</span>
+                      </button>
+                    )}
                   </div>
                 )}
               </div>

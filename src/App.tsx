@@ -91,6 +91,7 @@ import {
   approveMaterialRequestByManagerTransaction,
   rejectMaterialRequestByManagerInFirebase,
   reconcileTaskMaterialsTransaction,
+  confirmReturnPendingRequestTransaction,
   TaskRequestItemUsageInput,
   TaskExtraStockActionInput,
   ReconcileTaskMaterialsResult,
@@ -1727,6 +1728,20 @@ export default function App() {
     return result;
   };
 
+  const handleConfirmReturnPendingRequest = async (params: {
+    requestId: string;
+    note?: string;
+  }) => {
+    const active = currentUserRef.current || currentUser;
+    if (!active || active.role !== 'manager') return;
+    await confirmReturnPendingRequestTransaction({
+      requestId: params.requestId,
+      performedBy: active.fullName,
+      note: params.note,
+    });
+    playSuccessSound();
+  };
+
   const handleManagerRejectMaterialRequest = async (params: {
     requestId: string;
     note?: string;
@@ -2189,6 +2204,7 @@ export default function App() {
                 onSupervisorReviewMaterialRequest={handleSupervisorReviewMaterialRequest}
                 onManagerApproveMaterialRequest={handleManagerApproveMaterialRequest}
                 onManagerRejectMaterialRequest={handleManagerRejectMaterialRequest}
+                onConfirmReturnPendingRequest={handleConfirmReturnPendingRequest}
                 openRequestsSignal={openWarehouseRequestsSignal}
               />
             )}
@@ -2203,6 +2219,7 @@ export default function App() {
                   onSupervisorReview={handleSupervisorReviewMaterialRequest}
                   onManagerApprove={handleManagerApproveMaterialRequest}
                   onManagerReject={handleManagerRejectMaterialRequest}
+                  onConfirmReturnPendingRequest={handleConfirmReturnPendingRequest}
                 />
               )}
 

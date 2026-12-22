@@ -316,7 +316,8 @@ export interface WarehouseMaterialRequest {
   managerNote?: string;
   usageRecordId?: string;
   transferRecordId?: string;
-  custodyStatus?: 'in_custody' | 'reconciled';
+  custodyStatus?: 'in_custody' | 'pending_return' | 'reconciled';
+  pendingReturnItems?: MaterialRequestItem[];
   custodyReconciledAt?: string | null;
   custodyReconciledBy?: string;
   custodyReconciledNote?: string;

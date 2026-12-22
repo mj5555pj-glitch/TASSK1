@@ -267,7 +267,7 @@ export const TaskMaterialsReconciliationModal: React.FC<Props> = ({
               </h3>
               <p className="text-[11px] sm:text-xs text-slate-600 dark:text-slate-400">
                 المهمة <span className="font-mono font-bold" dir="ltr">{task.taskNumber}</span> — {task.subscriberName}.
-                حدد الكمية المصروفة فعلياً، وأي كمية غير مستخدمة سيتم إرجاعها للمخزن تلقائياً.
+                حدد الكمية المصروفة فعلياً، وأي كمية لم تُصرف (حتى لو كانت مجانية) تبقى بذمتك لحين إرجاعها للمخزن وتصفير الذمة.
               </p>
             </div>
           </div>
@@ -311,9 +311,9 @@ export const TaskMaterialsReconciliationModal: React.FC<Props> = ({
                     setUsedMap(next);
                     setError(null);
                   }}
-                  className="px-2 py-1 rounded-lg bg-teal-50 dark:bg-teal-500/15 border border-teal-200 dark:border-teal-500/30 text-[10px] font-bold text-teal-800 dark:text-teal-300 hover:bg-teal-100 cursor-pointer"
+                  className="px-2 py-1 rounded-lg bg-amber-50 dark:bg-amber-500/15 border border-amber-200 dark:border-amber-500/30 text-[10px] font-bold text-amber-800 dark:text-amber-300 hover:bg-amber-100 cursor-pointer"
                 >
-                  إرجاع الكل للمخزن
+                  لم يُصرف شيء (تبقى بذمتي)
                 </button>
               </div>
             </div>
@@ -356,7 +356,7 @@ export const TaskMaterialsReconciliationModal: React.FC<Props> = ({
                       }`}
                     >
                       {isFree ? <Gift className="w-3 h-3" /> : <Coins className="w-3 h-3" />}
-                      <span>{isFree ? 'مجاني (يبقى بالذمة حتى الجرد)' : formatIQD(r.disbursementPrice)}</span>
+                      <span>{isFree ? 'مجاني (يبقى بذمتك لحين الإرجاع)' : formatIQD(r.disbursementPrice)}</span>
                     </span>
                   </div>
 
@@ -396,24 +396,24 @@ export const TaskMaterialsReconciliationModal: React.FC<Props> = ({
                           setError(null);
                           setUsedMap((prev) => ({ ...prev, [r.key]: '0' }));
                         }}
-                        className="px-2.5 py-2 rounded-lg bg-teal-50 hover:bg-teal-100 dark:bg-teal-500/15 text-teal-700 dark:text-teal-300 border border-teal-200 dark:border-teal-500/30 text-[11px] font-bold cursor-pointer inline-flex items-center gap-1"
+                        className="px-2.5 py-2 rounded-lg bg-amber-50 hover:bg-amber-100 dark:bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-500/30 text-[11px] font-bold cursor-pointer inline-flex items-center gap-1"
                       >
                         <RotateCcw className="w-3 h-3" />
-                        <span>إرجاع الكل</span>
+                        <span>لم يُصرف</span>
                       </button>
                     </div>
                   </div>
 
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-slate-200/70 dark:border-slate-800 text-[11px] tabular-nums">
-                    <span className="font-bold text-teal-700 dark:text-teal-300">
-                      المُرجَع للمخزن:{' '}
+                    <span className="font-bold text-amber-800 dark:text-amber-300">
+                      المتبقي بذمتك لحين الإرجاع للمخزن:{' '}
                       <span className="font-black">
                         {formatQuantity(returnQty)} {r.unit}
                       </span>
                     </span>
                     {!isFree && (
-                      <span className="font-bold text-amber-800 dark:text-amber-300">
-                        المبلغ بعد الإرجاع:{' '}
+                      <span className="font-bold text-slate-700 dark:text-slate-300">
+                        المبلغ المصروف:{' '}
                         <span className="font-black">{formatIQD(chargeAmt)}</span>
                       </span>
                     )}
@@ -433,7 +433,7 @@ export const TaskMaterialsReconciliationModal: React.FC<Props> = ({
               className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-950 flex items-center justify-between gap-2 text-xs font-bold text-slate-800 dark:text-slate-200 cursor-pointer"
             >
               <span>
-                مواد أخرى في عهدتك ({extraStocks.length}) — صرف للمهمة أو إرجاع للمخزن
+                مواد أخرى في عهدتك ({extraStocks.length}) — تسجيل مصروف للمهمة
               </span>
               {showExtra ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
             </button>
@@ -457,37 +457,20 @@ export const TaskMaterialsReconciliationModal: React.FC<Props> = ({
                         </span>
                       </div>
 
-                      <div className="grid grid-cols-2 gap-2">
-                        <div>
-                          <label className="block text-[10px] font-bold text-slate-600 dark:text-slate-400 mb-0.5">
-                            المصروف للمهمة:
-                          </label>
-                          <input
-                            type="number"
-                            min={0}
-                            max={freeQty}
-                            step="any"
-                            dir="ltr"
-                            value={d.usedQty}
-                            onChange={(e) => updateExtraDraft(stock.id, { usedQty: e.target.value })}
-                            className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-mono font-bold text-slate-900 dark:text-white"
-                          />
-                        </div>
-                        <div>
-                          <label className="block text-[10px] font-bold text-teal-700 dark:text-teal-300 mb-0.5">
-                            إرجاع للمخزن:
-                          </label>
-                          <input
-                            type="number"
-                            min={0}
-                            max={freeQty}
-                            step="any"
-                            dir="ltr"
-                            value={d.returnQty}
-                            onChange={(e) => updateExtraDraft(stock.id, { returnQty: e.target.value })}
-                            className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-teal-300 dark:border-teal-500/40 text-xs font-mono font-bold text-teal-700 dark:text-teal-300"
-                          />
-                        </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-slate-600 dark:text-slate-400 mb-0.5">
+                          المصروف للمهمة ({stock.unit}):
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          max={freeQty}
+                          step="any"
+                          dir="ltr"
+                          value={d.usedQty}
+                          onChange={(e) => updateExtraDraft(stock.id, { usedQty: e.target.value, returnQty: '0' })}
+                          className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-mono font-bold text-slate-900 dark:text-white"
+                        />
                       </div>
 
                       {usedNum > 0 && (
@@ -552,16 +535,16 @@ export const TaskMaterialsReconciliationModal: React.FC<Props> = ({
         </div>
 
         {/* Live Summary */}
-        <div className="p-3 rounded-xl bg-teal-50/80 dark:bg-teal-950/25 border border-teal-200 dark:border-teal-500/30 flex flex-wrap items-center justify-between gap-2 text-[11px] sm:text-xs font-bold tabular-nums">
+        <div className="p-3 rounded-xl bg-amber-50/80 dark:bg-amber-950/25 border border-amber-200 dark:border-amber-500/30 flex flex-wrap items-center justify-between gap-2 text-[11px] sm:text-xs font-bold tabular-nums">
           <span className="text-slate-800 dark:text-slate-200">
             بنود مصروفة: <span className="font-black text-emerald-700 dark:text-emerald-300">{summary.totalUsedCount}</span>
           </span>
-          <span className="text-teal-800 dark:text-teal-300">
-            إجمالي المُرجَع للمخزن: <span className="font-black">{formatQuantity(summary.totalReturnQty)}</span>
+          <span className="text-amber-800 dark:text-amber-300">
+            يبقى بذمتك لحين الإرجاع للمخزن: <span className="font-black">{formatQuantity(summary.totalReturnQty)}</span>
           </span>
           {summary.totalDebtIqd > 0 && (
-            <span className="text-amber-800 dark:text-amber-300">
-              على الذمة: <span className="font-black">{formatIQD(summary.totalDebtIqd)}</span>
+            <span className="text-rose-800 dark:text-rose-300">
+              قيمة المصروف بالذمة: <span className="font-black">{formatIQD(summary.totalDebtIqd)}</span>
             </span>
           )}
         </div>
@@ -587,8 +570,8 @@ export const TaskMaterialsReconciliationModal: React.FC<Props> = ({
             disabled={submitting}
             className="inline-flex items-center justify-center gap-1.5 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black shadow-sm disabled:opacity-60 cursor-pointer"
           >
-            <RotateCcw className="w-4 h-4" />
-            <span>{submitting ? 'جاري التنفيذ...' : 'تأكيد المصروف وإرجاع الباقي للمخزن'}</span>
+            <CheckCircle2 className="w-4 h-4" />
+            <span>{submitting ? 'جاري التسجيل...' : 'تأكيد المصروف وإبقاء الباقي بذمتي'}</span>
           </button>
         </div>
       </form>
