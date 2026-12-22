@@ -2113,9 +2113,11 @@ export default function App() {
                   await markActivationWhatsAppSentInFirebase(id);
                 }}
                 onCollectOutletToTechnician={async (params) => {
-                  await collectOutletActivationsToTechnicianBatch({
+                  return await collectOutletActivationsToTechnicianBatch({
                     ...params,
                     collectedBy: currentUser.fullName,
+                    collectedById: currentUser.id,
+                    collectedByRole: currentUser.role,
                   });
                 }}
                 onSettleTechnicianOutletDebt={async (params) => {
@@ -2345,14 +2347,16 @@ export default function App() {
           currentFollowUpTemplate={followUpWhatsAppTemplate}
           currentActivationPhone={activationSettings.whatsappPhone}
           currentActivationTemplate={activationSettings.whatsappTemplate}
+          currentOutletPhones={activationSettings.outletPhones}
           initialTab={whatsAppTemplateInitialTab}
           managerName={currentUser.fullName}
           onSave={handleSaveWhatsAppTemplate}
           onSaveFollowUp={handleSaveFollowUpWhatsAppTemplate}
-          onSaveActivationSettings={async ({ whatsappPhone, whatsappTemplate: tpl }) => {
+          onSaveActivationSettings={async ({ whatsappPhone, whatsappTemplate: tpl, outletPhones }) => {
             await saveActivationSettingsToFirebase({
               whatsappPhone,
               whatsappTemplate: tpl,
+              outletPhones,
               updatedAt: new Date().toISOString(),
               updatedBy: currentUser.fullName,
             });

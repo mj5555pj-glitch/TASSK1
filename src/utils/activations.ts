@@ -203,6 +203,100 @@ export function buildOutletCollectionCliche(technicianName: string): string {
 }
 
 /**
+ * Converts activation price shorthand (e.g. 35, 45, 65, 100) into full IQD (35000, 45000, ...).
+ * If the value is already >= 1000, it is kept as full IQD.
+ */
+export function activationPriceToIqd(price: number): number {
+  const num = Number(price) || 0;
+  if (num <= 0) return 0;
+  return num < 1000 ? Math.round(num * 1000) : Math.round(num);
+}
+
+/**
+ * Builds the task notes when creating a technician delivery task for outlet receipt collection.
+ * Single activation: "استلام مبلغ الوصل" + details.
+ * Multiple activations: lists each activation's details cleanly (capped within 950 chars).
+ */
+export function buildOutletCollectionTaskNotes(
+  records: Array<Pick<ActivationRecord, 'subscriberName' | 'bg' | 'price' | 'receiptNumber'>>
+): string {
+  if (records.length === 0) return 'استلام مبلغ الوصل';
+
+  if (records.length === 1) {
+    const r = records[0];
+    const iqd = activationPriceToIqd(r.price).toLocaleString('en-US');
+    const parts = [
+      'استلام مبلغ الوصل',
+      `المشترك: ${r.subscriberName}`,
+      `BG: ${r.bg}`,
+      `المبلغ: ${iqd} د.ع`,
+    ];
+    if (r.receiptNumber && r.receiptNumber.trim()) {
+      parts.push(`وصل: ${r.receiptNumber.trim()}`);
+    }
+    return parts.join(' - ').slice(0, 950);
+  }
+
+  const header = `استلام مبلغ الوصولات (${records.length} تفعيلات):`;
+  const lines: string[] = [header];
+  const MAX_LEN = 940;
+
+  for (let i = 0; i < records.length; i += 1) {
+    const r = records[i];
+    const iqd = activationPriceToIqd(r.price).toLocaleString('en-US');
+    const receiptPart =
+      r.receiptNumber && r.receiptNumber.trim() ? ` | وصل: ${r.receiptNumber.trim()}` : '';
+    const line = `${i + 1}) ${r.subscriberName} | ${r.bg} | ${iqd} د.ع${receiptPart}`;
+    const remaining = records.length - i;
+    const footerReserve = remaining > 1 ? `\n... وعدد (${remaining}) تفعيلات أخرى` : '';
+    const currentLen = lines.join('\n').length;
+    if (currentLen + line.length + 1 + footerReserve.length > MAX_LEN) {
+      lines.push(`... وعدد (${remaining}) تفعيلات أخرى`);
+      break;
+    }
+    lines.push(line);
+  }
+
+  return lines.join('\n').slice(0, 980);
+}
+
+/**
+ * Reliable clipboard copy helper that works across desktop, mobile, and iframe contexts.
+ */
+export function copyTextToClipboard(text: string): boolean {
+  if (!text) return false;
+  let copiedSync = false;
+
+  try {
+    const textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.setAttribute('readonly', '');
+    textarea.style.position = 'fixed';
+    textarea.style.top = '-9999px';
+    textarea.style.left = '-9999px';
+    textarea.style.opacity = '0';
+    document.body.appendChild(textarea);
+    textarea.select();
+    textarea.setSelectionRange(0, text.length);
+    copiedSync = document.execCommand('copy');
+    document.body.removeChild(textarea);
+  } catch {
+    copiedSync = false;
+  }
+
+  try {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      void navigator.clipboard.writeText(text).catch(() => {});
+      return true;
+    }
+  } catch {
+    // Fallback result already computed
+  }
+
+  return copiedSync;
+}
+
+/**
  * Exports activation records to a genuine RTL Excel (.xlsx) workbook with a totals row.
  */
 export function exportActivationsToExcel(

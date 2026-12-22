@@ -8,6 +8,7 @@ import { getEffectiveFollowUpStatus } from '../utils/followUp';
 import { WhatsAppPreviewModal } from './WhatsAppPreviewModal';
 import { TaskEditModal, TaskModalMode, TaskEditPayload } from './TaskEditModal';
 import { LegacyBoardAttributionBanner } from './LegacyBoardAttributionBanner';
+import { ConfirmDeleteTaskModal } from './ConfirmDeleteTaskModal';
 import {
   CheckCircle2,
   Calendar,
@@ -91,6 +92,7 @@ export const ArchivePage: React.FC<Props> = ({
   const [editingTaskState, setEditingTaskState] = useState<{ task: MaintenanceTask; mode: TaskModalMode } | null>(null);
   const [settlingTaskId, setSettlingTaskId] = useState<string | null>(null);
   const [isPurging, setIsPurging] = useState(false);
+  const [pendingDeleteTask, setPendingDeleteTask] = useState<MaintenanceTask | null>(null);
 
   const archiveTasks = tasks.filter((t) => t.status !== 'ready');
 
@@ -653,11 +655,7 @@ export const ArchivePage: React.FC<Props> = ({
                     )}
                     <button
                       type="button"
-                      onClick={() => {
-                        if (confirm(`حذف المهمة (${task.taskNumber})؟`)) {
-                          onDeleteTask(task.id);
-                        }
-                      }}
+                      onClick={() => setPendingDeleteTask(task)}
                       className="p-1 text-slate-400 dark:text-slate-500 hover:text-rose-600 dark:hover:text-rose-400"
                       title="حذف من السجل"
                     >
@@ -952,6 +950,14 @@ export const ArchivePage: React.FC<Props> = ({
           onResendExisting={onResendExistingTask}
           onResendAsNew={onResendCompletedTask}
           onClose={() => setEditingTaskState(null)}
+        />
+      )}
+
+      {pendingDeleteTask && (
+        <ConfirmDeleteTaskModal
+          task={pendingDeleteTask}
+          onConfirm={onDeleteTask}
+          onClose={() => setPendingDeleteTask(null)}
         />
       )}
     </div>

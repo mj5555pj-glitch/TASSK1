@@ -4,6 +4,7 @@ import { formatArabicDateTime } from '../utils/time';
 import { getTelUrl } from '../utils/whatsapp';
 import { formatIQD } from '../utils/warehouse';
 import { WhatsAppPreviewModal } from './WhatsAppPreviewModal';
+import { ConfirmDeleteTaskModal } from './ConfirmDeleteTaskModal';
 import {
   ClipboardList,
   Send,
@@ -59,6 +60,7 @@ export const TaskBoardPage: React.FC<Props> = ({
   const [toast, setToast] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [whatsAppTask, setWhatsAppTask] = useState<MaintenanceTask | null>(null);
+  const [pendingDeleteTask, setPendingDeleteTask] = useState<MaintenanceTask | null>(null);
 
   // Inline editing state for ready tasks
   const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
@@ -177,16 +179,8 @@ export const TaskBoardPage: React.FC<Props> = ({
     }
   };
 
-  const handleDelete = async (task: MaintenanceTask) => {
-    if (confirm(`هل تريد حذف المهمة الجاهزة ${task.taskNumber} (${task.subscriberName}) من لوحة المهام؟`)) {
-      try {
-        await onDeleteTask(task.id);
-        showSuccess(`تم حذف المهمة ${task.taskNumber} من لوحة المهام.`);
-      } catch (err) {
-        console.error(err);
-        setError('تعذر حذف المهمة.');
-      }
-    }
+  const handleDelete = (task: MaintenanceTask) => {
+    setPendingDeleteTask(task);
   };
 
   const getTaskTypeBadge = (type: AllowedTaskType) => {
@@ -597,6 +591,17 @@ export const TaskBoardPage: React.FC<Props> = ({
           customTemplate={whatsappTemplate}
           onEditGlobalTemplate={onOpenWhatsAppTemplate}
           onClose={() => setWhatsAppTask(null)}
+        />
+      )}
+
+      {pendingDeleteTask && (
+        <ConfirmDeleteTaskModal
+          task={pendingDeleteTask}
+          onConfirm={async (taskId) => {
+            await onDeleteTask(taskId);
+            showSuccess(`تم حذف المهمة ${pendingDeleteTask.taskNumber} من لوحة المهام.`);
+          }}
+          onClose={() => setPendingDeleteTask(null)}
         />
       )}
     </div>

@@ -60,6 +60,10 @@ import {
   CollectionCycleResetRecord,
 } from './types';
 import { getCollectionCategory } from './utils/collections';
+import {
+  activationPriceToIqd,
+  buildOutletCollectionTaskNotes,
+} from './utils/activations';
 import { normalizeCardOrderSettings } from './utils/cardOrder';
 import { SEVEN_DAYS_MS, isTaskOlderThanOneWeek, calculateDurationSeconds, formatDurationArabic } from './utils/time';
 import { DEFAULT_DEDUCTION_SETTINGS } from './utils/deductions';
@@ -1007,9 +1011,18 @@ export async function resendExistingTaskInFirebase(
  */
 export async function deleteTaskFromFirebase(taskId: string): Promise<void> {
   try {
-    await deleteDoc(doc(db, TASKS_COLLECTION, taskId));
+    const colSnap = await getDocs(
+      query(collection(db, COLLECTION_RECORDS_COLLECTION), where('taskId', '==', taskId))
+    );
+    const batch = writeBatch(db);
+    batch.delete(doc(db, TASKS_COLLECTION, taskId));
+    colSnap.forEach((docSnap) => {
+      batch.delete(doc(db, COLLECTION_RECORDS_COLLECTION, docSnap.id));
+    });
+    await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `${TASKS_COLLECTION}/${taskId}`);
+    throw error;
   }
 }
 
@@ -2357,9 +2370,11 @@ export async function settleTaskCollectionInFirebase(params: {
 }): Promise<number> {
   const taskRef = doc(db, TASKS_COLLECTION, params.taskId);
   const nowIso = new Date().toISOString();
+  const stamp = Date.now();
 
   try {
     const cleared = await runTransaction(db, async (transaction) => {
+      // Phase 1: Reads
       const taskSnap = await transaction.get(taskRef);
       if (!taskSnap.exists()) return 0;
 
@@ -2369,6 +2384,14 @@ export async function settleTaskCollectionInFirebase(params: {
         return 0;
       }
 
+      const linkedActIds = Array.isArray(task.activationIds)
+        ? Array.from(new Set(task.activationIds.map((id) => String(id).trim()).filter(Boolean))).slice(0, 400)
+        : [];
+      const actSnaps = linkedActIds.length > 0
+        ? await Promise.all(linkedActIds.map((id) => transaction.get(doc(db, ACTIVATIONS_COLLECTION, id))))
+        : [];
+
+      // Phase 2: Writes
       transaction.update(taskRef, {
         collectionSettled: true,
         collectionSettledAt: nowIso,
@@ -2376,7 +2399,7 @@ export async function settleTaskCollectionInFirebase(params: {
       });
 
       const recordId = sanitizeRecordId(
-        `col_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`
+        `col_${stamp}_${Math.random().toString(36).substring(2, 7)}`
       );
       const recordRef = doc(db, COLLECTION_RECORDS_COLLECTION, recordId);
       const record = buildCollectionRecordPayload({
@@ -2388,6 +2411,63 @@ export async function settleTaskCollectionInFirebase(params: {
         note: params.note,
       });
       transaction.set(recordRef, record);
+
+      // Auto-sync settlement back to Activations for any linked unsettled activations
+      const unsettledActs: ActivationRecord[] = [];
+      actSnaps.forEach((snap) => {
+        if (!snap.exists()) return;
+        const act = { ...(snap.data() as ActivationRecord), id: snap.id };
+        if (act.outletCollectionStatus !== 'settled') {
+          unsettledActs.push(act);
+        }
+      });
+
+      if (unsettledActs.length > 0) {
+        const settlementId = sanitizeRecordId(
+          `oset_${stamp}_${Math.random().toString(36).slice(2, 7)}`
+        );
+        const outlets = Array.from(
+          new Set(
+            unsettledActs
+              .map((a) => (a.channel || task.activationOutletChannel || 'منفذ').trim())
+              .filter(Boolean)
+          )
+        ).slice(0, 10);
+        if (outlets.length === 0) outlets.push('منفذ');
+        const actTotal = unsettledActs.reduce((sum, a) => sum + Math.max(0, Number(a.price) || 0), 0);
+        const collectedAt = unsettledActs.find((a) => a.outletCollectedAt)?.outletCollectedAt || undefined;
+
+        for (const act of unsettledActs) {
+          transaction.update(doc(db, ACTIVATIONS_COLLECTION, act.id), {
+            outletCollectionStatus: 'settled',
+            outletSettledAt: nowIso,
+            outletSettledBy: params.performedBy.trim().slice(0, 120) || 'المدير',
+            outletSettlementId: settlementId,
+          });
+        }
+
+        if (actTotal > 0) {
+          const settlement: ActivationOutletSettlement = {
+            id: settlementId,
+            technicianId: (task.assignedToId || unsettledActs[0].outletCollectorTechId || 'unknown').trim().slice(0, 128),
+            technicianName: (task.assignedToName || unsettledActs[0].outletCollectorTechName || 'فني').trim().slice(0, 120),
+            outlets,
+            totalAmount: actTotal,
+            recordsCount: unsettledActs.length,
+            activationIds: unsettledActs.map((a) => a.id).slice(0, 450),
+            settledAt: nowIso,
+            settledBy: params.performedBy.trim().slice(0, 120) || 'المدير',
+            note: (params.note?.trim()
+              ? `${params.note.trim()} — تصفير تلقائي من المخزن (${task.taskNumber})`
+              : `تم التصفير تلقائياً من المخزن (${task.taskNumber})`
+            ).slice(0, 400),
+          };
+          if (collectedAt && collectedAt.trim()) {
+            settlement.collectedAt = collectedAt.trim().slice(0, 50);
+          }
+          transaction.set(doc(db, ACTIVATION_OUTLET_SETTLEMENTS_COLLECTION, settlementId), settlement);
+        }
+      }
 
       return amount;
     });
@@ -2402,6 +2482,7 @@ export async function settleTaskCollectionInFirebase(params: {
 /**
  * Settle specified unsettled task collection custody amounts for a specific technician
  * Writes one permanent CollectionRecord per settled task into collection_records (separate from warehouse material_transfers)
+ * Automatically syncs linked activation outlet records & creates matching ActivationOutletSettlement entries
  */
 export async function settleTechnicianCollectionsTransaction(params: {
   technicianId: string;
@@ -2416,43 +2497,128 @@ export async function settleTechnicianCollectionsTransaction(params: {
 
   try {
     const clearedTotal = await runTransaction(db, async (transaction) => {
+      // Phase 1: Read all tasks first
       const taskRefs = params.taskIds.map((id) => doc(db, TASKS_COLLECTION, id));
       const taskSnaps = await Promise.all(taskRefs.map((r) => transaction.get(r)));
 
-      let total = 0;
+      const eligibleTasks: Array<{ snapRef: typeof taskRefs[number]; data: MaintenanceTask; amount: number; linkedActIds: string[] }> = [];
+      const allActIdsToRead = new Set<string>();
 
-      taskSnaps.forEach((snap, idx) => {
+      taskSnaps.forEach((snap) => {
         if (!snap.exists()) return;
         const data = { ...(snap.data() as MaintenanceTask), id: snap.id };
         const amount = Math.max(0, Math.round(Number(data.collectionAmount) || 0));
         const isCompleted = data.status === 'completed' || !!data.completedAt;
         if (isCompleted && !data.collectionSettled && amount > 0) {
-          total += amount;
-          transaction.update(snap.ref, {
-            collectionSettled: true,
-            collectionSettledAt: nowIso,
-            collectionSettledBy: params.performedBy,
+          const linkedActIds = Array.isArray(data.activationIds)
+            ? Array.from(new Set(data.activationIds.map((id) => String(id).trim()).filter(Boolean))).slice(0, 400)
+            : [];
+          linkedActIds.forEach((id) => {
+            if (allActIdsToRead.size < 450) allActIdsToRead.add(id);
           });
-
-          const recordId = sanitizeRecordId(
-            `col_${batchStamp}_${idx}_${Math.random().toString(36).substring(2, 6)}`
-          );
-          const recordRef = doc(db, COLLECTION_RECORDS_COLLECTION, recordId);
-          const record = buildCollectionRecordPayload({
-            recordId,
-            task: {
-              ...data,
-              assignedToId: data.assignedToId || params.technicianId,
-              assignedToName: data.assignedToName || params.technicianName,
-            },
-            amount,
-            settledAt: nowIso,
-            settledBy: params.performedBy,
-            note: params.note,
-          });
-          transaction.set(recordRef, record);
+          eligibleTasks.push({ snapRef: snap.ref, data, amount, linkedActIds });
         }
       });
+
+      // Phase 1b: Read all linked activations before any writes
+      const actIdList = Array.from(allActIdsToRead);
+      const actSnaps = actIdList.length > 0
+        ? await Promise.all(actIdList.map((id) => transaction.get(doc(db, ACTIVATIONS_COLLECTION, id))))
+        : [];
+      const actMap = new Map<string, ActivationRecord>();
+      actSnaps.forEach((snap) => {
+        if (snap.exists()) {
+          actMap.set(snap.id, { ...(snap.data() as ActivationRecord), id: snap.id });
+        }
+      });
+
+      // Phase 2: All writes
+      let total = 0;
+      const unsettledActsToSettle = new Map<string, ActivationRecord>();
+      const settledTaskNumbersForActs: string[] = [];
+
+      eligibleTasks.forEach(({ snapRef, data, amount, linkedActIds }, idx) => {
+        total += amount;
+        transaction.update(snapRef, {
+          collectionSettled: true,
+          collectionSettledAt: nowIso,
+          collectionSettledBy: params.performedBy,
+        });
+
+        const recordId = sanitizeRecordId(
+          `col_${batchStamp}_${idx}_${Math.random().toString(36).substring(2, 6)}`
+        );
+        const recordRef = doc(db, COLLECTION_RECORDS_COLLECTION, recordId);
+        const record = buildCollectionRecordPayload({
+          recordId,
+          task: {
+            ...data,
+            assignedToId: data.assignedToId || params.technicianId,
+            assignedToName: data.assignedToName || params.technicianName,
+          },
+          amount,
+          settledAt: nowIso,
+          settledBy: params.performedBy,
+          note: params.note,
+        });
+        transaction.set(recordRef, record);
+
+        let hadLinkedAct = false;
+        linkedActIds.forEach((actId) => {
+          const act = actMap.get(actId);
+          if (act && act.outletCollectionStatus !== 'settled') {
+            unsettledActsToSettle.set(act.id, act);
+            hadLinkedAct = true;
+          }
+        });
+        if (hadLinkedAct && data.taskNumber) {
+          settledTaskNumbersForActs.push(data.taskNumber);
+        }
+      });
+
+      if (unsettledActsToSettle.size > 0) {
+        const unsettledList = Array.from(unsettledActsToSettle.values());
+        const settlementId = sanitizeRecordId(
+          `oset_${batchStamp}_${Math.random().toString(36).slice(2, 7)}`
+        );
+        const outlets = Array.from(
+          new Set(unsettledList.map((a) => (a.channel || 'منفذ').trim()).filter(Boolean))
+        ).slice(0, 10);
+        if (outlets.length === 0) outlets.push('منفذ');
+        const actTotal = unsettledList.reduce((sum, a) => sum + Math.max(0, Number(a.price) || 0), 0);
+        const collectedAt = unsettledList.find((a) => a.outletCollectedAt)?.outletCollectedAt || undefined;
+
+        for (const act of unsettledList) {
+          transaction.update(doc(db, ACTIVATIONS_COLLECTION, act.id), {
+            outletCollectionStatus: 'settled',
+            outletSettledAt: nowIso,
+            outletSettledBy: params.performedBy.trim().slice(0, 120) || 'المدير',
+            outletSettlementId: settlementId,
+          });
+        }
+
+        if (actTotal > 0) {
+          const tasksHint = settledTaskNumbersForActs.length > 0
+            ? ` (${settledTaskNumbersForActs.slice(0, 5).join('، ')})`
+            : '';
+          const settlement: ActivationOutletSettlement = {
+            id: settlementId,
+            technicianId: params.technicianId.trim().slice(0, 128),
+            technicianName: params.technicianName.trim().slice(0, 120),
+            outlets,
+            totalAmount: actTotal,
+            recordsCount: unsettledList.length,
+            activationIds: unsettledList.map((a) => a.id).slice(0, 450),
+            settledAt: nowIso,
+            settledBy: params.performedBy.trim().slice(0, 120) || 'المدير',
+            note: `تم التصفير تلقائياً من المخزن${tasksHint}`.slice(0, 400),
+          };
+          if (collectedAt && collectedAt.trim()) {
+            settlement.collectedAt = collectedAt.trim().slice(0, 50);
+          }
+          transaction.set(doc(db, ACTIVATION_OUTLET_SETTLEMENTS_COLLECTION, settlementId), settlement);
+        }
+      }
 
       return Math.round(total);
     });
@@ -3577,10 +3743,21 @@ export function subscribeToActivationSettings(
     (snapshot) => {
       if (snapshot.exists()) {
         const data = snapshot.data() as ActivationSettings;
+        const rawPhones =
+          data.outletPhones && typeof data.outletPhones === 'object' ? data.outletPhones : undefined;
+        const cleanPhones: Record<string, string> = {};
+        if (rawPhones) {
+          Object.entries(rawPhones).forEach(([k, v]) => {
+            if (typeof k === 'string' && typeof v === 'string' && v.trim()) {
+              cleanPhones[k.trim().slice(0, 80)] = v.trim().slice(0, 40);
+            }
+          });
+        }
         const normalized: ActivationSettings = {
           whatsappPhone: typeof data.whatsappPhone === 'string' ? data.whatsappPhone : '',
           whatsappTemplate:
             typeof data.whatsappTemplate === 'string' ? data.whatsappTemplate : undefined,
+          ...(Object.keys(cleanPhones).length > 0 ? { outletPhones: cleanPhones } : {}),
           updatedAt: data.updatedAt,
           updatedBy: data.updatedBy,
         };
@@ -3601,11 +3778,20 @@ export function subscribeToActivationSettings(
 export async function saveActivationSettingsToFirebase(
   settings: ActivationSettings
 ): Promise<void> {
+  const cleanPhones: Record<string, string> = {};
+  if (settings.outletPhones && typeof settings.outletPhones === 'object') {
+    Object.entries(settings.outletPhones).forEach(([k, v]) => {
+      if (typeof k === 'string' && typeof v === 'string' && v.trim()) {
+        cleanPhones[k.trim().slice(0, 80)] = v.trim().slice(0, 40);
+      }
+    });
+  }
   const payload: ActivationSettings = {
     whatsappPhone: settings.whatsappPhone.trim().slice(0, 40),
     ...(typeof settings.whatsappTemplate === 'string'
       ? { whatsappTemplate: settings.whatsappTemplate.trim().slice(0, 3500) }
       : {}),
+    ...(settings.outletPhones !== undefined ? { outletPhones: cleanPhones } : {}),
     updatedAt: settings.updatedAt || new Date().toISOString(),
     updatedBy: (settings.updatedBy || '').trim().slice(0, 120),
   };
@@ -3624,6 +3810,8 @@ export async function saveActivationSettingsToFirebase(
   }
 }
 
+let lastActivationCleanupAt = 0;
+
 export function subscribeToActivations(
   onUpdate: (records: ActivationRecord[]) => void,
   onLoaded?: () => void
@@ -3634,13 +3822,39 @@ export function subscribeToActivations(
   return onSnapshot(
     q,
     (snapshot) => {
+      const now = Date.now();
       const list: ActivationRecord[] = [];
+      const expiredIdsToDelete: string[] = [];
+
       snapshot.forEach((docSnap) => {
         const data = docSnap.data() as ActivationRecord;
+        const isExpired = isTaskOlderThanOneWeek(data.createdAt, now);
+        // Never auto-delete unsettled outlet/delivery balances so owed money is never lost
+        const isUnsettledDebt =
+          data.outletCollectionStatus === 'pending_outlet' ||
+          data.outletCollectionStatus === 'with_technician' ||
+          (data.channel === 'دلفري' && data.outletCollectionStatus !== 'settled');
+
+        if (isExpired && !isUnsettledDebt) {
+          expiredIdsToDelete.push(docSnap.id);
+          return;
+        }
         list.push({ ...data, id: docSnap.id });
       });
+
       onUpdate(list);
       if (onLoaded) onLoaded();
+
+      // Throttled automatic 7-day cleanup (at most once per hour per session)
+      if (expiredIdsToDelete.length > 0 && now - lastActivationCleanupAt > 60 * 60 * 1000) {
+        lastActivationCleanupAt = now;
+        const chunk = expiredIdsToDelete.slice(0, 400);
+        const batch = writeBatch(db);
+        chunk.forEach((id) => batch.delete(doc(db, ACTIVATIONS_COLLECTION, id)));
+        void batch.commit().catch((err) => {
+          console.warn('Auto cleanup of expired activations skipped:', err);
+        });
+      }
     },
     (error) => {
       console.error('Firestore activations onSnapshot error:', error);
@@ -3818,7 +4032,165 @@ export async function updateActivationInFirebase(params: {
   }
 }
 
+export async function deleteActivationFromFirebase(record: ActivationRecord): Promise<void> {
+  const actRef = doc(db, ACTIVATIONS_COLLECTION, record.id);
+
+  try {
+    // Phase 1: Read latest activation doc + find all linked tasks and settlement records
+    const [freshActSnap, tasksByActSnap, settlementsByActSnap] = await Promise.all([
+      getDocFromServer(actRef),
+      getDocs(
+        query(collection(db, TASKS_COLLECTION), where('activationIds', 'array-contains', record.id))
+      ),
+      getDocs(
+        query(
+          collection(db, ACTIVATION_OUTLET_SETTLEMENTS_COLLECTION),
+          where('activationIds', 'array-contains', record.id)
+        )
+      ),
+    ]);
+
+    const effectiveRecord: ActivationRecord = freshActSnap.exists()
+      ? { ...(freshActSnap.data() as ActivationRecord), id: freshActSnap.id }
+      : record;
+    const recordPrice = Number(effectiveRecord.price) || 0;
+    const recordPriceIqd = activationPriceToIqd(recordPrice);
+    const directTaskId = (
+      effectiveRecord.outletCollectionTaskId ||
+      record.outletCollectionTaskId ||
+      ''
+    ).trim();
+    const directSettlementId = (
+      effectiveRecord.outletSettlementId ||
+      record.outletSettlementId ||
+      ''
+    ).trim();
+
+    const taskMap = new Map<string, MaintenanceTask>();
+    tasksByActSnap.forEach((docSnap) => {
+      taskMap.set(docSnap.id, { ...(docSnap.data() as MaintenanceTask), id: docSnap.id });
+    });
+
+    const settlementMap = new Map<string, ActivationOutletSettlement>();
+    settlementsByActSnap.forEach((docSnap) => {
+      settlementMap.set(docSnap.id, {
+        ...(docSnap.data() as ActivationOutletSettlement),
+        id: docSnap.id,
+      });
+    });
+
+    const extraReads: Array<Promise<void>> = [];
+    if (directTaskId && !taskMap.has(directTaskId)) {
+      extraReads.push(
+        getDocFromServer(doc(db, TASKS_COLLECTION, directTaskId)).then((snap) => {
+          if (snap.exists()) {
+            taskMap.set(snap.id, { ...(snap.data() as MaintenanceTask), id: snap.id });
+          }
+        })
+      );
+    }
+    if (directSettlementId && !settlementMap.has(directSettlementId)) {
+      extraReads.push(
+        getDocFromServer(doc(db, ACTIVATION_OUTLET_SETTLEMENTS_COLLECTION, directSettlementId)).then(
+          (snap) => {
+            if (snap.exists()) {
+              settlementMap.set(snap.id, {
+                ...(snap.data() as ActivationOutletSettlement),
+                id: snap.id,
+              });
+            }
+          }
+        )
+      );
+    }
+    if (extraReads.length > 0) {
+      await Promise.all(extraReads);
+    }
+
+    // Fetch any warehouse collection_records tied to the linked tasks
+    const taskIds = Array.from(taskMap.keys());
+    const collectionRecordsByTask = new Map<string, Array<{ id: string; data: CollectionRecord }>>();
+    if (taskIds.length > 0) {
+      const colSnaps = await Promise.all(
+        taskIds.map((tid) =>
+          getDocs(query(collection(db, COLLECTION_RECORDS_COLLECTION), where('taskId', '==', tid)))
+        )
+      );
+      colSnaps.forEach((snap, idx) => {
+        const list: Array<{ id: string; data: CollectionRecord }> = [];
+        snap.forEach((d) => {
+          list.push({ id: d.id, data: d.data() as CollectionRecord });
+        });
+        if (list.length > 0) {
+          collectionRecordsByTask.set(taskIds[idx], list);
+        }
+      });
+    }
+
+    // Phase 2: One atomic batch deleting activation + linked tasks, settlement logs, and collection logs
+    const batch = writeBatch(db);
+    batch.delete(actRef);
+
+    taskMap.forEach((task) => {
+      const taskRef = doc(db, TASKS_COLLECTION, task.id);
+      const linkedIds = Array.isArray(task.activationIds) ? task.activationIds : [];
+      const containsRecord = linkedIds.includes(record.id);
+      const remainingIds = linkedIds.filter((id) => id !== record.id);
+      const nextAmount = containsRecord
+        ? Math.max(0, Math.round((Number(task.collectionAmount) || 0) - recordPriceIqd))
+        : Math.max(0, Math.round(Number(task.collectionAmount) || 0));
+      const shouldDeleteTask =
+        linkedIds.length === 0 || remainingIds.length === 0 || (containsRecord && nextAmount <= 0);
+
+      const linkedColRecords = collectionRecordsByTask.get(task.id) || [];
+
+      if (shouldDeleteTask) {
+        batch.delete(taskRef);
+        linkedColRecords.forEach((colRec) => {
+          batch.delete(doc(db, COLLECTION_RECORDS_COLLECTION, colRec.id));
+        });
+      } else if (containsRecord) {
+        batch.update(taskRef, {
+          activationIds: remainingIds,
+          collectionAmount: nextAmount,
+        });
+        linkedColRecords.forEach((colRec) => {
+          batch.update(doc(db, COLLECTION_RECORDS_COLLECTION, colRec.id), {
+            amount: nextAmount,
+          });
+        });
+      }
+    });
+
+    settlementMap.forEach((settlement) => {
+      const settlementRef = doc(db, ACTIVATION_OUTLET_SETTLEMENTS_COLLECTION, settlement.id);
+      const linkedIds = Array.isArray(settlement.activationIds) ? settlement.activationIds : [];
+      const containsRecord = linkedIds.includes(record.id);
+      const remainingIds = linkedIds.filter((id) => id !== record.id);
+      const nextTotalAmount = containsRecord
+        ? Math.max(0, Number(((Number(settlement.totalAmount) || 0) - recordPrice).toFixed(2)))
+        : Math.max(0, Number(settlement.totalAmount) || 0);
+
+      if (linkedIds.length === 0 || remainingIds.length === 0 || (containsRecord && nextTotalAmount <= 0)) {
+        batch.delete(settlementRef);
+      } else if (containsRecord) {
+        batch.update(settlementRef, {
+          activationIds: remainingIds,
+          recordsCount: remainingIds.length,
+          totalAmount: nextTotalAmount,
+        });
+      }
+    });
+
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `${ACTIVATIONS_COLLECTION}/${record.id}`);
+    throw error;
+  }
+}
+
 const ACTIVATION_OUTLET_SETTLEMENTS_COLLECTION = 'activation_outlet_settlements';
+let lastOutletSettlementCleanupAt = 0;
 
 export function subscribeToActivationOutletSettlements(
   onUpdate: (settlements: ActivationOutletSettlement[]) => void
@@ -3829,12 +4201,31 @@ export function subscribeToActivationOutletSettlements(
   return onSnapshot(
     q,
     (snapshot) => {
+      const now = Date.now();
       const list: ActivationOutletSettlement[] = [];
+      const expiredIdsToDelete: string[] = [];
+
       snapshot.forEach((docSnap) => {
         const data = docSnap.data() as ActivationOutletSettlement;
+        if (isTaskOlderThanOneWeek(data.settledAt, now)) {
+          expiredIdsToDelete.push(docSnap.id);
+          return;
+        }
         list.push({ ...data, id: docSnap.id });
       });
+
       onUpdate(list);
+
+      // Throttled automatic 7-day cleanup (at most once per hour per session)
+      if (expiredIdsToDelete.length > 0 && now - lastOutletSettlementCleanupAt > 60 * 60 * 1000) {
+        lastOutletSettlementCleanupAt = now;
+        const chunk = expiredIdsToDelete.slice(0, 400);
+        const batch = writeBatch(db);
+        chunk.forEach((id) => batch.delete(doc(db, ACTIVATION_OUTLET_SETTLEMENTS_COLLECTION, id)));
+        void batch.commit().catch((err) => {
+          console.warn('Auto cleanup of expired outlet settlements skipped:', err);
+        });
+      }
     },
     (error) => {
       console.error('Firestore activation_outlet_settlements onSnapshot error:', error);
@@ -3848,7 +4239,12 @@ export async function collectOutletActivationsToTechnicianBatch(params: {
   technicianId: string;
   technicianName: string;
   collectedBy: string;
-}): Promise<{ batchId: string; collectedAt: string }> {
+  collectedById?: string;
+  collectedByRole?: UserRole;
+  outletChannel?: ActivationChannel;
+  outletPhone?: string;
+  records?: ActivationRecord[];
+}): Promise<{ batchId: string; collectedAt: string; taskId?: string; taskNumber?: string; collectionAmountIqd: number }> {
   const uniqueIds = Array.from(new Set(params.activationIds.map((id) => id.trim()).filter(Boolean)));
   if (uniqueIds.length === 0) {
     throw new Error('لا توجد تفعيلات معلقة لتحصيلها.');
@@ -3860,9 +4256,68 @@ export async function collectOutletActivationsToTechnicianBatch(params: {
     throw new Error('يرجى اختيار الفني المستلم لمبلغ الوصولات.');
   }
 
-  const nowIso = new Date().toISOString();
+  const now = new Date();
+  const nowIso = now.toISOString();
   const batchId = `ocb_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
   const collectedBy = (params.collectedBy || '').trim().slice(0, 120) || 'المدير';
+
+  const sourceRecords =
+    Array.isArray(params.records) && params.records.length > 0 ? params.records : [];
+  const outletName = (params.outletChannel || sourceRecords[0]?.channel || '').trim();
+  const outletPhone = (params.outletPhone || '').trim().slice(0, 40);
+  const collectionAmountIqd = sourceRecords.reduce(
+    (sum, rec) => sum + activationPriceToIqd(rec.price),
+    0
+  );
+
+  // Create linked delivery task for the technician automatically when collecting from an outlet
+  let createdTaskId: string | undefined;
+  let createdTaskNumber: string | undefined;
+  let newTask: MaintenanceTask | undefined;
+  if (outletName) {
+    createdTaskId = `tsk_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+    createdTaskNumber = `#TSK-${Math.floor(1000 + Math.random() * 9000)}`;
+    const notesText = buildOutletCollectionTaskNotes(sourceRecords);
+
+    newTask = {
+      id: createdTaskId,
+      taskNumber: createdTaskNumber,
+      taskType: 'دلفري',
+      subscriberName: outletName.slice(0, 120),
+      phone: outletPhone,
+      notes: notesText,
+      assignedToId: techId,
+      assignedToName: techName,
+      createdBy: collectedBy,
+      ...(params.collectedByRole ? { createdByRole: params.collectedByRole } : {}),
+      dispatchedFromBoard: false,
+      ...(params.collectedById ? { dispatchedById: params.collectedById } : {}),
+      dispatchedBy: collectedBy,
+      ...(params.collectedByRole ? { dispatchedByRole: params.collectedByRole } : {}),
+      dispatchedAt: nowIso,
+      createdAt: nowIso,
+      acceptedAt: null,
+      completedAt: null,
+      durationSeconds: null,
+      durationFormatted: null,
+      expiresAt: new Date(now.getTime() + SEVEN_DAYS_MS).toISOString(),
+      status: 'pending',
+      originallyBroadcast: false,
+      deductionExempt: false,
+      deductionExemptReason: '',
+      acceptDeductionApplied: false,
+      acceptDeductionAmount: 0,
+      completionDeductionApplied: false,
+      completionDeductionAmount: 0,
+      collectionAmount: collectionAmountIqd,
+      collectionSettled: false,
+      collectionSettledAt: null,
+      collectionSettledBy: '',
+      activationOutletChannel: outletName.slice(0, 120),
+      activationCollectionBatchId: batchId,
+      activationIds: uniqueIds.slice(0, 450),
+    };
+  }
 
   const CHUNK_SIZE = 400;
   try {
@@ -3870,18 +4325,30 @@ export async function collectOutletActivationsToTechnicianBatch(params: {
       const chunk = uniqueIds.slice(i, i + CHUNK_SIZE);
       const batch = writeBatch(db);
       for (const actId of chunk) {
-        batch.update(doc(db, ACTIVATIONS_COLLECTION, actId), {
+        const updatePayload: Record<string, unknown> = {
           outletCollectionStatus: 'with_technician',
           outletCollectorTechId: techId,
           outletCollectorTechName: techName,
           outletCollectedAt: nowIso,
           outletCollectedBy: collectedBy,
           outletCollectionBatchId: batchId,
-        });
+        };
+        if (createdTaskId) {
+          updatePayload.outletCollectionTaskId = createdTaskId;
+        }
+        batch.update(doc(db, ACTIVATIONS_COLLECTION, actId), updatePayload);
+      }
+      if (i === 0 && newTask && createdTaskId) {
+        batch.set(doc(db, TASKS_COLLECTION, createdTaskId), newTask);
       }
       await batch.commit();
     }
-    return { batchId, collectedAt: nowIso };
+    return {
+      batchId,
+      collectedAt: nowIso,
+      ...(createdTaskId ? { taskId: createdTaskId, taskNumber: createdTaskNumber } : {}),
+      collectionAmountIqd,
+    };
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, ACTIVATIONS_COLLECTION);
     throw error;
@@ -3890,6 +4357,7 @@ export async function collectOutletActivationsToTechnicianBatch(params: {
 
 export async function settleTechnicianOutletDebtBatch(params: {
   activationIds: string[];
+  linkedTaskIds?: string[];
   technicianId: string;
   technicianName: string;
   outlets: string[];
@@ -3897,7 +4365,7 @@ export async function settleTechnicianOutletDebtBatch(params: {
   collectedAt?: string;
   settledBy: string;
   note?: string;
-}): Promise<ActivationOutletSettlement> {
+}): Promise<ActivationOutletSettlement & { syncedTasksCount?: number }> {
   const uniqueIds = Array.from(new Set(params.activationIds.map((id) => id.trim()).filter(Boolean)));
   if (uniqueIds.length === 0) {
     throw new Error('لا توجد مبالغ في ذمة هذا الفني لتصفيرها.');
@@ -3916,7 +4384,8 @@ export async function settleTechnicianOutletDebtBatch(params: {
   }
 
   const nowIso = new Date().toISOString();
-  const settlementId = `oset_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  const stamp = Date.now();
+  const settlementId = `oset_${stamp}_${Math.random().toString(36).slice(2, 8)}`;
   const settledBy = (params.settledBy || '').trim().slice(0, 120) || 'المدير';
 
   const settlement: ActivationOutletSettlement = {
@@ -3939,8 +4408,26 @@ export async function settleTechnicianOutletDebtBatch(params: {
     settlement.note = cleanNote;
   }
 
-  const CHUNK_SIZE = 400;
+  // Read any linked warehouse delivery tasks so we can auto-settle them and create CollectionRecord entries
+  const uniqueTaskIds = Array.from(
+    new Set((params.linkedTaskIds || []).map((id) => id.trim()).filter(Boolean))
+  ).slice(0, 100);
+  const tasksToSettle: Array<{ task: MaintenanceTask; amount: number }> = [];
+
   try {
+    if (uniqueTaskIds.length > 0) {
+      const snaps = await Promise.all(uniqueTaskIds.map((tid) => getDocFromServer(doc(db, TASKS_COLLECTION, tid))));
+      snaps.forEach((snap) => {
+        if (!snap.exists()) return;
+        const task = { ...(snap.data() as MaintenanceTask), id: snap.id };
+        const amount = Math.max(0, Math.round(Number(task.collectionAmount) || 0));
+        if (!task.collectionSettled && amount > 0) {
+          tasksToSettle.push({ task, amount });
+        }
+      });
+    }
+
+    const CHUNK_SIZE = 350;
     for (let i = 0; i < uniqueIds.length; i += CHUNK_SIZE) {
       const chunk = uniqueIds.slice(i, i + CHUNK_SIZE);
       const batch = writeBatch(db);
@@ -3954,12 +4441,89 @@ export async function settleTechnicianOutletDebtBatch(params: {
       }
       if (i === 0) {
         batch.set(doc(db, ACTIVATION_OUTLET_SETTLEMENTS_COLLECTION, settlementId), settlement);
+        tasksToSettle.forEach(({ task, amount }, idx) => {
+          batch.update(doc(db, TASKS_COLLECTION, task.id), {
+            collectionSettled: true,
+            collectionSettledAt: nowIso,
+            collectionSettledBy: settledBy,
+          });
+          const recordId = sanitizeRecordId(
+            `col_${stamp}_${idx}_${Math.random().toString(36).substring(2, 6)}`
+          );
+          const record = buildCollectionRecordPayload({
+            recordId,
+            task: {
+              ...task,
+              assignedToId: task.assignedToId || techId,
+              assignedToName: task.assignedToName || techName,
+            },
+            amount,
+            settledAt: nowIso,
+            settledBy,
+            note: (cleanNote
+              ? `${cleanNote} — تصفير تلقائي من التفعيلات (${cleanOutlets.join('، ')})`
+              : `تم التصفير تلقائياً من التفعيلات (${cleanOutlets.join('، ')})`
+            ).slice(0, 400),
+          });
+          batch.set(doc(db, COLLECTION_RECORDS_COLLECTION, recordId), record);
+        });
       }
       await batch.commit();
     }
-    return settlement;
+    return {
+      ...settlement,
+      syncedTasksCount: tasksToSettle.length,
+    };
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, ACTIVATION_OUTLET_SETTLEMENTS_COLLECTION);
+    throw error;
+  }
+}
+
+export async function deleteOutletSettlementFromFirebase(settlementId: string): Promise<void> {
+  const cleanId = (settlementId || '').trim();
+  if (!cleanId) return;
+  try {
+    await deleteDoc(doc(db, ACTIVATION_OUTLET_SETTLEMENTS_COLLECTION, cleanId));
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.DELETE,
+      `${ACTIVATION_OUTLET_SETTLEMENTS_COLLECTION}/${cleanId}`
+    );
+    throw error;
+  }
+}
+
+export async function pruneOutletSettlementFromFirebase(params: {
+  settlementId: string;
+  remainingActivationIds: string[];
+  totalAmount: number;
+}): Promise<void> {
+  const cleanId = (params.settlementId || '').trim();
+  if (!cleanId) return;
+  const remaining = Array.from(
+    new Set(params.remainingActivationIds.map((id) => id.trim()).filter(Boolean))
+  ).slice(0, 450);
+  const nextTotal = Math.max(0, Number(Number(params.totalAmount).toFixed(2)));
+  const settlementRef = doc(db, ACTIVATION_OUTLET_SETTLEMENTS_COLLECTION, cleanId);
+
+  try {
+    if (remaining.length === 0 || nextTotal <= 0) {
+      await deleteDoc(settlementRef);
+    } else {
+      await updateDoc(settlementRef, {
+        activationIds: remaining,
+        recordsCount: remaining.length,
+        totalAmount: nextTotal,
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.UPDATE,
+      `${ACTIVATION_OUTLET_SETTLEMENTS_COLLECTION}/${cleanId}`
+    );
     throw error;
   }
 }

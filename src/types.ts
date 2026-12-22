@@ -92,6 +92,9 @@ export interface MaintenanceTask {
   collectionSettled?: boolean; // True once settled/cleared by manager
   collectionSettledAt?: string | null;
   collectionSettledBy?: string;
+  activationOutletChannel?: string; // Source outlet channel when auto-created from activation collection
+  activationCollectionBatchId?: string; // Batch ID matching collected ActivationRecord items
+  activationIds?: string[]; // Linked ActivationRecord IDs for bi-directional settlement sync
   dispatchLocation?: GeoPointRecord | null;
   acceptLocation?: GeoPointRecord | null;
   completeLocation?: GeoPointRecord | null;
@@ -400,6 +403,7 @@ export const ACTIVATION_PRICE_PRESETS = [35, 45, 65, 100] as const;
 export interface ActivationSettings {
   whatsappPhone: string;
   whatsappTemplate?: string;
+  outletPhones?: Record<string, string>;
   updatedAt?: string;
   updatedBy?: string;
 }
@@ -426,6 +430,7 @@ export interface ActivationRecord {
   outletCollectedAt?: string | null;
   outletCollectedBy?: string;
   outletCollectionBatchId?: string;
+  outletCollectionTaskId?: string;
   outletSettledAt?: string | null;
   outletSettledBy?: string;
   outletSettlementId?: string;

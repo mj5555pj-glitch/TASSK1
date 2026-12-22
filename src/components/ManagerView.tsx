@@ -7,6 +7,7 @@ import {
 } from '../utils/time';
 import { getTelUrl, getWhatsAppUrl } from '../utils/whatsapp';
 import { WhatsAppPreviewModal } from './WhatsAppPreviewModal';
+import { ConfirmDeleteTaskModal } from './ConfirmDeleteTaskModal';
 import { 
   Send, 
   Plus, 
@@ -79,6 +80,7 @@ export const ManagerView: React.FC<Props> = ({
   const [statusFilter, setStatusFilter] = useState<'all' | 'pending' | 'in_progress' | 'completed'>('all');
   const [techFilter, setTechFilter] = useState<string>('all');
   const [previewWhatsAppTask, setPreviewWhatsAppTask] = useState<MaintenanceTask | null>(null);
+  const [pendingDeleteTask, setPendingDeleteTask] = useState<MaintenanceTask | null>(null);
 
   const handleFormSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -564,11 +566,7 @@ export const ManagerView: React.FC<Props> = ({
 
                         <button
                           type="button"
-                          onClick={() => {
-                            if (confirm(`هل أنت متأكد من حذف المهمة (${task.taskNumber})؟`)) {
-                              onDeleteTask(task.id);
-                            }
-                          }}
+                          onClick={() => setPendingDeleteTask(task)}
                           className="p-1 text-slate-500 hover:text-rose-400 rounded-lg hover:bg-slate-800 transition-colors"
                           title="حذف المهمة من السجل"
                         >
@@ -679,6 +677,14 @@ export const ManagerView: React.FC<Props> = ({
           task={previewWhatsAppTask}
           technicianName={previewWhatsAppTask.assignedToName}
           onClose={() => setPreviewWhatsAppTask(null)}
+        />
+      )}
+
+      {pendingDeleteTask && (
+        <ConfirmDeleteTaskModal
+          task={pendingDeleteTask}
+          onConfirm={onDeleteTask}
+          onClose={() => setPendingDeleteTask(null)}
         />
       )}
     </div>

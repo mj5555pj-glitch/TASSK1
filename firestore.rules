@@ -199,7 +199,7 @@ service cloud.firestore {
           'receiptNumber', 'deliveryTechnicianId', 'deliveryTechnicianName',
           'notes', 'dateKey', 'createdAt', 'createdById', 'createdByName', 'whatsappSentAt',
           'outletCollectionStatus', 'outletCollectorTechId', 'outletCollectorTechName',
-          'outletCollectedAt', 'outletCollectedBy', 'outletCollectionBatchId',
+          'outletCollectedAt', 'outletCollectedBy', 'outletCollectionBatchId', 'outletCollectionTaskId',
           'outletSettledAt', 'outletSettledBy', 'outletSettlementId'
         ])
         && data.id is string && data.id.size() >= 1 && data.id.size() <= 128
@@ -222,6 +222,7 @@ service cloud.firestore {
         && (!('outletCollectedAt' in data) || data.outletCollectedAt == null || (data.outletCollectedAt is string && data.outletCollectedAt.size() <= 50))
         && (!('outletCollectedBy' in data) || (data.outletCollectedBy is string && data.outletCollectedBy.size() <= 120))
         && (!('outletCollectionBatchId' in data) || (data.outletCollectionBatchId is string && data.outletCollectionBatchId.size() <= 128))
+        && (!('outletCollectionTaskId' in data) || (data.outletCollectionTaskId is string && data.outletCollectionTaskId.size() <= 128))
         && (!('outletSettledAt' in data) || data.outletSettledAt == null || (data.outletSettledAt is string && data.outletSettledAt.size() <= 50))
         && (!('outletSettledBy' in data) || (data.outletSettledBy is string && data.outletSettledBy.size() <= 120))
         && (!('outletSettlementId' in data) || (data.outletSettlementId is string && data.outletSettlementId.size() <= 128));
@@ -238,7 +239,7 @@ service cloud.firestore {
         && request.resource.data.id == resource.data.id
         && request.resource.data.createdAt == resource.data.createdAt
         && request.resource.data.createdById == resource.data.createdById;
-      allow delete: if false;
+      allow delete: if isValidRequestId(activationId);
     }
 
     function isValidActivationOutletSettlement(data) {
@@ -264,13 +265,18 @@ service cloud.firestore {
         && (!('note' in data) || (data.note is string && data.note.size() <= 400));
     }
 
-    // Immutable archive log of settled activation outlet collections collected by technicians
+    // Archive log of settled activation outlet collections collected by technicians
     match /activation_outlet_settlements/{settlementId} {
       allow read: if true;
       allow create: if isValidRequestId(settlementId)
         && isValidActivationOutletSettlement(request.resource.data)
         && request.resource.data.id == settlementId;
-      allow update: if false;
+      allow update: if isValidRequestId(settlementId)
+        && isValidActivationOutletSettlement(request.resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['activationIds', 'recordsCount', 'totalAmount'])
+        && request.resource.data.id == resource.data.id
+        && request.resource.data.technicianId == resource.data.technicianId
+        && request.resource.data.settledAt == resource.data.settledAt;
       allow delete: if isValidRequestId(settlementId);
     }
 
@@ -305,7 +311,12 @@ service cloud.firestore {
       allow create: if isValidRequestId(recordId)
         && isValidCollectionRecord(request.resource.data)
         && request.resource.data.id == recordId;
-      allow update: if false;
+      allow update: if isValidRequestId(recordId)
+        && isValidCollectionRecord(request.resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['amount'])
+        && request.resource.data.id == resource.data.id
+        && request.resource.data.taskId == resource.data.taskId
+        && request.resource.data.settledAt == resource.data.settledAt;
       allow delete: if isValidRequestId(recordId);
     }
 

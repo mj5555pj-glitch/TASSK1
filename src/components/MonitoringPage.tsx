@@ -14,6 +14,7 @@ import { getEffectiveFollowUpStatus } from '../utils/followUp';
 import { WhatsAppPreviewModal } from './WhatsAppPreviewModal';
 import { TaskEditModal, TaskModalMode, TaskEditPayload } from './TaskEditModal';
 import { LegacyBoardAttributionBanner } from './LegacyBoardAttributionBanner';
+import { ConfirmDeleteTaskModal } from './ConfirmDeleteTaskModal';
 import { 
   Clock, 
   Play, 
@@ -85,6 +86,7 @@ export const MonitoringPage: React.FC<Props> = ({
   const [statusFilter, setStatusFilter] = useState<MonitoringStatusFilter>('all');
   const [selectedWhatsAppTask, setSelectedWhatsAppTask] = useState<MaintenanceTask | null>(null);
   const [editingTaskState, setEditingTaskState] = useState<{ task: MaintenanceTask; mode: TaskModalMode } | null>(null);
+  const [pendingDeleteTask, setPendingDeleteTask] = useState<MaintenanceTask | null>(null);
 
   const toggleStatusFilter = (target: Exclude<MonitoringStatusFilter, 'all'>) => {
     setStatusFilter((prev) => (prev === target ? 'all' : target));
@@ -885,11 +887,7 @@ export const MonitoringPage: React.FC<Props> = ({
                       </button>
                       <button
                         type="button"
-                        onClick={() => {
-                          if (confirm(`هل أنت متأكد من حذف المهمة (${task.taskNumber})؟`)) {
-                            onDeleteTask(task.id);
-                          }
-                        }}
+                        onClick={() => setPendingDeleteTask(task)}
                         className="text-xs text-rose-600 dark:text-rose-400 hover:text-rose-700 dark:hover:text-rose-300 flex items-center gap-1 p-1"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
@@ -1046,11 +1044,7 @@ export const MonitoringPage: React.FC<Props> = ({
                     </button>
                     <button
                       type="button"
-                      onClick={() => {
-                        if (confirm(`هل أنت متأكد من حذف المهمة (${task.taskNumber})؟`)) {
-                          onDeleteTask(task.id);
-                        }
-                      }}
+                      onClick={() => setPendingDeleteTask(task)}
                       className="text-xs text-rose-600 dark:text-rose-400 hover:text-rose-700 dark:hover:text-rose-300 flex items-center gap-1 p-1"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
@@ -1206,11 +1200,7 @@ export const MonitoringPage: React.FC<Props> = ({
                     </button>
                     <button
                       type="button"
-                      onClick={() => {
-                        if (confirm(`هل أنت متأكد من حذف المهمة (${task.taskNumber})؟`)) {
-                          onDeleteTask(task.id);
-                        }
-                      }}
+                      onClick={() => setPendingDeleteTask(task)}
                       className="text-xs text-rose-600 dark:text-rose-400 hover:text-rose-700 dark:hover:text-rose-300 flex items-center gap-1 p-1"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
@@ -1360,11 +1350,7 @@ export const MonitoringPage: React.FC<Props> = ({
                       </button>
                       <button
                         type="button"
-                        onClick={() => {
-                          if (confirm(`هل أنت متأكد من حذف المهمة (${task.taskNumber})؟`)) {
-                            onDeleteTask(task.id);
-                          }
-                        }}
+                        onClick={() => setPendingDeleteTask(task)}
                         className="text-xs text-rose-600 dark:text-rose-400 hover:text-rose-700 dark:hover:text-rose-300 flex items-center gap-1 p-1"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
@@ -1541,11 +1527,7 @@ export const MonitoringPage: React.FC<Props> = ({
                       </button>
                       <button
                         type="button"
-                        onClick={() => {
-                          if (confirm(`هل تريد إلغاء وحذف المهمة (${task.taskNumber})؟`)) {
-                            onDeleteTask(task.id);
-                          }
-                        }}
+                        onClick={() => setPendingDeleteTask(task)}
                         className="text-xs text-rose-600 dark:text-rose-400 hover:text-rose-700 dark:hover:text-rose-300 flex items-center gap-1 p-1"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
@@ -1719,11 +1701,7 @@ export const MonitoringPage: React.FC<Props> = ({
                       <div className="flex items-center gap-2">
                         <button
                           type="button"
-                          onClick={() => {
-                            if (confirm(`هل أنت متأكد من حذف المهمة (${task.taskNumber})؟`)) {
-                              onDeleteTask(task.id);
-                            }
-                          }}
+                          onClick={() => setPendingDeleteTask(task)}
                           className="text-xs text-rose-600 dark:text-rose-400 hover:text-rose-700 dark:hover:text-rose-300 flex items-center gap-1 p-1"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
@@ -1760,6 +1738,14 @@ export const MonitoringPage: React.FC<Props> = ({
           onSaveEdit={onUpdateTask}
           onResendExisting={onResendExistingTask}
           onClose={() => setEditingTaskState(null)}
+        />
+      )}
+
+      {pendingDeleteTask && (
+        <ConfirmDeleteTaskModal
+          task={pendingDeleteTask}
+          onConfirm={onDeleteTask}
+          onClose={() => setPendingDeleteTask(null)}
         />
       )}
     </div>

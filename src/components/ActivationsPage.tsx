@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ACTIVATION_CHANNELS,
   ACTIVATION_PRICE_PRESETS,
@@ -12,6 +12,7 @@ import { OutletCollectionsPanel } from './OutletCollectionsPanel';
 import { parsePastedActivationNotes } from '../utils/activationParser';
 import {
   buildActivationWhatsAppMessage,
+  copyTextToClipboard,
   exportActivationsToExcel,
   formatArabicDayHeading,
   formatTimeOnlyArabic,
@@ -87,16 +88,20 @@ interface Props {
     activationIds: string[];
     technicianId: string;
     technicianName: string;
-  }) => Promise<void>;
+    outletChannel: ActivationChannel;
+    outletPhone: string;
+    records: ActivationRecord[];
+  }) => Promise<{ taskId?: string; taskNumber?: string; collectionAmountIqd?: number } | void>;
   onSettleTechnicianOutletDebt: (params: {
     activationIds: string[];
+    linkedTaskIds?: string[];
     technicianId: string;
     technicianName: string;
     outlets: string[];
     totalAmount: number;
     collectedAt?: string;
     note?: string;
-  }) => Promise<ActivationOutletSettlement>;
+  }) => Promise<ActivationOutletSettlement & { syncedTasksCount?: number }>;
   onOpenWhatsAppSettings?: () => void;
 }
 
@@ -139,11 +144,26 @@ export const ActivationsPage: React.FC<Props> = ({
   } | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
-  // Records filter / day-by-day state
-  const todayKey = getLocalDateKey(new Date());
+  // Records filter / strict day-by-day state (7-day retention with midnight auto-reset)
+  const [todayKey, setTodayKey] = useState<string>(() => getLocalDateKey(new Date()));
   const yesterdayKey = shiftDateKey(todayKey, -1);
-  const [viewAllDays, setViewAllDays] = useState(false);
-  const [selectedDateKey, setSelectedDateKey] = useState<string>(todayKey);
+  const oldestAllowedDateKey = shiftDateKey(todayKey, -6);
+  const [selectedDateKey, setSelectedDateKey] = useState<string>(() => getLocalDateKey(new Date()));
+
+  // Automatically roll over to the new day at midnight if the tab stays open
+  useEffect(() => {
+    const timer = setInterval(() => {
+      const current = getLocalDateKey(new Date());
+      setTodayKey((prev) => {
+        if (prev !== current) {
+          setSelectedDateKey((sel) => (sel === prev ? current : sel));
+          return current;
+        }
+        return prev;
+      });
+    }, 60_000);
+    return () => clearInterval(timer);
+  }, []);
   const [channelFilter, setChannelFilter] = useState<'all' | ActivationChannel>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [editingRecord, setEditingRecord] = useState<ActivationRecord | null>(null);
@@ -262,7 +282,7 @@ export const ActivationsPage: React.FC<Props> = ({
   };
 
   const handleCopyText = (text: string, id: string) => {
-    navigator.clipboard?.writeText(text).catch(() => {});
+    copyTextToClipboard(text);
     setCopiedId(id);
     setTimeout(() => setCopiedId((prev) => (prev === id ? null : prev)), 1800);
   };
@@ -295,6 +315,23 @@ export const ActivationsPage: React.FC<Props> = ({
         setFormError('عند اختيار الدلفري يجب تحديد الفني المستلم للمبلغ.');
         return;
       }
+    }
+
+    // Copy message text synchronously inside the user gesture so mobile/iframe browsers always allow clipboard write
+    const draftMessageText = buildActivationWhatsAppMessage(
+      {
+        subscriberName: cleanName,
+        bg: cleanBg,
+        price: numericPrice,
+        channel,
+        deliveryTechnicianName: selectedTech?.fullName,
+        receiptNumber: receiptNumber.trim() || undefined,
+        notes: notes.trim() || undefined,
+      },
+      activationSettings.whatsappTemplate
+    );
+    if (draftMessageText) {
+      copyTextToClipboard(draftMessageText);
     }
 
     try {
@@ -352,11 +389,14 @@ export const ActivationsPage: React.FC<Props> = ({
       }
 
       // Switch day view to today so the newly added record appears immediately
-      if (!viewAllDays && selectedDateKey !== dateKey) {
+      if (selectedDateKey !== dateKey) {
         setSelectedDateKey(dateKey);
       }
 
-      // Open WhatsApp with the minimal message (Name + BG + Price only)
+      // Copy message text automatically and open WhatsApp
+      copyTextToClipboard(messageText);
+      setCopiedId('last');
+      setTimeout(() => setCopiedId((prev) => (prev === 'last' ? null : prev)), 2500);
       if (hasWhatsAppPhone) {
         openWhatsAppLink(whatsappUrl);
       }
@@ -368,11 +408,10 @@ export const ActivationsPage: React.FC<Props> = ({
     }
   };
 
-  // Filtered records for selected day (or all days)
+  // Filtered records strictly for the selected day (day-by-day view only)
   const dateFilteredRecords = useMemo(() => {
-    if (viewAllDays) return activations;
     return activations.filter((r) => r.dateKey === selectedDateKey);
-  }, [activations, viewAllDays, selectedDateKey]);
+  }, [activations, selectedDateKey]);
 
   const filteredRecords = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -395,17 +434,6 @@ export const ActivationsPage: React.FC<Props> = ({
       return hay.includes(q);
     });
   }, [dateFilteredRecords, channelFilter, searchQuery]);
-
-  // Day-by-day groups when viewing All Days
-  const groupedByDay = useMemo(() => {
-    const map = new Map<string, ActivationRecord[]>();
-    filteredRecords.forEach((rec) => {
-      const existing = map.get(rec.dateKey) || [];
-      existing.push(rec);
-      map.set(rec.dateKey, existing);
-    });
-    return Array.from(map.entries()).sort((a, b) => b[0].localeCompare(a[0]));
-  }, [filteredRecords]);
 
   // KPIs for current view (date + search/channel)
   const stats = useMemo(() => {
@@ -494,17 +522,10 @@ export const ActivationsPage: React.FC<Props> = ({
     return Array.from(map.values()).sort((a, b) => b.total - a.total);
   }, [filteredRecords]);
 
-  // Available date keys count for quick reference
-  const totalUniqueDays = useMemo(() => {
-    return new Set(activations.map((a) => a.dateKey)).size;
-  }, [activations]);
-
   const handleExportExcel = () => {
     if (filteredRecords.length === 0) return;
-    const sheetTitle = viewAllDays ? 'كل التفعيلات' : `تفعيلات ${selectedDateKey}`;
-    const fileName = viewAllDays
-      ? `تفعيلات_الكل_${todayKey}.xlsx`
-      : `تفعيلات_${selectedDateKey}.xlsx`;
+    const sheetTitle = `تفعيلات ${selectedDateKey}`;
+    const fileName = `تفعيلات_${selectedDateKey}.xlsx`;
     exportActivationsToExcel(filteredRecords, sheetTitle, fileName);
   };
 
@@ -765,9 +786,12 @@ export const ActivationsPage: React.FC<Props> = ({
                           href={waUrl}
                           target="_blank"
                           rel="noopener noreferrer"
-                          onClick={() => void onMarkWhatsAppSent(rec.id)}
+                          onClick={() => {
+                            handleCopyText(msgText, rec.id);
+                            void onMarkWhatsAppSent(rec.id);
+                          }}
                           className="p-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-600 dark:bg-emerald-500/15 dark:hover:bg-emerald-600 text-emerald-700 dark:text-emerald-300 hover:text-white border border-emerald-200 dark:border-emerald-500/30 transition-colors"
-                          title={`إرسال رسالة التفعيل عبر الواتساب (+${normalizedTargetPhone})`}
+                          title={`نسخ الرسالة وفتح الواتساب (+${normalizedTargetPhone})`}
                         >
                           <MessageSquare className="w-3.5 h-3.5" />
                         </a>
@@ -918,7 +942,10 @@ export const ActivationsPage: React.FC<Props> = ({
                     href={waUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    onClick={() => void onMarkWhatsAppSent(rec.id)}
+                    onClick={() => {
+                      handleCopyText(msgText, rec.id);
+                      void onMarkWhatsAppSent(rec.id);
+                    }}
                     className="flex-1 flex items-center justify-center gap-1.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition-colors"
                   >
                     <MessageSquare className="w-3.5 h-3.5" />
@@ -1215,7 +1242,10 @@ export const ActivationsPage: React.FC<Props> = ({
                     href={lastActivated.whatsappUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    onClick={() => void onMarkWhatsAppSent(lastActivated.record.id)}
+                    onClick={() => {
+                      handleCopyText(lastActivated.messageText, 'last');
+                      void onMarkWhatsAppSent(lastActivated.record.id);
+                    }}
                     className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition-colors"
                   >
                     <MessageSquare className="w-3.5 h-3.5" />
@@ -1244,7 +1274,10 @@ export const ActivationsPage: React.FC<Props> = ({
                     )}
                     target="_blank"
                     rel="noopener noreferrer"
-                    onClick={() => void onMarkWhatsAppSent(lastActivated.record.id)}
+                    onClick={() => {
+                      handleCopyText(lastActivated.messageText, 'last');
+                      void onMarkWhatsAppSent(lastActivated.record.id);
+                    }}
                     className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
                     title="رابط wa.me الرسمي"
                   >
@@ -1283,7 +1316,10 @@ export const ActivationsPage: React.FC<Props> = ({
                       )}
                       target="_blank"
                       rel="noopener noreferrer"
-                      onClick={() => void onMarkWhatsAppSent(lastActivated.record.id)}
+                      onClick={() => {
+                        handleCopyText(lastActivated.messageText, 'last');
+                        void onMarkWhatsAppSent(lastActivated.record.id);
+                      }}
                       className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-emerald-300 dark:border-emerald-500/40 text-emerald-700 dark:text-emerald-300 text-xs font-bold hover:bg-emerald-50 dark:hover:bg-emerald-500/10 transition-colors"
                     >
                       <Send className="w-3.5 h-3.5" />
@@ -1326,10 +1362,12 @@ export const ActivationsPage: React.FC<Props> = ({
         technicians={technicians}
         activations={activations}
         outletSettlements={outletSettlements}
+        selectedDateKey={selectedDateKey}
+        outletPhones={activationSettings.outletPhones}
+        onOpenWhatsAppSettings={onOpenWhatsAppSettings}
         onCollectOutletToTechnician={onCollectOutletToTechnician}
         onSettleTechnicianOutletDebt={onSettleTechnicianOutletDebt}
         onFilterByOutlet={(ch) => {
-          setViewAllDays(true);
           setChannelFilter(ch);
         }}
       />
@@ -1339,16 +1377,13 @@ export const ActivationsPage: React.FC<Props> = ({
         {/* Controls Toolbar */}
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 space-y-3 shadow-sm dark:shadow-none">
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-            {/* Day Switcher */}
+            {/* Day Switcher (strict day-by-day + jump to any day in last 7 days) */}
             <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
-                onClick={() => {
-                  setViewAllDays(false);
-                  setSelectedDateKey(todayKey);
-                }}
+                onClick={() => setSelectedDateKey(todayKey)}
                 className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
-                  !viewAllDays && selectedDateKey === todayKey
+                  selectedDateKey === todayKey
                     ? 'bg-teal-600 text-white border-teal-600'
                     : 'bg-slate-50 dark:bg-slate-950 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-teal-400'
                 }`}
@@ -1357,12 +1392,9 @@ export const ActivationsPage: React.FC<Props> = ({
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  setViewAllDays(false);
-                  setSelectedDateKey(yesterdayKey);
-                }}
+                onClick={() => setSelectedDateKey(yesterdayKey)}
                 className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
-                  !viewAllDays && selectedDateKey === yesterdayKey
+                  selectedDateKey === yesterdayKey
                     ? 'bg-teal-600 text-white border-teal-600'
                     : 'bg-slate-50 dark:bg-slate-950 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-teal-400'
                 }`}
@@ -1373,23 +1405,30 @@ export const ActivationsPage: React.FC<Props> = ({
               <div className="inline-flex items-center gap-1 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl px-1.5 py-1">
                 <button
                   type="button"
-                  onClick={() => {
-                    setViewAllDays(false);
-                    setSelectedDateKey((prev) => shiftDateKey(prev, -1));
-                  }}
-                  className="p-1 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 cursor-pointer"
+                  disabled={selectedDateKey <= oldestAllowedDateKey}
+                  onClick={() =>
+                    setSelectedDateKey((prev) => {
+                      const next = shiftDateKey(prev, -1);
+                      return next < oldestAllowedDateKey ? oldestAllowedDateKey : next;
+                    })
+                  }
+                  className="p-1 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-800 disabled:opacity-35 disabled:cursor-not-allowed text-slate-700 dark:text-slate-300 cursor-pointer"
                   title="اليوم السابق"
                 >
                   <ChevronRight className="w-4 h-4" />
                 </button>
                 <div className="flex items-center gap-1.5 px-1">
                   <Calendar className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400 shrink-0" />
+                  <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400 hidden sm:inline">
+                    العودة ليوم:
+                  </span>
                   <input
                     type="date"
+                    min={oldestAllowedDateKey}
+                    max={todayKey}
                     value={selectedDateKey}
                     onChange={(e) => {
                       if (e.target.value) {
-                        setViewAllDays(false);
                         setSelectedDateKey(e.target.value);
                       }
                     }}
@@ -1399,28 +1438,23 @@ export const ActivationsPage: React.FC<Props> = ({
                 </div>
                 <button
                   type="button"
-                  onClick={() => {
-                    setViewAllDays(false);
-                    setSelectedDateKey((prev) => shiftDateKey(prev, 1));
-                  }}
-                  className="p-1 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 cursor-pointer"
+                  disabled={selectedDateKey >= todayKey}
+                  onClick={() =>
+                    setSelectedDateKey((prev) => {
+                      const next = shiftDateKey(prev, 1);
+                      return next > todayKey ? todayKey : next;
+                    })
+                  }
+                  className="p-1 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-800 disabled:opacity-35 disabled:cursor-not-allowed text-slate-700 dark:text-slate-300 cursor-pointer"
                   title="اليوم التالي"
                 >
                   <ChevronLeft className="w-4 h-4" />
                 </button>
               </div>
 
-              <button
-                type="button"
-                onClick={() => setViewAllDays((prev) => !prev)}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
-                  viewAllDays
-                    ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 border-slate-900 dark:border-slate-100'
-                    : 'bg-slate-50 dark:bg-slate-950 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800'
-                }`}
-              >
-                كل الأيام ({totalUniqueDays})
-              </button>
+              <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400 px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-800/80">
+                يُحتفظ بالسجل لمدة 7 أيام ثم يُحذف تلقائياً
+              </span>
             </div>
 
             {/* Export Excel Button */}
@@ -1431,9 +1465,7 @@ export const ActivationsPage: React.FC<Props> = ({
               className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-black shadow-sm transition-colors cursor-pointer shrink-0"
             >
               <Download className="w-4 h-4" />
-              <span>
-                {viewAllDays ? 'تصدير الكل Excel' : 'تصدير هذا اليوم Excel'}
-              </span>
+              <span>تصدير هذا اليوم Excel</span>
             </button>
           </div>
 
@@ -1480,31 +1512,23 @@ export const ActivationsPage: React.FC<Props> = ({
           </div>
         </div>
 
-        {/* Summary KPI Strip */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        {/* Daily KPI Strip (strictly for the selected day — no overall totals) */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-3.5 shadow-sm dark:shadow-none">
             <div className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
-              عدد التفعيلات
+              عدد تفعيلات {selectedDateKey === todayKey ? 'اليوم' : selectedDateKey}
             </div>
             <div className="text-2xl font-black text-slate-900 dark:text-white mt-0.5 tabular-nums">
               {stats.count}
             </div>
           </div>
 
-          <div className="bg-white dark:bg-slate-900 border border-blue-200 dark:border-blue-500/30 rounded-2xl p-3.5 shadow-sm dark:shadow-none">
-            <div className="text-[11px] font-bold text-blue-700 dark:text-blue-400 flex items-center gap-1">
-              <Wallet className="w-3.5 h-3.5 shrink-0" />
-              <span>إجمالي المبالغ</span>
-            </div>
-            <div className="text-2xl font-black text-blue-700 dark:text-blue-300 mt-0.5 tabular-nums">
-              {stats.totalAmount}
-            </div>
-          </div>
-
           <div className="bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-500/30 rounded-2xl p-3.5 shadow-sm dark:shadow-none">
             <div className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400 flex items-center gap-1">
               <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-              <span>المبالغ المحصله ({stats.collectedCount})</span>
+              <span>
+                المبالغ المحصله {selectedDateKey === todayKey ? 'اليوم' : selectedDateKey} ({stats.collectedCount})
+              </span>
             </div>
             <div className="text-2xl font-black text-emerald-700 dark:text-emerald-300 mt-0.5 tabular-nums">
               {stats.collectedAmount}
@@ -1517,7 +1541,9 @@ export const ActivationsPage: React.FC<Props> = ({
           <div className="bg-white dark:bg-slate-900 border border-amber-200 dark:border-amber-500/30 rounded-2xl p-3.5 shadow-sm dark:shadow-none">
             <div className="text-[11px] font-bold text-amber-800 dark:text-amber-300 flex items-center gap-1">
               <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-              <span>المبالغ الغير محصله ({stats.uncollectedCount})</span>
+              <span>
+                المبالغ الغير محصله {selectedDateKey === todayKey ? 'اليوم' : selectedDateKey} ({stats.uncollectedCount})
+              </span>
             </div>
             <div className="text-2xl font-black text-amber-700 dark:text-amber-300 mt-0.5 tabular-nums">
               {stats.uncollectedAmount}
@@ -1549,14 +1575,12 @@ export const ActivationsPage: React.FC<Props> = ({
           </div>
         )}
 
-        {/* Saved Records List */}
+        {/* Saved Records List (strictly for the selected day) */}
         {filteredRecords.length === 0 ? (
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-10 text-center space-y-2 shadow-sm dark:shadow-none">
             <Zap className="w-9 h-9 mx-auto text-slate-300 dark:text-slate-600" />
             <p className="text-sm font-bold text-slate-700 dark:text-slate-300">
-              {viewAllDays
-                ? 'لا توجد تفعيلات مطابقة للبحث'
-                : `لا توجد تفعيلات مسجلة ليوم ${selectedDateKey}`}
+              {`لا توجد تفعيلات مسجلة ليوم ${selectedDateKey}`}
             </p>
             {(channelFilter !== 'all' || searchQuery) && (
               <button
@@ -1571,52 +1595,6 @@ export const ActivationsPage: React.FC<Props> = ({
               </button>
             )}
           </div>
-        ) : viewAllDays ? (
-          <div className="space-y-4">
-            {groupedByDay.map(([dateKey, dayRecords]) => {
-              const daySum = dayRecords.reduce((s, r) => s + (Number(r.price) || 0), 0);
-              return (
-                <div
-                  key={dateKey}
-                  className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden shadow-sm dark:shadow-none"
-                >
-                  <div className="px-4 py-3 bg-slate-50 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 text-xs sm:text-sm font-black text-slate-900 dark:text-white">
-                      <Calendar className="w-4 h-4 text-teal-600 dark:text-teal-400 shrink-0" />
-                      <span>{formatArabicDayHeading(dateKey)}</span>
-                      <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400" dir="ltr">
-                        ({dateKey})
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-2 text-xs">
-                      <span className="px-2.5 py-0.5 rounded-lg bg-slate-200/80 dark:bg-slate-800 text-slate-800 dark:text-slate-200 font-bold tabular-nums">
-                        {dayRecords.length} تفعيل
-                      </span>
-                      <span className="px-2.5 py-0.5 rounded-lg bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-500/30 font-black tabular-nums">
-                        المجموع: {daySum}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          exportActivationsToExcel(
-                            dayRecords,
-                            `تفعيلات ${dateKey}`,
-                            `تفعيلات_${dateKey}.xlsx`
-                          )
-                        }
-                        className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold cursor-pointer"
-                        title={`تصدير تفعيلات ${dateKey} إلى Excel`}
-                      >
-                        <Download className="w-3 h-3" />
-                        <span>Excel</span>
-                      </button>
-                    </div>
-                  </div>
-                  {renderRecordRows(dayRecords)}
-                </div>
-              );
-            })}
-          </div>
         ) : (
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden shadow-sm dark:shadow-none">
             <div className="px-4 py-3 bg-slate-50 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
@@ -1625,11 +1603,8 @@ export const ActivationsPage: React.FC<Props> = ({
                 <span>{formatArabicDayHeading(selectedDateKey)}</span>
               </div>
               <div className="flex items-center gap-2 text-xs font-bold">
-                <span className="text-slate-600 dark:text-slate-400 tabular-nums">
+                <span className="px-2.5 py-0.5 rounded-lg bg-slate-200/70 dark:bg-slate-800 text-slate-700 dark:text-slate-300 tabular-nums">
                   {filteredRecords.length} سجل
-                </span>
-                <span className="px-2.5 py-0.5 rounded-lg bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-500/30 font-black tabular-nums">
-                  الإجمالي: {stats.totalAmount}
                 </span>
               </div>
             </div>

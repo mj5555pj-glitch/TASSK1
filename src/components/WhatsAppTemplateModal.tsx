@@ -7,10 +7,12 @@ import {
   buildWhatsAppMessage,
   normalizePhoneForWhatsApp,
 } from '../utils/whatsapp';
+import { ACTIVATION_OUTLET_CHANNELS } from '../types';
 import {
   DEFAULT_ACTIVATION_WHATSAPP_TEMPLATE,
   ACTIVATION_WHATSAPP_PLACEHOLDERS,
   buildActivationWhatsAppMessage,
+  getOutletShortName,
 } from '../utils/activations';
 import {
   MessageSquare,
@@ -25,6 +27,7 @@ import {
   ClipboardCheck,
   Zap,
   Phone,
+  Store,
 } from 'lucide-react';
 
 interface Props {
@@ -32,6 +35,7 @@ interface Props {
   currentFollowUpTemplate?: string;
   currentActivationPhone?: string;
   currentActivationTemplate?: string;
+  currentOutletPhones?: Record<string, string>;
   initialTab?: 'technician' | 'follow_up' | 'activations';
   managerName: string;
   onSave: (newTemplate: string) => Promise<void>;
@@ -39,6 +43,7 @@ interface Props {
   onSaveActivationSettings?: (settings: {
     whatsappPhone: string;
     whatsappTemplate: string;
+    outletPhones: Record<string, string>;
   }) => Promise<void>;
   onClose: () => void;
 }
@@ -48,6 +53,7 @@ export const WhatsAppTemplateModal: React.FC<Props> = ({
   currentFollowUpTemplate,
   currentActivationPhone = '',
   currentActivationTemplate = '',
+  currentOutletPhones = {},
   initialTab = 'technician',
   onSave,
   onSaveFollowUp,
@@ -67,6 +73,13 @@ export const WhatsAppTemplateModal: React.FC<Props> = ({
       ? currentActivationTemplate
       : DEFAULT_ACTIVATION_WHATSAPP_TEMPLATE
   );
+  const [outletPhonesDraft, setOutletPhonesDraft] = useState<Record<string, string>>(() => {
+    const initial: Record<string, string> = {};
+    ACTIVATION_OUTLET_CHANNELS.forEach((ch) => {
+      initial[ch] = typeof currentOutletPhones?.[ch] === 'string' ? currentOutletPhones[ch] : '';
+    });
+    return initial;
+  });
   const [techTemplateText, setTechTemplateText] = useState(
     currentTemplate && currentTemplate.trim().length > 0
       ? currentTemplate
@@ -160,11 +173,17 @@ export const WhatsAppTemplateModal: React.FC<Props> = ({
       }
       try {
         setSaving(true);
+        const cleanedOutletPhones: Record<string, string> = {};
+        ACTIVATION_OUTLET_CHANNELS.forEach((ch) => {
+          const val = (outletPhonesDraft[ch] || '').trim().slice(0, 40);
+          if (val) cleanedOutletPhones[ch] = val;
+        });
         await onSaveActivationSettings({
           whatsappPhone: cleaned,
           whatsappTemplate: activationTemplateText,
+          outletPhones: cleanedOutletPhones,
         });
-        setSavedSuccess('تم حفظ رقم ورسالة واتساب التفعيلات بنجاح!');
+        setSavedSuccess('تم حفظ إعدادات التفعيلات وأرقام هواتف المنافذ بنجاح!');
         setTimeout(() => {
           setSavedSuccess(null);
           onClose();
@@ -341,31 +360,68 @@ export const WhatsAppTemplateModal: React.FC<Props> = ({
 
         <form onSubmit={handleSubmit} className="space-y-4">
           {isActivationsTab && (
-            <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-3">
-              <label className="block text-xs font-bold text-slate-800 dark:text-slate-200">
-                <span className="inline-flex items-center gap-1.5">
-                  <Phone className="w-4 h-4 text-teal-600 dark:text-teal-400" />
-                  <span>رقم واتساب المستلم لرسائل التفعيلات:</span>
-                </span>
-              </label>
-              <input
-                type="tel"
-                value={activationPhone}
-                onChange={(e) => {
-                  setActivationPhone(e.target.value);
-                  setError(null);
-                }}
-                placeholder="مثال: 07701234567"
-                dir="ltr"
-                className="w-full px-3.5 py-2.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl text-sm font-mono font-bold text-slate-900 dark:text-white focus:outline-none focus:border-teal-500 focus:ring-1 focus:ring-teal-500"
-              />
-              {normalizedActivationPhone.length >= 10 && (
-                <div className="flex items-center gap-2 text-xs font-bold text-teal-700 dark:text-teal-300 bg-teal-50 dark:bg-teal-500/10 border border-teal-200 dark:border-teal-500/25 px-3 py-1.5 rounded-lg">
-                  <CheckCircle2 className="w-4 h-4 shrink-0" />
-                  <span>الرقم الدولي المعتمد للإرسال:</span>
-                  <span className="font-mono" dir="ltr">+{normalizedActivationPhone}</span>
+            <div className="space-y-3">
+              <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-3">
+                <label className="block text-xs font-bold text-slate-800 dark:text-slate-200">
+                  <span className="inline-flex items-center gap-1.5">
+                    <Phone className="w-4 h-4 text-teal-600 dark:text-teal-400" />
+                    <span>رقم واتساب المستلم لرسائل التفعيلات:</span>
+                  </span>
+                </label>
+                <input
+                  type="tel"
+                  value={activationPhone}
+                  onChange={(e) => {
+                    setActivationPhone(e.target.value);
+                    setError(null);
+                  }}
+                  placeholder="مثال: 07701234567"
+                  dir="ltr"
+                  className="w-full px-3.5 py-2.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl text-sm font-mono font-bold text-slate-900 dark:text-white focus:outline-none focus:border-teal-500 focus:ring-1 focus:ring-teal-500"
+                />
+                {normalizedActivationPhone.length >= 10 && (
+                  <div className="flex items-center gap-2 text-xs font-bold text-teal-700 dark:text-teal-300 bg-teal-50 dark:bg-teal-500/10 border border-teal-200 dark:border-teal-500/25 px-3 py-1.5 rounded-lg">
+                    <CheckCircle2 className="w-4 h-4 shrink-0" />
+                    <span>الرقم الدولي المعتمد للإرسال:</span>
+                    <span className="font-mono" dir="ltr">+{normalizedActivationPhone}</span>
+                  </div>
+                )}
+              </div>
+
+              <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-3">
+                <div className="space-y-0.5">
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-slate-800 dark:text-slate-200">
+                    <Store className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                    <span>أرقام هواتف المنافذ (تُدرج تلقائياً في مهمة التحصيل للفني):</span>
+                  </div>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    عند تحصيل مبلغ من أي منفذ بواسطة فني، تُنشأ له مهمة باسم المنفذ ورقم هاتفه المحفوظ هنا.
+                  </p>
                 </div>
-              )}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {ACTIVATION_OUTLET_CHANNELS.map((outletChannel) => (
+                    <div key={outletChannel} className="space-y-1">
+                      <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300">
+                        {getOutletShortName(outletChannel)}{' '}
+                        <span className="text-[10px] font-normal text-slate-500 dark:text-slate-400">
+                          ({outletChannel})
+                        </span>
+                      </label>
+                      <input
+                        type="tel"
+                        value={outletPhonesDraft[outletChannel] || ''}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setOutletPhonesDraft((prev) => ({ ...prev, [outletChannel]: val }));
+                        }}
+                        placeholder="0770XXXXXXX"
+                        dir="ltr"
+                        className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl text-xs sm:text-sm font-mono font-bold text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500"
+                      />
+                    </div>
+                  ))}
+                </div>
+              </div>
             </div>
           )}
 
