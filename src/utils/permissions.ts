@@ -1,4 +1,20 @@
-import { PageView, SupervisorPermissions, User } from '../types';
+import { PageView, SupervisorPermissions, SupervisorType, User, UserRole } from '../types';
+
+export const EMPTY_PERMISSIONS: SupervisorPermissions = {
+  canDispatchTasks: false,
+  canUseTaskBoard: false,
+  canMonitorTasks: false,
+  canViewEvaluation: false,
+  canAccessWarehouse: false,
+  canViewArchive: false,
+  canManageTechnicians: false,
+  canManageDeductions: false,
+  canEditWhatsAppTemplate: false,
+  canSettleDebts: false,
+  canViewLocations: false,
+  canViewFollowUp: false,
+  canViewActivations: false,
+};
 
 export const FULL_MANAGER_PERMISSIONS: SupervisorPermissions = {
   canDispatchTasks: true,
@@ -28,6 +44,22 @@ export const DEFAULT_SUPERVISOR_PERMISSIONS: SupervisorPermissions = {
   canEditWhatsAppTemplate: false,
   canSettleDebts: false,
   canViewLocations: true,
+  canViewFollowUp: false,
+  canViewActivations: true,
+};
+
+export const ACCOUNTS_SUPERVISOR_PERMISSIONS: SupervisorPermissions = {
+  canDispatchTasks: false,
+  canUseTaskBoard: false,
+  canMonitorTasks: true,
+  canViewEvaluation: true,
+  canAccessWarehouse: true,
+  canViewArchive: true,
+  canManageTechnicians: false,
+  canManageDeductions: true,
+  canEditWhatsAppTemplate: false,
+  canSettleDebts: true,
+  canViewLocations: false,
   canViewFollowUp: false,
   canViewActivations: true,
 };
@@ -79,6 +111,149 @@ export const FOLLOW_UP_EXTENDED_PERMISSIONS: SupervisorPermissions = {
   canViewFollowUp: true,
   canViewActivations: false,
 };
+
+export interface AccountRoleMeta {
+  role: UserRole;
+  label: string;
+  pluralLabel: string;
+  description: string;
+  defaultSpecialty: string;
+  idPrefix: string;
+  defaultPermissions: SupervisorPermissions;
+  badgeClass: string;
+  cardActiveClass: string;
+  iconBgClass: string;
+}
+
+export const ACCOUNT_ROLE_ORDER: UserRole[] = [
+  'manager',
+  'supervisor',
+  'follow_up',
+  'technician',
+];
+
+export const ACCOUNT_ROLE_META: Record<UserRole, AccountRoleMeta> = {
+  manager: {
+    role: 'manager',
+    label: 'مدير',
+    pluralLabel: 'المدراء',
+    description: 'صلاحيات كاملة تلقائياً على جميع الصفحات والإعدادات والحسابات والذمم',
+    defaultSpecialty: 'مدير النظام',
+    idPrefix: 'mgr',
+    defaultPermissions: FULL_MANAGER_PERMISSIONS,
+    badgeClass:
+      'bg-amber-50 dark:bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-200 dark:border-amber-500/30',
+    cardActiveClass:
+      'bg-amber-50 dark:bg-amber-500/15 border-amber-400 dark:border-amber-500/50 text-amber-900 dark:text-amber-200',
+    iconBgClass:
+      'bg-amber-100 dark:bg-amber-500/20 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-500/30',
+  },
+  supervisor: {
+    role: 'supervisor',
+    label: 'مشرف',
+    pluralLabel: 'المشرفون',
+    description: 'يُحدَّد بالأسفل كمسؤول صيانات أو مسؤول حسابات مع تخصيص صلاحياته',
+    defaultSpecialty: 'مسؤول الصيانات',
+    idPrefix: 'sup',
+    defaultPermissions: DEFAULT_SUPERVISOR_PERMISSIONS,
+    badgeClass:
+      'bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-500/30',
+    cardActiveClass:
+      'bg-indigo-50 dark:bg-indigo-500/15 border-indigo-400 dark:border-indigo-500/50 text-indigo-900 dark:text-indigo-200',
+    iconBgClass:
+      'bg-indigo-100 dark:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-500/30',
+  },
+  follow_up: {
+    role: 'follow_up',
+    label: 'قسم المتابعة',
+    pluralLabel: 'قسم المتابعة',
+    description: 'تصديق المهام ومراجعتها مع إمكانية إضافة أي صلاحيات أخرى أدناه',
+    defaultSpecialty: 'قسم المتابعة والتصديق',
+    idPrefix: 'flw',
+    defaultPermissions: DEFAULT_FOLLOW_UP_PERMISSIONS,
+    badgeClass:
+      'bg-sky-50 dark:bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-200 dark:border-sky-500/30',
+    cardActiveClass:
+      'bg-sky-50 dark:bg-sky-500/15 border-sky-400 dark:border-sky-500/50 text-sky-900 dark:text-sky-200',
+    iconBgClass:
+      'bg-sky-100 dark:bg-sky-500/20 text-sky-700 dark:text-sky-300 border-sky-200 dark:border-sky-500/30',
+  },
+  technician: {
+    role: 'technician',
+    label: 'فني صيانة',
+    pluralLabel: 'الفنيون',
+    description: 'واجهة الفني الميدانية لاستلام وتنفيذ المهام وفحص السرعة وطلب المواد',
+    defaultSpecialty: 'صيانة شبكات وإنترنت',
+    idPrefix: 'tech',
+    defaultPermissions: EMPTY_PERMISSIONS,
+    badgeClass:
+      'bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-500/30',
+    cardActiveClass:
+      'bg-emerald-50 dark:bg-emerald-500/15 border-emerald-400 dark:border-emerald-500/50 text-emerald-900 dark:text-emerald-200',
+    iconBgClass:
+      'bg-emerald-100 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-500/30',
+  },
+};
+
+export interface SupervisorTypeMeta {
+  type: SupervisorType;
+  label: string;
+  description: string;
+  defaultSpecialty: string;
+  defaultPermissions: SupervisorPermissions;
+  badgeClass: string;
+  cardActiveClass: string;
+  iconBgClass: string;
+}
+
+export const SUPERVISOR_TYPE_ORDER: SupervisorType[] = ['maintenance', 'accounts'];
+
+export const SUPERVISOR_TYPE_META: Record<SupervisorType, SupervisorTypeMeta> = {
+  maintenance: {
+    type: 'maintenance',
+    label: 'مسؤول صيانات',
+    description: 'إدارة إرسال المهام ولوحة المهام والمتابعة ومواقع الفنيين',
+    defaultSpecialty: 'مسؤول الصيانات',
+    defaultPermissions: DEFAULT_SUPERVISOR_PERMISSIONS,
+    badgeClass:
+      'bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-500/30',
+    cardActiveClass:
+      'bg-indigo-50 dark:bg-indigo-500/15 border-indigo-400 dark:border-indigo-500/50 text-indigo-900 dark:text-indigo-200',
+    iconBgClass:
+      'bg-indigo-100 dark:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-500/30',
+  },
+  accounts: {
+    type: 'accounts',
+    label: 'مسؤول حسابات',
+    description: 'متابعة التفعيلات والمخزن والخصومات وتصفير الذمم المالية والأرشيف',
+    defaultSpecialty: 'مسؤول الحسابات',
+    defaultPermissions: ACCOUNTS_SUPERVISOR_PERMISSIONS,
+    badgeClass:
+      'bg-teal-50 dark:bg-teal-500/15 text-teal-700 dark:text-teal-300 border-teal-200 dark:border-teal-500/30',
+    cardActiveClass:
+      'bg-teal-50 dark:bg-teal-500/15 border-teal-400 dark:border-teal-500/50 text-teal-900 dark:text-teal-200',
+    iconBgClass:
+      'bg-teal-100 dark:bg-teal-500/20 text-teal-700 dark:text-teal-300 border-teal-200 dark:border-teal-500/30',
+  },
+};
+
+export function getSupervisorType(
+  user: Pick<User, 'supervisorType' | 'specialty'> | null | undefined
+): SupervisorType {
+  if (!user) return 'maintenance';
+  if (user.supervisorType === 'accounts' || user.supervisorType === 'maintenance') {
+    return user.supervisorType;
+  }
+  const spec = (user.specialty || '').trim();
+  if (spec.includes('حساب')) return 'accounts';
+  return 'maintenance';
+}
+
+export function getSupervisorLabel(
+  user: Pick<User, 'supervisorType' | 'specialty'> | null | undefined
+): string {
+  return SUPERVISOR_TYPE_META[getSupervisorType(user)].defaultSpecialty;
+}
 
 export interface PermissionItemMeta {
   key: keyof SupervisorPermissions;

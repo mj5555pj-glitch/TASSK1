@@ -1,5 +1,7 @@
 export type UserRole = 'manager' | 'supervisor' | 'follow_up' | 'technician';
 
+export type SupervisorType = 'maintenance' | 'accounts';
+
 export interface SupervisorPermissions {
   canDispatchTasks: boolean;
   canUseTaskBoard: boolean;
@@ -22,6 +24,7 @@ export interface User {
   password?: string;
   fullName: string;
   role: UserRole;
+  supervisorType?: SupervisorType; // Sub-classification when role === 'supervisor'
   phone: string;
   avatar?: string;
   specialty?: string;

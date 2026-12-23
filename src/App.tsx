@@ -154,8 +154,7 @@ import { ActivationsPage } from './components/ActivationsPage';
 import { TechnicianView } from './components/TechnicianView';
 import { PushNotificationToast } from './components/PushNotificationToast';
 import { WhatsAppPreviewModal } from './components/WhatsAppPreviewModal';
-import { TechniciansManagementModal } from './components/TechniciansManagementModal';
-import { SupervisorsManagementModal } from './components/SupervisorsManagementModal';
+import { AccountsManagementModal } from './components/AccountsManagementModal';
 import { ManagerOverdueModal } from './components/ManagerOverdueModal';
 import { ManagerAccountModal } from './components/ManagerAccountModal';
 import { WhatsAppTemplateModal } from './components/WhatsAppTemplateModal';
@@ -166,7 +165,6 @@ import { LocationRequiredGate } from './components/LocationRequiredGate';
 import { TechnicianLocationsPage } from './components/TechnicianLocationsPage';
 import { MaterialRequestsPanel } from './components/MaterialRequestsPanel';
 import { FollowUpPage } from './components/FollowUpPage';
-import { FollowUpAccountsModal } from './components/FollowUpAccountsModal';
 import { CardOrderModal } from './components/CardOrderModal';
 import { FirebaseUsageModal } from './components/FirebaseUsageModal';
 import { DEFAULT_CARD_ORDER_SETTINGS } from './utils/cardOrder';
@@ -182,9 +180,7 @@ export default function App() {
   const [isLoaded, setIsLoaded] = useState(false);
   const [activePushToastTask, setActivePushToastTask] = useState<MaintenanceTask | null>(null);
   const [whatsAppModalTask, setWhatsAppModalTask] = useState<MaintenanceTask | null>(null);
-  const [showTechManagementModal, setShowTechManagementModal] = useState(false);
-  const [showSupervisorsModal, setShowSupervisorsModal] = useState(false);
-  const [showFollowUpAccountsModal, setShowFollowUpAccountsModal] = useState(false);
+  const [showAccountsModal, setShowAccountsModal] = useState(false);
   const [showManagerAccountModal, setShowManagerAccountModal] = useState(false);
   const [showWhatsAppTemplateModal, setShowWhatsAppTemplateModal] = useState(false);
   const [whatsAppTemplateInitialTab, setWhatsAppTemplateInitialTab] = useState<'technician' | 'follow_up' | 'activations'>('technician');
@@ -1255,23 +1251,29 @@ export default function App() {
     return await purgeExpiredTasksFromFirebase(tasks);
   };
 
-  // Technician Account Management (Manager actions)
-  const handleSaveTechnician = async (tech: User) => {
-    await saveUserToFirebase(tech);
+  // Unified Account Management (all roles & permissions)
+  const handleSaveAccount = async (account: User) => {
+    await saveUserToFirebase(account);
+    if (currentUserRef.current?.id === account.id) {
+      setLoggedUser(account);
+      setCurrentUser(account);
+      currentUserRef.current = account;
+    }
     setUsers((prev) => {
-      const next = prev.some((u) => u.id === tech.id)
-        ? prev.map((u) => (u.id === tech.id ? tech : u))
-        : [...prev, tech];
+      const next = prev.some((u) => u.id === account.id)
+        ? prev.map((u) => (u.id === account.id ? account : u))
+        : [...prev, account];
       saveUsersCache(next);
       return next;
     });
     playSuccessSound();
   };
 
-  const handleDeleteTechnician = async (techId: string) => {
-    await deleteUserFromFirebase(techId);
+  const handleDeleteAccount = async (accountId: string) => {
+    if (currentUserRef.current?.id === accountId) return;
+    await deleteUserFromFirebase(accountId);
     setUsers((prev) => {
-      const next = prev.filter((u) => u.id !== techId);
+      const next = prev.filter((u) => u.id !== accountId);
       saveUsersCache(next);
       return next;
     });
@@ -1827,7 +1829,6 @@ export default function App() {
 
   const technicians = users.filter((u) => u.role === 'technician');
   const supervisors = users.filter((u) => u.role === 'supervisor');
-  const followUpUsers = users.filter((u) => u.role === 'follow_up');
   const effectivePerms = getEffectivePermissions(currentUser);
   const followUpPendingCount = effectivePerms.canViewFollowUp ? getFollowUpPendingCount(tasks) : 0;
   const readyTasksCount = tasks.filter((t) => t.status === 'ready').length;
@@ -1923,20 +1924,13 @@ export default function App() {
         techBroadcastCount={techBroadcastCount}
         techDeductionBalance={techDeductionBalance}
         techDeductionUnitLabel={deductionSettings.unitLabel}
-        onOpenTechManagement={
-          effectivePerms.canManageTechnicians
-            ? () => setShowTechManagementModal(true)
+        onOpenAccountsManagement={
+          currentUser.role === 'manager' || effectivePerms.canManageTechnicians
+            ? () => setShowAccountsModal(true)
             : undefined
         }
-        onOpenSupervisorsManagement={
-          currentUser.role === 'manager'
-            ? () => setShowSupervisorsModal(true)
-            : undefined
-        }
-        onOpenFollowUpAccounts={
-          currentUser.role === 'manager'
-            ? () => setShowFollowUpAccountsModal(true)
-            : undefined
+        accountsCount={
+          currentUser.role === 'manager' ? users.length : technicians.length
         }
         onOpenManagerAccount={
           currentUser.role === 'manager'
@@ -2009,9 +2003,7 @@ export default function App() {
               لا توجد صلاحيات صفحات مفعّلة لهذا الحساب حالياً
             </h2>
             <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-              {currentUser.role === 'follow_up'
-                ? 'يرجى التواصل مع المدير لتفعيل الصلاحيات المطلوبة لحساب «قسم المتابعة» من قائمة الإعدادات ← قسم المتابعة.'
-                : 'يرجى التواصل مع المدير لتفعيل الصلاحيات المطلوبة لحساب «مسؤول الصيانات» من قائمة الإعدادات ← مسؤولي الصيانات.'}
+              يرجى التواصل مع المدير لتفعيل الصلاحيات المطلوبة لهذا الحساب من قائمة الإعدادات ← الحسابات والصلاحيات.
             </p>
           </div>
         ) : (
@@ -2312,46 +2304,25 @@ export default function App() {
         />
       )}
 
-      {/* Technicians Management Modal */}
-      {showTechManagementModal && effectivePerms.canManageTechnicians && (
-        <TechniciansManagementModal
-          technicians={technicians}
-          allUsers={users}
-          tasks={tasks}
-          deductionSettings={deductionSettings}
-          deductionUnitLabel={deductionSettings.unitLabel}
-          onOpenDeductions={
-            effectivePerms.canManageDeductions
-              ? () => setShowDeductionsModal(true)
-              : undefined
-          }
-          onSaveTechnician={handleSaveTechnician}
-          onDeleteTechnician={handleDeleteTechnician}
-          onClose={() => setShowTechManagementModal(false)}
-        />
-      )}
-
-      {/* Manager Supervisors Management Modal */}
-      {showSupervisorsModal && currentUser.role === 'manager' && (
-        <SupervisorsManagementModal
-          supervisors={supervisors}
-          allUsers={users}
-          onSaveSupervisor={handleSaveTechnician}
-          onDeleteSupervisor={handleDeleteTechnician}
-          onClose={() => setShowSupervisorsModal(false)}
-        />
-      )}
-
-      {/* Manager Follow-Up Accounts Management Modal */}
-      {showFollowUpAccountsModal && currentUser.role === 'manager' && (
-        <FollowUpAccountsModal
-          followUpUsers={followUpUsers}
-          allUsers={users}
-          onSaveUser={handleSaveTechnician}
-          onDeleteUser={handleDeleteTechnician}
-          onClose={() => setShowFollowUpAccountsModal(false)}
-        />
-      )}
+      {/* Unified Accounts & Permissions Management Modal */}
+      {showAccountsModal &&
+        (currentUser.role === 'manager' || effectivePerms.canManageTechnicians) && (
+          <AccountsManagementModal
+            currentUser={currentUser}
+            users={users}
+            tasks={tasks}
+            deductionSettings={deductionSettings}
+            deductionUnitLabel={deductionSettings.unitLabel}
+            onOpenDeductions={
+              effectivePerms.canManageDeductions
+                ? () => setShowDeductionsModal(true)
+                : undefined
+            }
+            onSaveUser={handleSaveAccount}
+            onDeleteUser={handleDeleteAccount}
+            onClose={() => setShowAccountsModal(false)}
+          />
+        )}
 
       {/* Manager Self Account Management Modal (includes Deduction Settings) */}
       {showManagerAccountModal && currentUser.role === 'manager' && (

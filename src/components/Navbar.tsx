@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { User, PageView, TechnicianSubPage, NavOrderKey } from '../types';
-import { getEffectivePermissions } from '../utils/permissions';
+import { getEffectivePermissions, getSupervisorLabel } from '../utils/permissions';
 import { formatDeductionAmount } from '../utils/deductions';
 import { normalizeNavOrder } from '../utils/cardOrder';
 import {
@@ -51,9 +51,8 @@ interface Props {
   techBroadcastCount?: number;
   techDeductionBalance?: number;
   techDeductionUnitLabel?: string;
-  onOpenTechManagement?: () => void;
-  onOpenSupervisorsManagement?: () => void;
-  onOpenFollowUpAccounts?: () => void;
+  onOpenAccountsManagement?: () => void;
+  accountsCount?: number;
   onOpenManagerAccount?: () => void;
   onOpenWhatsAppTemplate?: () => void;
   onOpenDeductions?: () => void;
@@ -93,9 +92,8 @@ export const Navbar: React.FC<Props> = ({
   techBroadcastCount = 0,
   techDeductionBalance = 0,
   techDeductionUnitLabel = 'د.ع',
-  onOpenTechManagement,
-  onOpenSupervisorsManagement,
-  onOpenFollowUpAccounts,
+  onOpenAccountsManagement,
+  accountsCount,
   onOpenManagerAccount,
   onOpenWhatsAppTemplate,
   onOpenDeductions,
@@ -114,18 +112,14 @@ export const Navbar: React.FC<Props> = ({
   const [settingsOpen, setSettingsOpen] = useState(false);
   const headerRef = useRef<HTMLElement | null>(null);
 
-  const canShowSupervisors = isManager && !!onOpenSupervisorsManagement;
-  const canShowFollowUpAccounts = isManager && !!onOpenFollowUpAccounts;
-  const canShowTechs = (isManager || perms.canManageTechnicians) && !!onOpenTechManagement;
+  const canShowAccounts = (isManager || perms.canManageTechnicians) && !!onOpenAccountsManagement;
   const canShowWhatsApp = (isManager || perms.canEditWhatsAppTemplate) && !!onOpenWhatsAppTemplate;
   const canShowDeductions = (isManager || perms.canManageDeductions) && !!onOpenDeductions;
   const canShowCardOrder = isManager && !!onOpenCardOrder;
   const canShowFirebaseUsage = isManager && !!onOpenFirebaseUsage;
 
   const hasSettingsItems =
-    canShowSupervisors ||
-    canShowFollowUpAccounts ||
-    canShowTechs ||
+    canShowAccounts ||
     canShowWhatsApp ||
     canShowDeductions ||
     canShowCardOrder ||
@@ -191,81 +185,38 @@ export const Navbar: React.FC<Props> = ({
         </span>
       </div>
 
-      {canShowSupervisors && (
+      {canShowAccounts && (
         <button
           type="button"
           onClick={() => {
             setSettingsOpen(false);
-            onOpenSupervisorsManagement?.();
+            onOpenAccountsManagement?.();
           }}
           className="w-full flex items-center justify-between gap-2.5 p-2.5 rounded-xl bg-slate-50 hover:bg-indigo-50 dark:bg-slate-950/60 dark:hover:bg-indigo-500/10 border border-slate-200/80 dark:border-slate-800 hover:border-indigo-300 dark:hover:border-indigo-500/30 transition-all text-right cursor-pointer group"
         >
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="w-8 h-8 rounded-lg bg-indigo-100 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-500/30 flex items-center justify-center shrink-0">
-              <ShieldCheck className="w-4 h-4" />
+              <Users className="w-4 h-4" />
             </div>
             <div className="min-w-0">
-              <div className="text-xs font-bold text-slate-900 dark:text-white group-hover:text-indigo-700 dark:group-hover:text-indigo-300">
-                مسؤولي الصيانات
+              <div className="flex items-center gap-1.5">
+                <span className="text-xs font-bold text-slate-900 dark:text-white group-hover:text-indigo-700 dark:group-hover:text-indigo-300">
+                  {isManager ? 'الحسابات والصلاحيات' : 'حسابات الفنيين'}
+                </span>
+                {typeof accountsCount === 'number' && accountsCount > 0 && (
+                  <span className="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-indigo-100 dark:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 tabular-nums leading-none">
+                    {accountsCount}
+                  </span>
+                )}
               </div>
               <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
-                إضافة حساب مسؤول الصيانات وتحديد صلاحياته
+                {isManager
+                  ? 'جميع الحسابات، أنواعها وصلاحياتها في مكان واحد'
+                  : 'إدارة حسابات الفنيين وكلمات المرور'}
               </div>
             </div>
           </div>
           <ChevronLeft className="w-4 h-4 text-slate-400 group-hover:text-indigo-600 dark:group-hover:text-indigo-400 shrink-0" />
-        </button>
-      )}
-
-      {canShowFollowUpAccounts && (
-        <button
-          type="button"
-          onClick={() => {
-            setSettingsOpen(false);
-            onOpenFollowUpAccounts?.();
-          }}
-          className="w-full flex items-center justify-between gap-2.5 p-2.5 rounded-xl bg-slate-50 hover:bg-sky-50 dark:bg-slate-950/60 dark:hover:bg-sky-500/10 border border-slate-200/80 dark:border-slate-800 hover:border-sky-300 dark:hover:border-sky-500/30 transition-all text-right cursor-pointer group"
-        >
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-lg bg-sky-100 dark:bg-sky-500/15 text-sky-700 dark:text-sky-400 border border-sky-200 dark:border-sky-500/30 flex items-center justify-center shrink-0">
-              <ClipboardCheck className="w-4 h-4" />
-            </div>
-            <div className="min-w-0">
-              <div className="text-xs font-bold text-slate-900 dark:text-white group-hover:text-sky-700 dark:group-hover:text-sky-300">
-                قسم المتابعة
-              </div>
-              <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
-                إدارة حساب قسم المتابعة وتصديق المهام
-              </div>
-            </div>
-          </div>
-          <ChevronLeft className="w-4 h-4 text-slate-400 group-hover:text-sky-600 dark:group-hover:text-sky-400 shrink-0" />
-        </button>
-      )}
-
-      {canShowTechs && (
-        <button
-          type="button"
-          onClick={() => {
-            setSettingsOpen(false);
-            onOpenTechManagement?.();
-          }}
-          className="w-full flex items-center justify-between gap-2.5 p-2.5 rounded-xl bg-slate-50 hover:bg-emerald-50 dark:bg-slate-950/60 dark:hover:bg-emerald-500/10 border border-slate-200/80 dark:border-slate-800 hover:border-emerald-300 dark:hover:border-emerald-500/30 transition-all text-right cursor-pointer group"
-        >
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-lg bg-emerald-100 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-500/30 flex items-center justify-center shrink-0">
-              <Wrench className="w-4 h-4" />
-            </div>
-            <div className="min-w-0">
-              <div className="text-xs font-bold text-slate-900 dark:text-white group-hover:text-emerald-700 dark:group-hover:text-emerald-300">
-                الفنيين
-              </div>
-              <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
-                إدارة حسابات الفنيين وكلمات المرور
-              </div>
-            </div>
-          </div>
-          <ChevronLeft className="w-4 h-4 text-slate-400 group-hover:text-emerald-600 dark:group-hover:text-emerald-400 shrink-0" />
         </button>
       )}
 
@@ -908,7 +859,7 @@ export const Navbar: React.FC<Props> = ({
                   {currentUser.fullName}
                 </span>
                 <span className="text-indigo-800 dark:text-indigo-300 font-bold shrink-0">
-                  مسؤول الصيانات
+                  {getSupervisorLabel(currentUser)}
                 </span>
               </div>
             ) : isFollowUp ? (
@@ -1214,7 +1165,7 @@ export const Navbar: React.FC<Props> = ({
         )}
 
         {/* Mobile Floating Settings Card */}
-        {isStaff && settingsOpen && hasSettingsItems && (
+        {isDesktopNavUser && settingsOpen && hasSettingsItems && (
           <div className="sm:hidden absolute top-full left-2.5 right-2.5 mt-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl p-2.5 z-50 animate-in fade-in slide-in-from-top-2 duration-150">
             {renderSettingsMenuItems()}
           </div>

@@ -17,7 +17,13 @@ import {
   Maximize2,
   ExternalLink,
   ShieldCheck,
+  Wallet,
 } from 'lucide-react';
+import {
+  getSupervisorLabel,
+  getSupervisorType,
+  SUPERVISOR_TYPE_META,
+} from '../utils/permissions';
 
 interface Props {
   technicians: User[];
@@ -37,8 +43,9 @@ type RoleFilterMode = 'all' | 'technician' | 'supervisor';
 
 const DEFAULT_IRAQ_CENTER = { lat: 33.3152, lng: 44.3661 };
 
-function getFreshnessStyle(ageMinutes: number | null, role: User['role']) {
-  if (role === 'supervisor') {
+function getFreshnessStyle(ageMinutes: number | null, user: User) {
+  if (user.role === 'supervisor') {
+    const isAccounts = getSupervisorType(user) === 'accounts';
     const badgeClass =
       ageMinutes === null
         ? 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
@@ -49,8 +56,12 @@ function getFreshnessStyle(ageMinutes: number | null, role: User['role']) {
         : 'bg-amber-50 dark:bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-500/30';
 
     return {
-      pillClasses: 'bg-violet-700 border-white',
-      dotClasses: 'bg-violet-500 border-violet-950',
+      pillClasses: isAccounts
+        ? 'bg-teal-700 border-white'
+        : 'bg-violet-700 border-white',
+      dotClasses: isAccounts
+        ? 'bg-teal-500 border-teal-950'
+        : 'bg-violet-500 border-violet-950',
       badgeClass,
     };
   }
@@ -90,7 +101,7 @@ function getFreshnessStyle(ageMinutes: number | null, role: User['role']) {
 function buildMarkerIcon(item: StaffPinData, nowMs: number): L.DivIcon {
   const ageMinutes = getLocationAgeMinutes(item.capturedAt, nowMs);
   const ageLabel = formatRelativeLocationAge(item.capturedAt, nowMs);
-  const style = getFreshnessStyle(ageMinutes, item.user.role);
+  const style = getFreshnessStyle(ageMinutes, item.user);
   const isSupervisor = item.user.role === 'supervisor';
 
   const wrapper = document.createElement('div');
@@ -103,7 +114,7 @@ function buildMarkerIcon(item: StaffPinData, nowMs: number): L.DivIcon {
   if (isSupervisor) {
     const roleTag = document.createElement('span');
     roleTag.className = 'bg-white/20 px-1.5 rounded text-[10px]';
-    roleTag.textContent = 'مسؤول صيانات';
+    roleTag.textContent = SUPERVISOR_TYPE_META[getSupervisorType(item.user)].label;
     pill.append(roleTag);
   }
 
@@ -139,8 +150,9 @@ function buildMarkerIcon(item: StaffPinData, nowMs: number): L.DivIcon {
 function buildPopupElement(item: StaffPinData, nowMs: number): HTMLElement {
   const ageMinutes = getLocationAgeMinutes(item.capturedAt, nowMs);
   const ageLabel = formatRelativeLocationAge(item.capturedAt, nowMs);
-  const style = getFreshnessStyle(ageMinutes, item.user.role);
+  const style = getFreshnessStyle(ageMinutes, item.user);
   const isSupervisor = item.user.role === 'supervisor';
+  const isAccountsSupervisor = isSupervisor && getSupervisorType(item.user) === 'accounts';
 
   const container = document.createElement('div');
   container.dir = 'rtl';
@@ -157,10 +169,12 @@ function buildPopupElement(item: StaffPinData, nowMs: number): HTMLElement {
   title.textContent = item.user.fullName;
 
   const roleLabel = document.createElement('span');
-  roleLabel.className = isSupervisor
+  roleLabel.className = isAccountsSupervisor
+    ? 'text-[10px] font-bold text-teal-700'
+    : isSupervisor
     ? 'text-[10px] font-bold text-violet-700'
     : 'text-[10px] font-bold text-blue-700';
-  roleLabel.textContent = isSupervisor ? 'مسؤول الصيانات' : 'فني صيانة';
+  roleLabel.textContent = isSupervisor ? getSupervisorLabel(item.user) : 'فني صيانة';
 
   titleWrap.append(title, roleLabel);
 
@@ -467,10 +481,10 @@ export const TechnicianLocationsPage: React.FC<Props> = ({
             </div>
             <div>
               <h1 className="text-base sm:text-xl font-black text-slate-900 dark:text-white">
-                موقع الفنيين ومسؤولي الصيانات
+                موقع الفنيين والمشرفين
               </h1>
               <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
-                عرض موقع الفنيين ومسؤول الصيانات على خريطة OpenStreetMap ووقت آخر تحديث للموقع
+                عرض موقع الفنيين والمشرفين (مسؤولي الصيانات والحسابات) على خريطة OpenStreetMap ووقت آخر تحديث للموقع
               </p>
             </div>
           </div>
@@ -494,7 +508,7 @@ export const TechnicianLocationsPage: React.FC<Props> = ({
             </div>
             <div className="px-3 py-2 rounded-xl bg-violet-50 dark:bg-violet-500/10 border border-violet-200 dark:border-violet-500/20">
               <div className="text-[10px] text-violet-700 dark:text-violet-300 font-semibold">
-                مسؤول صيانات
+                المشرفون
               </div>
               <div className="text-base font-black text-violet-900 dark:text-white tabular-nums">
                 {supervisorsWithLocationCount} / {supervisors.length}
@@ -513,6 +527,10 @@ export const TechnicianLocationsPage: React.FC<Props> = ({
               <span className="inline-flex items-center gap-1.5 text-violet-700 dark:text-violet-300">
                 <span className="w-2.5 h-2.5 rounded-full bg-violet-600 inline-block" />
                 مسؤول صيانات
+              </span>
+              <span className="inline-flex items-center gap-1.5 text-teal-700 dark:text-teal-300">
+                <span className="w-2.5 h-2.5 rounded-full bg-teal-600 inline-block" />
+                مسؤول حسابات
               </span>
               <span className="inline-flex items-center gap-1.5 text-emerald-700 dark:text-emerald-300">
                 <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 inline-block" />
@@ -562,7 +580,7 @@ export const TechnicianLocationsPage: React.FC<Props> = ({
           <div className="pb-3 border-b border-slate-100 dark:border-slate-800 space-y-3">
             <h2 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
               <Users className="w-4 h-4 text-blue-600 dark:text-blue-400" />
-              <span>الفنيون ومسؤولو الصيانات ({trackedStaff.length})</span>
+              <span>الفنيون والمشرفون ({trackedStaff.length})</span>
             </h2>
 
             <div className="grid grid-cols-3 gap-1.5 text-[11px] font-bold">
@@ -623,8 +641,10 @@ export const TechnicianLocationsPage: React.FC<Props> = ({
                 const pin = allPins.find((p) => p.user.id === member.id);
                 const ageMinutes = pin ? getLocationAgeMinutes(pin.capturedAt, nowMs) : null;
                 const ageLabel = pin ? formatRelativeLocationAge(pin.capturedAt, nowMs) : 'لم يُحدد بعد';
-                const style = getFreshnessStyle(ageMinutes, member.role);
+                const style = getFreshnessStyle(ageMinutes, member);
                 const isSupervisor = member.role === 'supervisor';
+                const supType = isSupervisor ? getSupervisorType(member) : null;
+                const isAccountsSup = supType === 'accounts';
 
                 return (
                   <div
@@ -642,9 +662,19 @@ export const TechnicianLocationsPage: React.FC<Props> = ({
                             {member.fullName}
                           </span>
                           {isSupervisor && (
-                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-violet-100 dark:bg-violet-500/20 text-violet-700 dark:text-violet-300 border border-violet-200 dark:border-violet-500/30 text-[10px] font-bold shrink-0">
-                              <ShieldCheck className="w-3 h-3" />
-                              <span>مسؤول صيانات</span>
+                            <span
+                              className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[10px] font-bold shrink-0 ${
+                                isAccountsSup
+                                  ? 'bg-teal-100 dark:bg-teal-500/20 text-teal-700 dark:text-teal-300 border-teal-200 dark:border-teal-500/30'
+                                  : 'bg-violet-100 dark:bg-violet-500/20 text-violet-700 dark:text-violet-300 border-violet-200 dark:border-violet-500/30'
+                              }`}
+                            >
+                              {isAccountsSup ? (
+                                <Wallet className="w-3 h-3" />
+                              ) : (
+                                <ShieldCheck className="w-3 h-3" />
+                              )}
+                              <span>{SUPERVISOR_TYPE_META[supType!].label}</span>
                             </span>
                           )}
                         </div>
