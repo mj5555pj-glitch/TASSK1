@@ -42,6 +42,7 @@ type MapLayerMode = 'street' | 'satellite';
 type RoleFilterMode = 'all' | 'technician' | 'supervisor';
 
 const DEFAULT_IRAQ_CENTER = { lat: 33.3152, lng: 44.3661 };
+const ACTIVE_LOCATION_WINDOW_MINUTES = 15;
 
 function getFreshnessStyle(ageMinutes: number | null, user: User) {
   if (user.role === 'supervisor') {
@@ -253,11 +254,11 @@ export const TechnicianLocationsPage: React.FC<Props> = ({
   const markersMapRef = useRef<Map<string, L.Marker>>(new Map());
   const hasInitialFitRef = useRef<boolean>(false);
 
-  // Live relative time ticker every 30 seconds
+  // Live relative time ticker every 15 seconds so expired pins (>15m) hide promptly
   useEffect(() => {
     const timer = window.setInterval(() => {
       setNowMs(Date.now());
-    }, 30000);
+    }, 15000);
     return () => window.clearInterval(timer);
   }, []);
 
@@ -266,16 +267,23 @@ export const TechnicianLocationsPage: React.FC<Props> = ({
     [supervisors, technicians]
   );
 
+  // Only keep locations captured within the last 15 minutes; older pins stay hidden until refreshed
   const allPins: StaffPinData[] = useMemo(() => {
     return trackedStaff
-      .filter(
-        (u) =>
-          u.lastLocation &&
-          typeof u.lastLocation.lat === 'number' &&
-          typeof u.lastLocation.lng === 'number' &&
-          !isNaN(u.lastLocation.lat) &&
-          !isNaN(u.lastLocation.lng)
-      )
+      .filter((u) => {
+        if (
+          !u.lastLocation ||
+          typeof u.lastLocation.lat !== 'number' ||
+          typeof u.lastLocation.lng !== 'number' ||
+          isNaN(u.lastLocation.lat) ||
+          isNaN(u.lastLocation.lng) ||
+          !u.lastLocation.capturedAt
+        ) {
+          return false;
+        }
+        const ageMinutes = getLocationAgeMinutes(u.lastLocation.capturedAt, nowMs);
+        return ageMinutes !== null && ageMinutes <= ACTIVE_LOCATION_WINDOW_MINUTES;
+      })
       .map((u) => ({
         user: u,
         lat: u.lastLocation!.lat,
@@ -283,7 +291,12 @@ export const TechnicianLocationsPage: React.FC<Props> = ({
         accuracy: u.lastLocation!.accuracy,
         capturedAt: u.lastLocation!.capturedAt,
       }));
-  }, [trackedStaff]);
+  }, [trackedStaff, nowMs]);
+
+  const activePinByUserId = useMemo(
+    () => new Map(allPins.map((p) => [p.user.id, p])),
+    [allPins]
+  );
 
   const filteredStaff = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -297,17 +310,15 @@ export const TechnicianLocationsPage: React.FC<Props> = ({
     });
 
     return [...list].sort((a, b) => {
-      const aTime = a.lastLocation?.capturedAt
-        ? new Date(a.lastLocation.capturedAt).getTime()
-        : 0;
-      const bTime = b.lastLocation?.capturedAt
-        ? new Date(b.lastLocation.capturedAt).getTime()
-        : 0;
+      const aPin = activePinByUserId.get(a.id);
+      const bPin = activePinByUserId.get(b.id);
+      const aTime = aPin ? new Date(aPin.capturedAt).getTime() : 0;
+      const bTime = bPin ? new Date(bPin.capturedAt).getTime() : 0;
       if (bTime !== aTime) return bTime - aTime;
       if (a.role !== b.role) return a.role === 'supervisor' ? -1 : 1;
       return a.fullName.localeCompare(b.fullName, 'ar');
     });
-  }, [trackedStaff, searchQuery, roleFilter]);
+  }, [trackedStaff, activePinByUserId, searchQuery, roleFilter]);
 
   const visiblePins = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -321,14 +332,7 @@ export const TechnicianLocationsPage: React.FC<Props> = ({
     });
   }, [allPins, searchQuery, roleFilter]);
 
-  const recent15MinCount = useMemo(
-    () =>
-      allPins.filter((p) => {
-        const mins = getLocationAgeMinutes(p.capturedAt, nowMs);
-        return mins !== null && mins <= 15;
-      }).length,
-    [allPins, nowMs]
-  );
+  const hiddenCount = trackedStaff.length - allPins.length;
 
   const supervisorsWithLocationCount = useMemo(
     () => allPins.filter((p) => p.user.role === 'supervisor').length,
@@ -440,7 +444,11 @@ export const TechnicianLocationsPage: React.FC<Props> = ({
         map.fitBounds(bounds, { padding: [50, 50], maxZoom: 15 });
       }
     }
-  }, [visiblePins, nowMs]);
+
+    if (selectedUserId && !activeIds.has(selectedUserId)) {
+      setSelectedUserId(null);
+    }
+  }, [visiblePins, nowMs, selectedUserId]);
 
   const focusOnMember = (pin: StaffPinData) => {
     setSelectedUserId(pin.user.id);
@@ -484,31 +492,31 @@ export const TechnicianLocationsPage: React.FC<Props> = ({
                 موقع الفنيين والمشرفين
               </h1>
               <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
-                عرض موقع الفنيين والمشرفين (مسؤولي الصيانات والحسابات) على خريطة OpenStreetMap ووقت آخر تحديث للموقع
+                تظهر فقط المواقع المحدّثة خلال آخر {ACTIVE_LOCATION_WINDOW_MINUTES} دقيقة — يختفي آخر موقع تلقائياً عند تجاوزها حتى يتم تحديثه
               </p>
             </div>
           </div>
 
           <div className="grid grid-cols-3 gap-2 text-xs">
-            <div className="px-3 py-2 rounded-xl bg-blue-50 dark:bg-blue-500/10 border border-blue-200 dark:border-blue-500/20">
-              <div className="text-[10px] text-blue-700 dark:text-blue-300 font-semibold">
-                متاح بموقع
+            <div className="px-3 py-2 rounded-xl bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/20">
+              <div className="text-[10px] text-emerald-700 dark:text-emerald-300 font-semibold">
+                مواقع نشطة الآن
               </div>
-              <div className="text-base font-black text-blue-900 dark:text-white tabular-nums">
+              <div className="text-base font-black text-emerald-900 dark:text-white tabular-nums">
                 {allPins.length} / {trackedStaff.length}
               </div>
             </div>
-            <div className="px-3 py-2 rounded-xl bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/20">
-              <div className="text-[10px] text-emerald-700 dark:text-emerald-300 font-semibold">
-                محدّث (آخر 15 د)
+            <div className="px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+              <div className="text-[10px] text-slate-600 dark:text-slate-300 font-semibold">
+                مخفي (دون موقع حديث)
               </div>
-              <div className="text-base font-black text-emerald-900 dark:text-white tabular-nums">
-                {recent15MinCount}
+              <div className="text-base font-black text-slate-900 dark:text-white tabular-nums">
+                {hiddenCount}
               </div>
             </div>
             <div className="px-3 py-2 rounded-xl bg-violet-50 dark:bg-violet-500/10 border border-violet-200 dark:border-violet-500/20">
               <div className="text-[10px] text-violet-700 dark:text-violet-300 font-semibold">
-                المشرفون
+                المشرفون النشطون
               </div>
               <div className="text-base font-black text-violet-900 dark:text-white tabular-nums">
                 {supervisorsWithLocationCount} / {supervisors.length}
@@ -534,15 +542,7 @@ export const TechnicianLocationsPage: React.FC<Props> = ({
               </span>
               <span className="inline-flex items-center gap-1.5 text-emerald-700 dark:text-emerald-300">
                 <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 inline-block" />
-                آخر 15 دقيقة
-              </span>
-              <span className="inline-flex items-center gap-1.5 text-blue-700 dark:text-blue-300">
-                <span className="w-2.5 h-2.5 rounded-full bg-blue-600 inline-block" />
-                آخر ساعة
-              </span>
-              <span className="inline-flex items-center gap-1.5 text-amber-700 dark:text-amber-300">
-                <span className="w-2.5 h-2.5 rounded-full bg-amber-500 inline-block" />
-                أقدم من ساعة
+                فني نشط (آخر {ACTIVE_LOCATION_WINDOW_MINUTES} دقيقة)
               </span>
             </div>
 
@@ -638,9 +638,11 @@ export const TechnicianLocationsPage: React.FC<Props> = ({
               </div>
             ) : (
               filteredStaff.map((member) => {
-                const pin = allPins.find((p) => p.user.id === member.id);
+                const pin = activePinByUserId.get(member.id);
                 const ageMinutes = pin ? getLocationAgeMinutes(pin.capturedAt, nowMs) : null;
-                const ageLabel = pin ? formatRelativeLocationAge(pin.capturedAt, nowMs) : 'لم يُحدد بعد';
+                const ageLabel = pin
+                  ? formatRelativeLocationAge(pin.capturedAt, nowMs)
+                  : 'بانتظار تحديث الموقع';
                 const style = getFreshnessStyle(ageMinutes, member);
                 const isSupervisor = member.role === 'supervisor';
                 const supType = isSupervisor ? getSupervisorType(member) : null;
@@ -705,7 +707,7 @@ export const TechnicianLocationsPage: React.FC<Props> = ({
                         </div>
                       ) : (
                         <span className="px-2 py-1 rounded-lg bg-slate-200/70 dark:bg-slate-800 text-slate-500 dark:text-slate-400 text-[10px] font-semibold shrink-0">
-                          بدون موقع
+                          مخفي
                         </span>
                       )}
                     </div>
@@ -718,9 +720,13 @@ export const TechnicianLocationsPage: React.FC<Props> = ({
                         <span>{ageLabel}</span>
                       </span>
 
-                      {pin && (
+                      {pin ? (
                         <span className="text-[10px] text-slate-500 dark:text-slate-400">
                           {formatArabicDateTime(pin.capturedAt)}
+                        </span>
+                      ) : (
+                        <span className="text-[10px] text-slate-400 dark:text-slate-500">
+                          لم يُحدَّث خلال {ACTIVE_LOCATION_WINDOW_MINUTES} د
                         </span>
                       )}
                     </div>
