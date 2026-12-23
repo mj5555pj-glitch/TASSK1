@@ -68,7 +68,7 @@ import {
 } from './utils/activations';
 import { normalizeCardOrderSettings } from './utils/cardOrder';
 import { SEVEN_DAYS_MS, isTaskOlderThanOneWeek, calculateDurationSeconds, formatDurationArabic } from './utils/time';
-import { DEFAULT_DEDUCTION_SETTINGS } from './utils/deductions';
+import { DEFAULT_DEDUCTION_SETTINGS, normalizeDeductionSettings } from './utils/deductions';
 import { isDemoTechnicianUser } from './utils/storage';
 import {
   getRequestItems,
@@ -1201,7 +1201,7 @@ export function subscribeToDeductionSettings(
     const cached = localStorage.getItem(DEDUCTION_SETTINGS_LOCAL_KEY);
     if (cached) {
       const parsed = JSON.parse(cached) as Partial<DeductionSettings>;
-      onUpdate({ ...DEFAULT_DEDUCTION_SETTINGS, ...parsed });
+      onUpdate(normalizeDeductionSettings(parsed));
     }
   } catch {
     // Ignore storage errors
@@ -1213,16 +1213,7 @@ export function subscribeToDeductionSettings(
     (snapshot) => {
       if (snapshot.exists()) {
         const data = snapshot.data() as Partial<DeductionSettings>;
-        const merged: DeductionSettings = {
-          enabled: typeof data.enabled === 'boolean' ? data.enabled : DEFAULT_DEDUCTION_SETTINGS.enabled,
-          unitLabel: typeof data.unitLabel === 'string' && data.unitLabel.trim() ? data.unitLabel.trim() : DEFAULT_DEDUCTION_SETTINGS.unitLabel,
-          acceptDelayMinutes: typeof data.acceptDelayMinutes === 'number' && data.acceptDelayMinutes >= 0 ? data.acceptDelayMinutes : DEFAULT_DEDUCTION_SETTINGS.acceptDelayMinutes,
-          acceptDelayDeduction: typeof data.acceptDelayDeduction === 'number' && data.acceptDelayDeduction >= 0 ? data.acceptDelayDeduction : DEFAULT_DEDUCTION_SETTINGS.acceptDelayDeduction,
-          completionDelayMinutes: typeof data.completionDelayMinutes === 'number' && data.completionDelayMinutes >= 0 ? data.completionDelayMinutes : DEFAULT_DEDUCTION_SETTINGS.completionDelayMinutes,
-          completionDelayDeduction: typeof data.completionDelayDeduction === 'number' && data.completionDelayDeduction >= 0 ? data.completionDelayDeduction : DEFAULT_DEDUCTION_SETTINGS.completionDelayDeduction,
-          updatedAt: data.updatedAt,
-          updatedBy: data.updatedBy,
-        };
+        const merged = normalizeDeductionSettings(data);
         try {
           localStorage.setItem(DEDUCTION_SETTINGS_LOCAL_KEY, JSON.stringify(merged));
         } catch {
@@ -1230,7 +1221,7 @@ export function subscribeToDeductionSettings(
         }
         onUpdate(merged);
       } else {
-        onUpdate(DEFAULT_DEDUCTION_SETTINGS);
+        onUpdate(normalizeDeductionSettings(DEFAULT_DEDUCTION_SETTINGS));
       }
     },
     (error) => {
@@ -1245,15 +1236,15 @@ export function subscribeToDeductionSettings(
 export async function saveDeductionSettingsToFirebase(
   settings: DeductionSettings
 ): Promise<void> {
-  const payload: DeductionSettings = {
-    enabled: !!settings.enabled,
-    unitLabel: (settings.unitLabel || 'د.ع').trim().slice(0, 30),
-    acceptDelayMinutes: Math.max(0, Number(settings.acceptDelayMinutes) || 0),
-    acceptDelayDeduction: Math.max(0, Number(settings.acceptDelayDeduction) || 0),
-    completionDelayMinutes: Math.max(0, Number(settings.completionDelayMinutes) || 0),
-    completionDelayDeduction: Math.max(0, Number(settings.completionDelayDeduction) || 0),
+  const normalized = normalizeDeductionSettings({
+    ...settings,
     updatedAt: settings.updatedAt || new Date().toISOString(),
     updatedBy: settings.updatedBy || 'المدير',
+  });
+  const payload: DeductionSettings = {
+    ...normalized,
+    updatedAt: normalized.updatedAt || new Date().toISOString(),
+    updatedBy: normalized.updatedBy || 'المدير',
   };
 
   try {

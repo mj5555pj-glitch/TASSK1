@@ -25,6 +25,7 @@ import {
   deleteTechnicianStockFromFirebase,
 } from '../firebase';
 import { MaterialRequestsPanel } from './MaterialRequestsPanel';
+import { ActionSignatureFooter } from './ActionSignatureFooter';
 import {
   Package,
   PackagePlus,
@@ -2951,14 +2952,16 @@ export const WarehousePage: React.FC<Props> = ({
                         <span className="font-bold text-slate-900 dark:text-white tabular-nums">
                           {rst.recordsCount} مهمة
                         </span>
-                        <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                          بواسطة {rst.resetBy}
-                        </span>
                       </div>
                       <div className="text-[10px] text-slate-500 dark:text-slate-400">
                         تاريخ التصفير: {formatArabicDateTime(rst.resetAt)}
                         {rst.periodStartAt ? ` · الفترة من ${formatArabicDateTime(rst.periodStartAt)}` : ''}
                       </div>
+                      <ActionSignatureFooter
+                        compact
+                        className="mt-1 pt-1 border-slate-200/60 dark:border-slate-800/60"
+                        items={[{ label: 'التصفير بواسطة', name: rst.resetBy, tone: 'emerald' }]}
+                      />
                     </div>
                     <span className="font-mono font-black text-emerald-700 dark:text-emerald-400 tabular-nums" dir="ltr">
                       {formatIQD(rst.totalAmount)}
@@ -3012,10 +3015,15 @@ export const WarehousePage: React.FC<Props> = ({
                     {tr.note && (
                       <div className="text-[11px] text-slate-600 dark:text-slate-400">{tr.note}</div>
                     )}
+                    <ActionSignatureFooter
+                      compact
+                      className="mt-1 pt-1 border-slate-200/60 dark:border-slate-800/60"
+                      items={[{ label: 'بواسطة', name: tr.performedBy, tone: 'indigo' }]}
+                    />
                   </div>
 
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400 shrink-0">
-                    بواسطة: {tr.performedBy} · {formatArabicDateTime(tr.createdAt)}
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400 shrink-0 tabular-nums">
+                    {formatArabicDateTime(tr.createdAt)}
                   </div>
                 </div>
               ))}

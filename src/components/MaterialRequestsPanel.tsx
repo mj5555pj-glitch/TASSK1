@@ -7,6 +7,7 @@ import {
 } from '../types';
 import { formatIQD, formatQuantity, getRequestItems } from '../utils/warehouse';
 import { formatArabicDateTime } from '../utils/time';
+import { ActionSignatureFooter } from './ActionSignatureFooter';
 import {
   PackagePlus,
   CheckCircle2,
@@ -743,6 +744,34 @@ export const MaterialRequestsPanel: React.FC<Props> = ({
                     )}
                   </div>
                 )}
+
+                <ActionSignatureFooter
+                  compact
+                  items={[
+                    { label: 'طلب بواسطة', name: req.technicianName, role: 'technician', tone: 'blue' },
+                    ...(req.supervisorReviewedBy
+                      ? [{
+                          label: req.status === 'rejected_supervisor' ? 'رفض الصيانات' : 'موافقة الصيانات',
+                          name: req.supervisorReviewedBy,
+                          tone: req.status === 'rejected_supervisor' ? 'rose' as const : 'indigo' as const,
+                        }]
+                      : []),
+                    ...(req.managerReviewedBy
+                      ? [{
+                          label: req.status === 'rejected_manager' ? 'رفض المدير' : 'موافقة المدير',
+                          name: req.managerReviewedBy,
+                          tone: req.status === 'rejected_manager' ? 'rose' as const : 'emerald' as const,
+                        }]
+                      : []),
+                    ...(req.custodyReconciledBy
+                      ? [{
+                          label: req.custodyStatus === 'reconciled' ? 'تصفير الذمة' : 'جرد المواد',
+                          name: req.custodyReconciledBy,
+                          tone: 'cyan' as const,
+                        }]
+                      : []),
+                  ]}
+                />
               </div>
             );
           })}

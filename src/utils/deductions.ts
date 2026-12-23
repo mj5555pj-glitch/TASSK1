@@ -1,13 +1,111 @@
-import { DeductionSettings, MaintenanceTask } from '../types';
+import {
+  AllowedTaskType,
+  DeductionSettings,
+  MaintenanceTask,
+  TASK_TYPES,
+  TaskTypeDeductionRule,
+} from '../types';
 
-export const DEFAULT_DEDUCTION_SETTINGS: DeductionSettings = {
-  enabled: true,
-  unitLabel: 'د.ع',
+const DEFAULT_BASE_RULE: TaskTypeDeductionRule = {
   acceptDelayMinutes: 15,
   acceptDelayDeduction: 5000,
   completionDelayMinutes: 60,
   completionDelayDeduction: 10000,
 };
+
+export function sanitizeRuleNumber(value: unknown, fallback: number): number {
+  const num = Number(value);
+  return Number.isFinite(num) && num >= 0 ? num : fallback;
+}
+
+export function buildDefaultPerTaskTypeRules(
+  base: TaskTypeDeductionRule = DEFAULT_BASE_RULE
+): Record<AllowedTaskType, TaskTypeDeductionRule> {
+  const result = {} as Record<AllowedTaskType, TaskTypeDeductionRule>;
+  for (const t of TASK_TYPES) {
+    result[t.id] = {
+      acceptDelayMinutes: sanitizeRuleNumber(base.acceptDelayMinutes, DEFAULT_BASE_RULE.acceptDelayMinutes),
+      acceptDelayDeduction: sanitizeRuleNumber(base.acceptDelayDeduction, DEFAULT_BASE_RULE.acceptDelayDeduction),
+      completionDelayMinutes: sanitizeRuleNumber(base.completionDelayMinutes, DEFAULT_BASE_RULE.completionDelayMinutes),
+      completionDelayDeduction: sanitizeRuleNumber(base.completionDelayDeduction, DEFAULT_BASE_RULE.completionDelayDeduction),
+    };
+  }
+  return result;
+}
+
+export const DEFAULT_DEDUCTION_SETTINGS: DeductionSettings = {
+  enabled: true,
+  unitLabel: 'د.ع',
+  acceptDelayMinutes: DEFAULT_BASE_RULE.acceptDelayMinutes,
+  acceptDelayDeduction: DEFAULT_BASE_RULE.acceptDelayDeduction,
+  completionDelayMinutes: DEFAULT_BASE_RULE.completionDelayMinutes,
+  completionDelayDeduction: DEFAULT_BASE_RULE.completionDelayDeduction,
+  perTaskType: buildDefaultPerTaskTypeRules(DEFAULT_BASE_RULE),
+};
+
+export function normalizeDeductionSettings(
+  raw?: Partial<DeductionSettings> | null
+): DeductionSettings {
+  const fallbackBase: TaskTypeDeductionRule = {
+    acceptDelayMinutes: sanitizeRuleNumber(raw?.acceptDelayMinutes, DEFAULT_BASE_RULE.acceptDelayMinutes),
+    acceptDelayDeduction: sanitizeRuleNumber(raw?.acceptDelayDeduction, DEFAULT_BASE_RULE.acceptDelayDeduction),
+    completionDelayMinutes: sanitizeRuleNumber(raw?.completionDelayMinutes, DEFAULT_BASE_RULE.completionDelayMinutes),
+    completionDelayDeduction: sanitizeRuleNumber(raw?.completionDelayDeduction, DEFAULT_BASE_RULE.completionDelayDeduction),
+  };
+
+  const perTaskType = {} as Record<AllowedTaskType, TaskTypeDeductionRule>;
+  for (const t of TASK_TYPES) {
+    const entry = raw?.perTaskType?.[t.id];
+    perTaskType[t.id] = {
+      acceptDelayMinutes: sanitizeRuleNumber(entry?.acceptDelayMinutes, fallbackBase.acceptDelayMinutes),
+      acceptDelayDeduction: sanitizeRuleNumber(entry?.acceptDelayDeduction, fallbackBase.acceptDelayDeduction),
+      completionDelayMinutes: sanitizeRuleNumber(entry?.completionDelayMinutes, fallbackBase.completionDelayMinutes),
+      completionDelayDeduction: sanitizeRuleNumber(entry?.completionDelayDeduction, fallbackBase.completionDelayDeduction),
+    };
+  }
+
+  return {
+    enabled: typeof raw?.enabled === 'boolean' ? raw.enabled : DEFAULT_DEDUCTION_SETTINGS.enabled,
+    unitLabel:
+      typeof raw?.unitLabel === 'string' && raw.unitLabel.trim()
+        ? raw.unitLabel.trim().slice(0, 30)
+        : DEFAULT_DEDUCTION_SETTINGS.unitLabel,
+    acceptDelayMinutes: fallbackBase.acceptDelayMinutes,
+    acceptDelayDeduction: fallbackBase.acceptDelayDeduction,
+    completionDelayMinutes: fallbackBase.completionDelayMinutes,
+    completionDelayDeduction: fallbackBase.completionDelayDeduction,
+    perTaskType,
+    ...(raw?.updatedAt ? { updatedAt: raw.updatedAt } : {}),
+    ...(raw?.updatedBy ? { updatedBy: raw.updatedBy } : {}),
+  };
+}
+
+export function getDeductionRuleForTaskType(
+  settings: DeductionSettings | undefined | null,
+  taskType?: AllowedTaskType | string
+): TaskTypeDeductionRule {
+  const safe = settings || DEFAULT_DEDUCTION_SETTINGS;
+  const fallbackBase: TaskTypeDeductionRule = {
+    acceptDelayMinutes: sanitizeRuleNumber(safe.acceptDelayMinutes, DEFAULT_BASE_RULE.acceptDelayMinutes),
+    acceptDelayDeduction: sanitizeRuleNumber(safe.acceptDelayDeduction, DEFAULT_BASE_RULE.acceptDelayDeduction),
+    completionDelayMinutes: sanitizeRuleNumber(safe.completionDelayMinutes, DEFAULT_BASE_RULE.completionDelayMinutes),
+    completionDelayDeduction: sanitizeRuleNumber(safe.completionDelayDeduction, DEFAULT_BASE_RULE.completionDelayDeduction),
+  };
+
+  if (taskType && safe.perTaskType) {
+    const entry = safe.perTaskType[taskType as AllowedTaskType];
+    if (entry) {
+      return {
+        acceptDelayMinutes: sanitizeRuleNumber(entry.acceptDelayMinutes, fallbackBase.acceptDelayMinutes),
+        acceptDelayDeduction: sanitizeRuleNumber(entry.acceptDelayDeduction, fallbackBase.acceptDelayDeduction),
+        completionDelayMinutes: sanitizeRuleNumber(entry.completionDelayMinutes, fallbackBase.completionDelayMinutes),
+        completionDelayDeduction: sanitizeRuleNumber(entry.completionDelayDeduction, fallbackBase.completionDelayDeduction),
+      };
+    }
+  }
+
+  return fallbackBase;
+}
 
 export function formatDeductionAmount(amount: number, unitLabel: string = 'د.ع'): string {
   const safeAmount = Number.isFinite(amount) ? Math.max(0, amount) : 0;

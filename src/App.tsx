@@ -127,6 +127,7 @@ import { getFollowUpPendingCount } from './utils/followUp';
 import { isTaskUnacceptedOverdue, getElapsedMinutes } from './utils/time';
 import { 
   DEFAULT_DEDUCTION_SETTINGS, 
+  getDeductionRuleForTaskType,
   isTaskSecondaryOrExempt, 
   getActiveTaskWorkingSeconds 
 } from './utils/deductions';
@@ -849,13 +850,15 @@ export default function App() {
         const tech = users.find((u) => u.id === task.assignedToId && u.role === 'technician');
         if (!tech) return;
 
+        const taskRule = getDeductionRuleForTaskType(deductionSettings, task.taskType);
+
         // 1. Accept Delay Deduction Check
         if (
           !task.originallyBroadcast &&
           !task.acceptDeductionApplied &&
           !recordedIds.has(`${task.id}_accept`) &&
-          deductionSettings.acceptDelayMinutes > 0 &&
-          deductionSettings.acceptDelayDeduction > 0
+          taskRule.acceptDelayMinutes > 0 &&
+          taskRule.acceptDelayDeduction > 0
         ) {
           const createdMs = new Date(task.createdAt).getTime();
           const acceptEndMs = task.acceptedAt
@@ -866,7 +869,7 @@ export default function App() {
 
           if (!isNaN(createdMs) && !isNaN(acceptEndMs)) {
             const acceptElapsedMs = Math.max(0, acceptEndMs - createdMs);
-            if (acceptElapsedMs >= deductionSettings.acceptDelayMinutes * 60 * 1000) {
+            if (acceptElapsedMs >= taskRule.acceptDelayMinutes * 60 * 1000) {
               const lockKey = `${task.id}_accept`;
               if (!inFlightDeductionsRef.current.has(lockKey)) {
                 inFlightDeductionsRef.current.add(lockKey);
@@ -877,10 +880,10 @@ export default function App() {
                   userName: tech.fullName,
                   reason: 'accept_delay',
                   delayMinutes: Math.floor(acceptElapsedMs / 60000),
-                  allowedMinutes: deductionSettings.acceptDelayMinutes,
-                  amount: deductionSettings.acceptDelayDeduction,
+                  allowedMinutes: taskRule.acceptDelayMinutes,
+                  amount: taskRule.acceptDelayDeduction,
                   unitLabel: deductionSettings.unitLabel || 'د.ع',
-                  note: `تجاوز مهلة قبول المهمة (${deductionSettings.acceptDelayMinutes} دقيقة)`,
+                  note: `تجاوز مهلة قبول مهمة (${task.taskType}) — المسموح ${taskRule.acceptDelayMinutes} دقيقة`,
                 }).finally(() => {
                   inFlightDeductionsRef.current.delete(lockKey);
                 });
@@ -894,12 +897,12 @@ export default function App() {
           task.acceptedAt &&
           !task.completionDeductionApplied &&
           !recordedIds.has(`${task.id}_complete`) &&
-          deductionSettings.completionDelayMinutes > 0 &&
-          deductionSettings.completionDelayDeduction > 0
+          taskRule.completionDelayMinutes > 0 &&
+          taskRule.completionDelayDeduction > 0
         ) {
           const completionRefMs = task.completedAt ? new Date(task.completedAt).getTime() : now;
           const activeSecs = getActiveTaskWorkingSeconds(task, completionRefMs);
-          if (activeSecs >= deductionSettings.completionDelayMinutes * 60) {
+          if (activeSecs >= taskRule.completionDelayMinutes * 60) {
             const lockKey = `${task.id}_complete`;
             if (!inFlightDeductionsRef.current.has(lockKey)) {
               inFlightDeductionsRef.current.add(lockKey);
@@ -910,10 +913,10 @@ export default function App() {
                 userName: tech.fullName,
                 reason: 'completion_delay',
                 delayMinutes: Math.floor(activeSecs / 60),
-                allowedMinutes: deductionSettings.completionDelayMinutes,
-                amount: deductionSettings.completionDelayDeduction,
+                allowedMinutes: taskRule.completionDelayMinutes,
+                amount: taskRule.completionDelayDeduction,
                 unitLabel: deductionSettings.unitLabel || 'د.ع',
-                note: `تجاوز مهلة إنجاز المهمة (${deductionSettings.completionDelayMinutes} دقيقة)`,
+                note: `تجاوز مهلة إنجاز مهمة (${task.taskType}) — المسموح ${taskRule.completionDelayMinutes} دقيقة`,
               }).finally(() => {
                 inFlightDeductionsRef.current.delete(lockKey);
               });

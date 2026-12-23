@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { User, AllowedTaskType, TASK_TYPES } from '../types';
 import { formatIQD } from '../utils/warehouse';
 import { parsePastedTaskNotes } from '../utils/taskPasteParser';
+import { ActionSignatureFooter } from './ActionSignatureFooter';
 import {
   Send,
   Wrench,
@@ -37,6 +38,7 @@ interface Props {
 }
 
 export const DispatchPage: React.FC<Props> = ({
+  manager,
   technicians,
   onAddTask,
 }) => {
@@ -525,6 +527,18 @@ export const DispatchPage: React.FC<Props> = ({
               </span>
             </button>
           </div>
+
+          <ActionSignatureFooter
+            compact
+            items={[
+              {
+                label: dispatchTarget === 'task_board' ? 'سيُرفع باسم' : 'سيُرسل باسم',
+                name: manager.fullName,
+                role: manager.role,
+                tone: 'blue',
+              },
+            ]}
+          />
         </form>
       </div>
     </div>

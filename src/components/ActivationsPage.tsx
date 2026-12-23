@@ -9,6 +9,7 @@ import {
   User,
 } from '../types';
 import { OutletCollectionsPanel } from './OutletCollectionsPanel';
+import { ActionSignatureFooter } from './ActionSignatureFooter';
 import { parsePastedActivationNotes } from '../utils/activationParser';
 import {
   buildActivationWhatsAppMessage,
@@ -679,6 +680,7 @@ export const ActivationsPage: React.FC<Props> = ({
               <th className="py-2.5 px-3 font-bold">الفني المستلم</th>
               <th className="py-2.5 px-3 font-bold">رقم الوصل</th>
               <th className="py-2.5 px-3 font-bold">ملاحظات</th>
+              <th className="py-2.5 px-3 font-bold">بواسطة</th>
               <th className="py-2.5 px-3 font-bold text-center">إجراءات</th>
             </tr>
           </thead>
@@ -793,6 +795,23 @@ export const ActivationsPage: React.FC<Props> = ({
                   </td>
                   <td className="py-2.5 px-3 text-slate-600 dark:text-slate-400 max-w-[180px] truncate" title={rec.notes || ''}>
                     {rec.notes || '—'}
+                  </td>
+                  <td className="py-2.5 px-3 whitespace-nowrap text-[11px] text-slate-600 dark:text-slate-400">
+                    <div className="space-y-0.5">
+                      <div className="font-bold text-slate-800 dark:text-slate-200">
+                        {rec.createdByName || '—'}
+                      </div>
+                      {rec.outletCollectedBy && rec.outletCollectedBy !== rec.createdByName && (
+                        <div className="text-[10px] text-violet-700 dark:text-violet-300">
+                          تحصيل: {rec.outletCollectedBy}
+                        </div>
+                      )}
+                      {rec.outletSettledBy && (
+                        <div className="text-[10px] text-emerald-700 dark:text-emerald-300">
+                          تصفير: {rec.outletSettledBy}
+                        </div>
+                      )}
+                    </div>
                   </td>
                   <td className="py-2.5 px-3 whitespace-nowrap">
                     <div className="flex items-center justify-center gap-1">
@@ -1000,6 +1019,19 @@ export const ActivationsPage: React.FC<Props> = ({
                   </button>
                 )}
               </div>
+
+              <ActionSignatureFooter
+                compact
+                items={[
+                  { label: 'التفعيل بواسطة', name: rec.createdByName, tone: 'blue' },
+                  ...(rec.outletCollectedBy && rec.outletCollectedBy !== rec.createdByName
+                    ? [{ label: 'التحصيل', name: rec.outletCollectedBy, tone: 'violet' as const }]
+                    : []),
+                  ...(rec.outletSettledBy
+                    ? [{ label: 'التصفير', name: rec.outletSettledBy, tone: 'emerald' as const }]
+                    : []),
+                ]}
+              />
             </div>
           );
         })}
@@ -1255,6 +1287,14 @@ export const ActivationsPage: React.FC<Props> = ({
             <div className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-500/30 text-xs font-mono text-slate-800 dark:text-slate-200 whitespace-pre-line">
               {lastActivated.messageText}
             </div>
+
+            <ActionSignatureFooter
+              compact
+              className="mt-1 pt-1.5 border-emerald-200/70 dark:border-emerald-500/20"
+              items={[
+                { label: 'تم التفعيل بواسطة', name: lastActivated.record.createdByName, tone: 'emerald' },
+              ]}
+            />
 
             <div className="flex flex-wrap items-center gap-2">
               {hasWhatsAppPhone ? (

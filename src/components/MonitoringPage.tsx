@@ -16,6 +16,7 @@ import { TaskEditModal, TaskModalMode, TaskEditPayload } from './TaskEditModal';
 import { LegacyBoardAttributionBanner } from './LegacyBoardAttributionBanner';
 import { ConfirmDeleteTaskModal } from './ConfirmDeleteTaskModal';
 import { SpeedTestSummaryCard } from './SpeedTestSummaryCard';
+import { ActionSignatureFooter, buildTaskSignatureItems } from './ActionSignatureFooter';
 import { 
   Clock, 
   Play, 
@@ -871,8 +872,10 @@ export const MonitoringPage: React.FC<Props> = ({
                     </div>
                   </div>
 
+                  <ActionSignatureFooter items={buildTaskSignatureItems(task)} compact />
+
                   {/* Actions */}
-                  <div className="mt-4 pt-3 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+                  <div className="mt-2.5 pt-2.5 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
                     <span className="text-[10px] text-slate-500 dark:text-slate-400">
                       {getRetentionCountdown(task.createdAt)}
                     </span>
@@ -1020,7 +1023,9 @@ export const MonitoringPage: React.FC<Props> = ({
                   </div>
                 </div>
 
-                <div className="mt-4 pt-3 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+                <ActionSignatureFooter items={buildTaskSignatureItems(task)} compact />
+
+                <div className="mt-2.5 pt-2.5 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
                   <span className="text-[10px] text-slate-500 dark:text-slate-400">
                     {getRetentionCountdown(task.createdAt)}
                   </span>
@@ -1176,7 +1181,9 @@ export const MonitoringPage: React.FC<Props> = ({
                   </div>
                 </div>
 
-                <div className="mt-4 pt-3 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+                <ActionSignatureFooter items={buildTaskSignatureItems(task)} compact />
+
+                <div className="mt-2.5 pt-2.5 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
                   <span className="text-[10px] text-slate-500 dark:text-slate-400">
                     {getRetentionCountdown(task.createdAt)}
                   </span>
@@ -1326,7 +1333,9 @@ export const MonitoringPage: React.FC<Props> = ({
                     </div>
                   </div>
 
-                  <div className="mt-4 pt-3 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+                  <ActionSignatureFooter items={buildTaskSignatureItems(task)} compact />
+
+                  <div className="mt-2.5 pt-2.5 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
                     <span className="text-[10px] text-slate-500 dark:text-slate-400">
                       {getRetentionCountdown(task.createdAt)}
                     </span>
@@ -1491,8 +1500,10 @@ export const MonitoringPage: React.FC<Props> = ({
                     </div>
                   </div>
 
+                  <ActionSignatureFooter items={buildTaskSignatureItems(task)} compact />
+
                   {/* Footer Action */}
-                  <div className="mt-4 pt-3 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+                  <div className="mt-2.5 pt-2.5 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
                     <span className="text-[10px] text-slate-500 dark:text-slate-400">
                       {getRetentionCountdown(task.createdAt)}
                     </span>
@@ -1701,7 +1712,9 @@ export const MonitoringPage: React.FC<Props> = ({
                       </div>
                     </div>
 
-                    <div className="mt-4 pt-3 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+                    <ActionSignatureFooter items={buildTaskSignatureItems(task)} compact />
+
+                    <div className="mt-2.5 pt-2.5 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
                       <span className="text-[10px] text-slate-500 dark:text-slate-400">
                         {getRetentionCountdown(task.createdAt)}
                       </span>

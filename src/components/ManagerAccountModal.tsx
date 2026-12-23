@@ -1,19 +1,26 @@
 import React, { useState, useEffect } from 'react';
-import { User, DeductionSettings } from '../types';
-import { 
-  Shield, 
-  User as UserIcon, 
-  KeyRound, 
-  Phone, 
-  Briefcase, 
-  Check, 
-  X, 
-  Eye, 
+import {
+  AllowedTaskType,
+  DeductionSettings,
+  TASK_TYPES,
+  TaskTypeDeductionRule,
+  User,
+} from '../types';
+import { normalizeDeductionSettings } from '../utils/deductions';
+import { PerTaskDeductionRulesEditor } from './PerTaskDeductionRulesEditor';
+import { ActionSignatureFooter } from './ActionSignatureFooter';
+import {
+  Shield,
+  User as UserIcon,
+  KeyRound,
+  Phone,
+  Briefcase,
+  Check,
+  X,
+  Eye,
   EyeOff,
   AlertCircle,
   Wallet,
-  Clock,
-  ShieldAlert,
   Info
 } from 'lucide-react';
 
@@ -49,25 +56,50 @@ export const ManagerAccountModal: React.FC<Props> = ({
   const [showPassword, setShowPassword] = useState(false);
 
   // Deduction settings fields (configured directly in Manager Account)
-  const [dedEnabled, setDedEnabled] = useState<boolean>(deductionSettings.enabled);
-  const [unitLabel, setUnitLabel] = useState<string>(deductionSettings.unitLabel || 'د.ع');
-  const [acceptDelayMinutes, setAcceptDelayMinutes] = useState<number>(deductionSettings.acceptDelayMinutes);
-  const [acceptDelayDeduction, setAcceptDelayDeduction] = useState<number>(deductionSettings.acceptDelayDeduction);
-  const [completionDelayMinutes, setCompletionDelayMinutes] = useState<number>(deductionSettings.completionDelayMinutes);
-  const [completionDelayDeduction, setCompletionDelayDeduction] = useState<number>(deductionSettings.completionDelayDeduction);
+  const normalizedInitial = normalizeDeductionSettings(deductionSettings);
+  const [dedEnabled, setDedEnabled] = useState<boolean>(normalizedInitial.enabled);
+  const [unitLabel, setUnitLabel] = useState<string>(normalizedInitial.unitLabel || 'د.ع');
+  const [perTaskRules, setPerTaskRules] = useState<Record<AllowedTaskType, TaskTypeDeductionRule>>(
+    () => normalizedInitial.perTaskType as Record<AllowedTaskType, TaskTypeDeductionRule>
+  );
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successToast, setSuccessToast] = useState<string | null>(null);
 
   useEffect(() => {
-    setDedEnabled(deductionSettings.enabled);
-    setUnitLabel(deductionSettings.unitLabel || 'د.ع');
-    setAcceptDelayMinutes(deductionSettings.acceptDelayMinutes);
-    setAcceptDelayDeduction(deductionSettings.acceptDelayDeduction);
-    setCompletionDelayMinutes(deductionSettings.completionDelayMinutes);
-    setCompletionDelayDeduction(deductionSettings.completionDelayDeduction);
+    const next = normalizeDeductionSettings(deductionSettings);
+    setDedEnabled(next.enabled);
+    setUnitLabel(next.unitLabel || 'د.ع');
+    setPerTaskRules(next.perTaskType as Record<AllowedTaskType, TaskTypeDeductionRule>);
   }, [deductionSettings]);
+
+  const handleChangeRule = (
+    taskType: AllowedTaskType,
+    field: keyof TaskTypeDeductionRule,
+    value: number
+  ) => {
+    setPerTaskRules((prev) => ({
+      ...prev,
+      [taskType]: {
+        ...prev[taskType],
+        [field]: value,
+      },
+    }));
+  };
+
+  const handleApplyFirstToAll = () => {
+    const base = perTaskRules['صيانة'];
+    setPerTaskRules(() => {
+      const next = {} as Record<AllowedTaskType, TaskTypeDeductionRule>;
+      for (const t of TASK_TYPES) {
+        next[t.id] = { ...base };
+      }
+      return next;
+    });
+    setSuccessToast('تم نسخ قيم مهمة «صيانة» إلى جميع أنواع المهام — اضغط حفظ لتثبيتها.');
+    setTimeout(() => setSuccessToast(null), 3000);
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -136,29 +168,37 @@ export const ManagerAccountModal: React.FC<Props> = ({
     e.preventDefault();
     setError(null);
 
-    if (
-      acceptDelayMinutes < 0 ||
-      acceptDelayDeduction < 0 ||
-      completionDelayMinutes < 0 ||
-      completionDelayDeduction < 0
-    ) {
+    const hasInvalid = TASK_TYPES.some((t) => {
+      const r = perTaskRules[t.id];
+      return (
+        !r ||
+        r.acceptDelayMinutes < 0 ||
+        r.acceptDelayDeduction < 0 ||
+        r.completionDelayMinutes < 0 ||
+        r.completionDelayDeduction < 0
+      );
+    });
+    if (hasInvalid) {
       setError('يجب أن تكون المدد ومقادير الخصم أرقاماً موجبة أو صفراً.');
       return;
     }
+
+    const baseRule = perTaskRules['صيانة'];
 
     try {
       setIsSubmitting(true);
       await onSaveDeductionSettings({
         enabled: dedEnabled,
         unitLabel: unitLabel.trim() || 'د.ع',
-        acceptDelayMinutes: Number(acceptDelayMinutes) || 0,
-        acceptDelayDeduction: Number(acceptDelayDeduction) || 0,
-        completionDelayMinutes: Number(completionDelayMinutes) || 0,
-        completionDelayDeduction: Number(completionDelayDeduction) || 0,
+        acceptDelayMinutes: Number(baseRule.acceptDelayMinutes) || 0,
+        acceptDelayDeduction: Number(baseRule.acceptDelayDeduction) || 0,
+        completionDelayMinutes: Number(baseRule.completionDelayMinutes) || 0,
+        completionDelayDeduction: Number(baseRule.completionDelayDeduction) || 0,
+        perTaskType: perTaskRules,
         updatedAt: new Date().toISOString(),
         updatedBy: manager.fullName,
       });
-      setSuccessToast('تم حفظ إعدادات رصيد الخصومات وتطبيقها في النظام!');
+      setSuccessToast('تم حفظ إعدادات الخصم لكل نوع مهمة وتطبيقها في النظام!');
       setTimeout(() => setSuccessToast(null), 3000);
     } catch (err) {
       console.error(err);
@@ -170,8 +210,10 @@ export const ManagerAccountModal: React.FC<Props> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4 bg-slate-900/50 dark:bg-slate-950/85 backdrop-blur-md animate-in fade-in duration-200">
-      <div 
-        className="relative w-full max-w-[calc(100vw-1.25rem)] sm:max-w-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl sm:rounded-3xl shadow-2xl p-4 sm:p-6 text-slate-900 dark:text-slate-100 max-h-[92vh] overflow-y-auto animate-in zoom-in-95 duration-200 space-y-4"
+      <div
+        className={`relative w-full max-w-[calc(100vw-1.25rem)] ${
+          activeTab === 'deductions' ? 'sm:max-w-3xl' : 'sm:max-w-xl'
+        } bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl sm:rounded-3xl shadow-2xl p-4 sm:p-6 text-slate-900 dark:text-slate-100 max-h-[92vh] overflow-y-auto animate-in zoom-in-95 duration-200 space-y-4`}
         dir="rtl"
       >
         {/* Header */}
@@ -434,65 +476,21 @@ export const ManagerAccountModal: React.FC<Props> = ({
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {/* Accept Delay */}
-              <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-amber-200 dark:border-amber-500/30 space-y-2.5">
-                <div className="flex items-center gap-1.5 text-xs font-bold text-amber-700 dark:text-amber-300">
-                  <Clock className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
-                  <span>التأخير في قبول المهمة</span>
-                </div>
-                <div>
-                  <label className="block text-[11px] text-slate-600 dark:text-slate-400 mb-1">مدة التأخير (دقيقة)</label>
-                  <input
-                    type="number"
-                    min={0}
-                    value={acceptDelayMinutes}
-                    onChange={(e) => setAcceptDelayMinutes(Number(e.target.value))}
-                    className="w-full p-2 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-white font-mono focus:outline-none focus:border-amber-500"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] text-slate-600 dark:text-slate-400 mb-1">نسبة / مقدار الخصم ({unitLabel})</label>
-                  <input
-                    type="number"
-                    min={0}
-                    step="any"
-                    value={acceptDelayDeduction}
-                    onChange={(e) => setAcceptDelayDeduction(Number(e.target.value))}
-                    className="w-full p-2 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl text-xs text-rose-600 dark:text-rose-300 font-mono font-bold focus:outline-none focus:border-rose-500"
-                  />
-                </div>
-              </div>
+            <PerTaskDeductionRulesEditor
+              rules={perTaskRules}
+              unitLabel={unitLabel}
+              onChangeRule={handleChangeRule}
+              onApplyFirstToAll={handleApplyFirstToAll}
+            />
 
-              {/* Completion Delay */}
-              <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-rose-200 dark:border-rose-500/30 space-y-2.5">
-                <div className="flex items-center gap-1.5 text-xs font-bold text-rose-700 dark:text-rose-300">
-                  <ShieldAlert className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400" />
-                  <span>التأخير في إنجاز المهمة</span>
-                </div>
-                <div>
-                  <label className="block text-[11px] text-slate-600 dark:text-slate-400 mb-1">مدة التأخير (دقيقة)</label>
-                  <input
-                    type="number"
-                    min={0}
-                    value={completionDelayMinutes}
-                    onChange={(e) => setCompletionDelayMinutes(Number(e.target.value))}
-                    className="w-full p-2 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-white font-mono focus:outline-none focus:border-rose-500"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] text-slate-600 dark:text-slate-400 mb-1">نسبة / مقدار الخصم ({unitLabel})</label>
-                  <input
-                    type="number"
-                    min={0}
-                    step="any"
-                    value={completionDelayDeduction}
-                    onChange={(e) => setCompletionDelayDeduction(Number(e.target.value))}
-                    className="w-full p-2 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl text-xs text-rose-600 dark:text-rose-300 font-mono font-bold focus:outline-none focus:border-rose-500"
-                  />
-                </div>
-              </div>
-            </div>
+            {deductionSettings.updatedBy && (
+              <ActionSignatureFooter
+                compact
+                items={[
+                  { label: 'آخر تعديل بواسطة', name: deductionSettings.updatedBy, tone: 'amber' },
+                ]}
+              />
+            )}
 
             <div className="pt-2 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 dark:border-slate-800">
               {onOpenDeductionBalances && (

@@ -765,6 +765,7 @@ export const OutletCollectionsPanel: React.FC<Props> = ({
                       <th className="py-2 px-2 text-center">الوصولات</th>
                       <th className="py-2 px-2 text-center">المبلغ المُصفّى</th>
                       <th className="py-2 px-3">تاريخ التصفير</th>
+                      <th className="py-2 px-3">بواسطة</th>
                       <th className="py-2 px-3">ملاحظة</th>
                     </tr>
                   </thead>
@@ -791,6 +792,9 @@ export const OutletCollectionsPanel: React.FC<Props> = ({
                         <td className="py-2 px-3 text-[11px] text-slate-500 dark:text-slate-400 whitespace-nowrap tabular-nums">
                           {formatDateTimeArabic(item.settledAt)}
                         </td>
+                        <td className="py-2 px-3 text-[11px] font-bold text-slate-700 dark:text-slate-300 whitespace-nowrap">
+                          {item.settledBy || '—'}
+                        </td>
                         <td className="py-2 px-3 text-[11px] text-slate-500 dark:text-slate-400 max-w-[180px] truncate">
                           {item.note || '—'}
                         </td>
@@ -808,7 +812,7 @@ export const OutletCollectionsPanel: React.FC<Props> = ({
                       <td className="py-2.5 px-2 text-center tabular-nums text-emerald-800 dark:text-emerald-200 text-sm">
                         {formatNumber(totalSettledAmount)}
                       </td>
-                      <td colSpan={2} />
+                      <td colSpan={3} />
                     </tr>
                   </tfoot>
                 </table>

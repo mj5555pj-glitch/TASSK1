@@ -189,13 +189,21 @@ export interface WhatsAppTemplateSettings {
   updatedBy?: string;
 }
 
-export interface DeductionSettings {
-  enabled: boolean;
-  unitLabel: string; // e.g., 'د.ع' | '%' | 'نقطة' | '$'
+export interface TaskTypeDeductionRule {
   acceptDelayMinutes: number; // Allowed minutes before accept delay deduction applies
   acceptDelayDeduction: number; // Deduction amount / percentage for late acceptance
   completionDelayMinutes: number; // Allowed active minutes before completion delay deduction applies
   completionDelayDeduction: number; // Deduction amount / percentage for late completion
+}
+
+export interface DeductionSettings {
+  enabled: boolean;
+  unitLabel: string; // e.g., 'د.ع' | '%' | 'نقطة' | '$'
+  acceptDelayMinutes: number; // Global fallback allowed minutes before accept delay deduction applies
+  acceptDelayDeduction: number; // Global fallback deduction amount / percentage for late acceptance
+  completionDelayMinutes: number; // Global fallback allowed active minutes before completion delay deduction applies
+  completionDelayDeduction: number; // Global fallback deduction amount / percentage for late completion
+  perTaskType?: Partial<Record<AllowedTaskType, TaskTypeDeductionRule>>; // Per-task-type overrides
   updatedAt?: string;
   updatedBy?: string;
 }

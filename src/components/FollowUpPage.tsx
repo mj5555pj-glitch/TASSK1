@@ -12,6 +12,7 @@ import { formatArabicDateTime } from '../utils/time';
 import { getTelUrl } from '../utils/whatsapp';
 import { WhatsAppPreviewModal } from './WhatsAppPreviewModal';
 import { SpeedTestSummaryCard } from './SpeedTestSummaryCard';
+import { ActionSignatureFooter, buildTaskSignatureItems } from './ActionSignatureFooter';
 import {
   ClipboardCheck,
   CheckCircle2,
@@ -856,6 +857,8 @@ export const FollowUpPage: React.FC<Props> = ({
                     </div>
                   )}
                 </div>
+
+                <ActionSignatureFooter items={buildTaskSignatureItems(task)} compact />
 
                 {/* Action Footer */}
                 <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center gap-2">

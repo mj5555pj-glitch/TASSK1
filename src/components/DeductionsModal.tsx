@@ -1,6 +1,20 @@
 import React, { useState, useEffect } from 'react';
-import { DeductionRecord, DeductionSettings, User } from '../types';
-import { formatDeductionAmount, getDeductionReasonLabel } from '../utils/deductions';
+import {
+  AllowedTaskType,
+  DeductionRecord,
+  DeductionSettings,
+  TASK_TYPES,
+  TaskTypeDeductionRule,
+  User,
+} from '../types';
+import {
+  formatDeductionAmount,
+  getDeductionReasonLabel,
+  getDeductionRuleForTaskType,
+  normalizeDeductionSettings,
+} from '../utils/deductions';
+import { PerTaskDeductionRulesEditor } from './PerTaskDeductionRulesEditor';
+import { ActionSignatureFooter } from './ActionSignatureFooter';
 import { formatArabicDateTime } from '../utils/time';
 import {
   Wallet,
@@ -9,10 +23,8 @@ import {
   Check,
   RotateCcw,
   Trash2,
-  Clock,
   AlertTriangle,
   Users,
-  ShieldAlert,
   ChevronDown,
   ChevronUp,
   Info
@@ -47,24 +59,49 @@ export const DeductionsModal: React.FC<Props> = ({
   const [busyId, setBusyId] = useState<string | null>(null);
 
   // Settings form state
-  const [enabled, setEnabled] = useState<boolean>(deductionSettings.enabled);
-  const [unitLabel, setUnitLabel] = useState<string>(deductionSettings.unitLabel || 'د.ع');
-  const [acceptDelayMinutes, setAcceptDelayMinutes] = useState<number>(deductionSettings.acceptDelayMinutes);
-  const [acceptDelayDeduction, setAcceptDelayDeduction] = useState<number>(deductionSettings.acceptDelayDeduction);
-  const [completionDelayMinutes, setCompletionDelayMinutes] = useState<number>(deductionSettings.completionDelayMinutes);
-  const [completionDelayDeduction, setCompletionDelayDeduction] = useState<number>(deductionSettings.completionDelayDeduction);
+  const normalizedInitial = normalizeDeductionSettings(deductionSettings);
+  const [enabled, setEnabled] = useState<boolean>(normalizedInitial.enabled);
+  const [unitLabel, setUnitLabel] = useState<string>(normalizedInitial.unitLabel || 'د.ع');
+  const [perTaskRules, setPerTaskRules] = useState<Record<AllowedTaskType, TaskTypeDeductionRule>>(
+    () => normalizedInitial.perTaskType as Record<AllowedTaskType, TaskTypeDeductionRule>
+  );
   const [isSavingSettings, setIsSavingSettings] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    setEnabled(deductionSettings.enabled);
-    setUnitLabel(deductionSettings.unitLabel || 'د.ع');
-    setAcceptDelayMinutes(deductionSettings.acceptDelayMinutes);
-    setAcceptDelayDeduction(deductionSettings.acceptDelayDeduction);
-    setCompletionDelayMinutes(deductionSettings.completionDelayMinutes);
-    setCompletionDelayDeduction(deductionSettings.completionDelayDeduction);
+    const next = normalizeDeductionSettings(deductionSettings);
+    setEnabled(next.enabled);
+    setUnitLabel(next.unitLabel || 'د.ع');
+    setPerTaskRules(next.perTaskType as Record<AllowedTaskType, TaskTypeDeductionRule>);
   }, [deductionSettings]);
+
+  const handleChangeRule = (
+    taskType: AllowedTaskType,
+    field: keyof TaskTypeDeductionRule,
+    value: number
+  ) => {
+    setPerTaskRules((prev) => ({
+      ...prev,
+      [taskType]: {
+        ...prev[taskType],
+        [field]: value,
+      },
+    }));
+  };
+
+  const handleApplyFirstToAll = () => {
+    const base = perTaskRules['صيانة'];
+    setPerTaskRules(() => {
+      const next = {} as Record<AllowedTaskType, TaskTypeDeductionRule>;
+      for (const t of TASK_TYPES) {
+        next[t.id] = { ...base };
+      }
+      return next;
+    });
+    setToast('تم نسخ قيم مهمة «صيانة» إلى جميع أنواع المهام — اضغط حفظ لتثبيتها.');
+    setTimeout(() => setToast(null), 3000);
+  };
 
   const toggleExpand = (techId: string) => {
     setExpandedTechIds((prev) => ({ ...prev, [techId]: !prev[techId] }));
@@ -82,23 +119,36 @@ export const DeductionsModal: React.FC<Props> = ({
     e.preventDefault();
     setError(null);
 
-    if (acceptDelayMinutes < 0 || acceptDelayDeduction < 0 || completionDelayMinutes < 0 || completionDelayDeduction < 0) {
+    const hasInvalid = TASK_TYPES.some((t) => {
+      const r = perTaskRules[t.id];
+      return (
+        !r ||
+        r.acceptDelayMinutes < 0 ||
+        r.acceptDelayDeduction < 0 ||
+        r.completionDelayMinutes < 0 ||
+        r.completionDelayDeduction < 0
+      );
+    });
+    if (hasInvalid) {
       setError('القيم المدخلة يجب أن تكون أرقاماً موجبة أو صفراً.');
       return;
     }
+
+    const baseRule = perTaskRules['صيانة'];
 
     try {
       setIsSavingSettings(true);
       await onSaveSettings({
         enabled,
         unitLabel: unitLabel.trim() || 'د.ع',
-        acceptDelayMinutes: Number(acceptDelayMinutes) || 0,
-        acceptDelayDeduction: Number(acceptDelayDeduction) || 0,
-        completionDelayMinutes: Number(completionDelayMinutes) || 0,
-        completionDelayDeduction: Number(completionDelayDeduction) || 0,
+        acceptDelayMinutes: Number(baseRule.acceptDelayMinutes) || 0,
+        acceptDelayDeduction: Number(baseRule.acceptDelayDeduction) || 0,
+        completionDelayMinutes: Number(baseRule.completionDelayMinutes) || 0,
+        completionDelayDeduction: Number(baseRule.completionDelayDeduction) || 0,
+        perTaskType: perTaskRules,
         updatedAt: new Date().toISOString(),
       });
-      setToast('تم حفظ إعدادات رصيد الخصومات وتطبيقها بنجاح!');
+      setToast('تم حفظ إعدادات الخصم لكل نوع مهمة وتطبيقها بنجاح!');
       setTimeout(() => setToast(null), 3000);
     } catch (err) {
       console.error(err);
@@ -239,25 +289,37 @@ export const DeductionsModal: React.FC<Props> = ({
             </div>
 
             {/* Active Rules Summary Strip */}
-            <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 text-[11px] text-slate-700 dark:text-slate-300 flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-3">
-                <span>
-                  تأخير القبول (&gt; <strong className="text-amber-700 dark:text-amber-300">{deductionSettings.acceptDelayMinutes} د</strong>):{' '}
-                  <strong className="text-rose-600 dark:text-rose-400">{formatDeductionAmount(deductionSettings.acceptDelayDeduction, deductionSettings.unitLabel)}</strong>
+            <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 space-y-2 text-[11px] text-slate-700 dark:text-slate-300">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-bold text-slate-800 dark:text-slate-200">
+                  القواعد النشطة حسب نوع المهمة
                 </span>
-                <span className="text-slate-300 dark:text-slate-700">|</span>
-                <span>
-                  تأخير الإنجاز (&gt; <strong className="text-amber-700 dark:text-amber-300">{deductionSettings.completionDelayMinutes} د</strong>):{' '}
-                  <strong className="text-rose-600 dark:text-rose-400">{formatDeductionAmount(deductionSettings.completionDelayDeduction, deductionSettings.unitLabel)}</strong>
-                </span>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('settings')}
+                  className="text-amber-700 dark:text-amber-400 hover:text-amber-600 dark:hover:text-amber-300 font-bold underline cursor-pointer"
+                >
+                  تعديل الإعدادات
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => setActiveTab('settings')}
-                className="text-amber-700 dark:text-amber-400 hover:text-amber-600 dark:hover:text-amber-300 font-bold underline"
-              >
-                تعديل الإعدادات
-              </button>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5">
+                {TASK_TYPES.map((t) => {
+                  const r = getDeductionRuleForTaskType(deductionSettings, t.id);
+                  return (
+                    <div
+                      key={t.id}
+                      className="px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2"
+                    >
+                      <span className="font-bold text-slate-900 dark:text-white shrink-0">
+                        {t.label}
+                      </span>
+                      <span className="text-[10px] text-slate-600 dark:text-slate-400 tabular-nums truncate">
+                        قبول {r.acceptDelayMinutes}د ({formatDeductionAmount(r.acceptDelayDeduction, deductionSettings.unitLabel)}) · إنجاز {r.completionDelayMinutes}د ({formatDeductionAmount(r.completionDelayDeduction, deductionSettings.unitLabel)})
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
 
             {/* Technician Balance Cards */}
@@ -372,6 +434,13 @@ export const DeductionsModal: React.FC<Props> = ({
                                   <div className="text-[10px] text-slate-500">
                                     {formatArabicDateTime(rec.createdAt)}
                                   </div>
+                                  <ActionSignatureFooter
+                                    compact
+                                    className="mt-1 pt-1 border-slate-200/60 dark:border-slate-800/60"
+                                    items={[
+                                      { label: 'التسجيل', name: 'النظام التلقائي', tone: 'amber' },
+                                    ]}
+                                  />
                                 </div>
 
                                 <div className="flex items-center gap-2 self-end sm:self-center">
@@ -467,84 +536,22 @@ export const DeductionsModal: React.FC<Props> = ({
               </div>
             </div>
 
-            {/* Two Rules Grid */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              {/* Rule 1: Accept Delay */}
-              <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-amber-200 dark:border-amber-500/30 space-y-3">
-                <div className="flex items-center gap-2 text-amber-700 dark:text-amber-300 font-bold text-xs sm:text-sm pb-2 border-b border-slate-200 dark:border-slate-800">
-                  <Clock className="w-4 h-4 text-amber-600 dark:text-amber-400" />
-                  <span>1. التأخير في قبول المهمة</span>
-                </div>
+            {/* Per-Task-Type Rules Editor */}
+            <PerTaskDeductionRulesEditor
+              rules={perTaskRules}
+              unitLabel={unitLabel}
+              onChangeRule={handleChangeRule}
+              onApplyFirstToAll={handleApplyFirstToAll}
+            />
 
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    مدة التأخير المسموحة (بالدقائق)
-                  </label>
-                  <input
-                    type="number"
-                    min={0}
-                    value={acceptDelayMinutes}
-                    onChange={(e) => setAcceptDelayMinutes(Number(e.target.value))}
-                    className="w-full p-2.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl text-xs sm:text-sm text-slate-900 dark:text-white font-mono focus:outline-none focus:border-amber-500"
-                  />
-                  <span className="text-[10px] text-slate-500 mt-1 block">
-                    يبدأ الخصم إذا لم يقبل الفني المهمة خلال هذه المدة
-                  </span>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    نسبة / مقدار الخصم ({unitLabel})
-                  </label>
-                  <input
-                    type="number"
-                    min={0}
-                    step="any"
-                    value={acceptDelayDeduction}
-                    onChange={(e) => setAcceptDelayDeduction(Number(e.target.value))}
-                    className="w-full p-2.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl text-xs sm:text-sm text-rose-600 dark:text-rose-300 font-mono font-bold focus:outline-none focus:border-rose-500"
-                  />
-                </div>
-              </div>
-
-              {/* Rule 2: Completion Delay */}
-              <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-rose-200 dark:border-rose-500/30 space-y-3">
-                <div className="flex items-center gap-2 text-rose-700 dark:text-rose-300 font-bold text-xs sm:text-sm pb-2 border-b border-slate-200 dark:border-slate-800">
-                  <ShieldAlert className="w-4 h-4 text-rose-600 dark:text-rose-400" />
-                  <span>2. التأخير في إنجاز المهمة</span>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    مدة التأخير المسموحة للإنجاز (بالدقائق)
-                  </label>
-                  <input
-                    type="number"
-                    min={0}
-                    value={completionDelayMinutes}
-                    onChange={(e) => setCompletionDelayMinutes(Number(e.target.value))}
-                    className="w-full p-2.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl text-xs sm:text-sm text-slate-900 dark:text-white font-mono focus:outline-none focus:border-rose-500"
-                  />
-                  <span className="text-[10px] text-slate-500 mt-1 block">
-                    تحسب من وقت العمل الفعلي بعد قبول المهمة (لا تشمل الإيقاف المؤقت)
-                  </span>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    نسبة / مقدار الخصم ({unitLabel})
-                  </label>
-                  <input
-                    type="number"
-                    min={0}
-                    step="any"
-                    value={completionDelayDeduction}
-                    onChange={(e) => setCompletionDelayDeduction(Number(e.target.value))}
-                    className="w-full p-2.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl text-xs sm:text-sm text-rose-600 dark:text-rose-300 font-mono font-bold focus:outline-none focus:border-rose-500"
-                  />
-                </div>
-              </div>
-            </div>
+            {deductionSettings.updatedBy && (
+              <ActionSignatureFooter
+                compact
+                items={[
+                  { label: 'آخر تعديل بواسطة', name: deductionSettings.updatedBy, tone: 'amber' },
+                ]}
+              />
+            )}
 
             <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-200 dark:border-slate-800">
               <button

@@ -1,5 +1,9 @@
 import { DeductionSettings, MaintenanceTask, User, WeeklyWinnerRecord } from '../types';
-import { DEFAULT_DEDUCTION_SETTINGS, getActiveTaskWorkingSeconds } from './deductions';
+import {
+  DEFAULT_DEDUCTION_SETTINGS,
+  getActiveTaskWorkingSeconds,
+  getDeductionRuleForTaskType,
+} from './deductions';
 import { calculateDurationSeconds, formatDurationArabic } from './time';
 
 export type RatingTone = 'emerald' | 'blue' | 'indigo' | 'amber' | 'rose' | 'slate';
@@ -177,7 +181,11 @@ export function evaluateAllTechnicians(
 
     const onTimeCount =
       completedCount > 0
-        ? durations.filter((s) => s <= targetCompletionSeconds).length
+        ? validCompletedPairs.filter((item) => {
+            const ruleMins = getDeductionRuleForTaskType(settings, item.task.taskType).completionDelayMinutes;
+            const limitSecs = (ruleMins > 0 ? ruleMins : targetMinutes) * 60;
+            return item.durationSecs <= limitSecs;
+          }).length
         : 0;
 
     const onTimePercentage =

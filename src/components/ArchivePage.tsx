@@ -10,6 +10,7 @@ import { TaskEditModal, TaskModalMode, TaskEditPayload } from './TaskEditModal';
 import { LegacyBoardAttributionBanner } from './LegacyBoardAttributionBanner';
 import { ConfirmDeleteTaskModal } from './ConfirmDeleteTaskModal';
 import { SpeedTestSummaryCard } from './SpeedTestSummaryCard';
+import { ActionSignatureFooter, buildTaskSignatureItems } from './ActionSignatureFooter';
 import {
   CheckCircle2,
   Calendar,
@@ -898,6 +899,8 @@ export const ArchivePage: React.FC<Props> = ({
                     <span className="text-emerald-700 dark:text-emerald-400 font-bold">{task.durationFormatted || '—'}</span>
                   </div>
                 </div>
+
+                <ActionSignatureFooter items={buildTaskSignatureItems(task)} />
 
                 {/* Retention Countdown & Actions */}
                 <div className="mt-3 pt-2.5 border-t border-slate-200 dark:border-slate-800/60 flex flex-wrap items-center justify-between gap-2">

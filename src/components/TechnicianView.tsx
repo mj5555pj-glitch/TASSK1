@@ -17,6 +17,7 @@ import {
   WeeklyWinnerRecord,
   TechCardOrderKey,
   TaskSpeedTestRecord,
+  TASK_TYPES,
 } from '../types';
 import { normalizeTechCardsOrder } from '../utils/cardOrder';
 import { 
@@ -30,6 +31,7 @@ import {
   DEFAULT_DEDUCTION_SETTINGS, 
   formatDeductionAmount, 
   getDeductionReasonLabel, 
+  getDeductionRuleForTaskType,
   isTaskSecondaryOrExempt 
 } from '../utils/deductions';
 import { formatIQD, formatQuantity, getRequestItems } from '../utils/warehouse';
@@ -48,6 +50,7 @@ import {
 } from './TaskMaterialsReconciliationModal';
 import { TaskSpeedTestModal } from './TaskSpeedTestModal';
 import { SpeedTestSummaryCard } from './SpeedTestSummaryCard';
+import { ActionSignatureFooter, buildTaskSignatureItems } from './ActionSignatureFooter';
 import { WhatsAppPreviewModal } from './WhatsAppPreviewModal';
 import { 
   Phone, 
@@ -1464,47 +1467,63 @@ export const TechnicianView: React.FC<Props> = ({
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
-              <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950/80 border border-amber-200 dark:border-amber-500/25 flex items-center justify-between gap-2">
-                <div>
-                  <span className="text-[11px] font-bold text-amber-800 dark:text-amber-300 block">
-                    نسبة / مقدار خصم التأخير في قبول المهمة
-                  </span>
-                  <span className="text-[10px] text-slate-600 dark:text-slate-400">
-                    {deductionSettings.enabled
-                      ? `يُخصم عند التأخير أكثر من ${deductionSettings.acceptDelayMinutes} دقيقة (على المهمة الأولى فقط)`
-                      : 'متوقف حالياً من إعدادات المدير'}
-                  </span>
-                  {acceptDeductionsTotal > 0 && (
-                    <span className="text-[10px] text-rose-600 dark:text-rose-400 font-bold block mt-0.5">
-                      مجموع خصم تأخير القبول عليك: -{formatDeductionAmount(acceptDeductionsTotal, deductionSettings.unitLabel)}
+            <div className="space-y-2.5 text-xs">
+              {(acceptDeductionsTotal > 0 || completionDeductionsTotal > 0) && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <div className="p-2.5 rounded-xl bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-500/25 flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold text-amber-800 dark:text-amber-300">
+                      مجموع خصم تأخير القبول عليك
                     </span>
-                  )}
+                    <span className="font-black text-rose-600 dark:text-rose-400 tabular-nums">
+                      -{formatDeductionAmount(acceptDeductionsTotal, deductionSettings.unitLabel)}
+                    </span>
+                  </div>
+                  <div className="p-2.5 rounded-xl bg-rose-50/70 dark:bg-rose-950/20 border border-rose-200 dark:border-rose-500/25 flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold text-rose-800 dark:text-rose-300">
+                      مجموع خصم تأخير الإنجاز عليك
+                    </span>
+                    <span className="font-black text-rose-600 dark:text-rose-400 tabular-nums">
+                      -{formatDeductionAmount(completionDeductionsTotal, deductionSettings.unitLabel)}
+                    </span>
+                  </div>
                 </div>
-                <span className="px-2.5 py-1 rounded-lg bg-rose-50 dark:bg-rose-500/15 border border-rose-200 dark:border-rose-500/30 text-rose-700 dark:text-rose-300 font-black tabular-nums shrink-0">
-                  {formatDeductionAmount(deductionSettings.acceptDelayDeduction, deductionSettings.unitLabel)}
-                </span>
-              </div>
+              )}
 
-              <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950/80 border border-rose-200 dark:border-rose-500/25 flex items-center justify-between gap-2">
-                <div>
-                  <span className="text-[11px] font-bold text-rose-800 dark:text-rose-300 block">
-                    نسبة / مقدار خصم التأخير في إنجاز المهمة
-                  </span>
-                  <span className="text-[10px] text-slate-600 dark:text-slate-400">
-                    {deductionSettings.enabled
-                      ? `يُخصم عند تجاوز ${deductionSettings.completionDelayMinutes} دقيقة عمل فعلي (على المهمة الأولى فقط)`
-                      : 'متوقف حالياً من إعدادات المدير'}
-                  </span>
-                  {completionDeductionsTotal > 0 && (
-                    <span className="text-[10px] text-rose-600 dark:text-rose-400 font-bold block mt-0.5">
-                      مجموع خصم تأخير الإنجاز عليك: -{formatDeductionAmount(completionDeductionsTotal, deductionSettings.unitLabel)}
-                    </span>
-                  )}
-                </div>
-                <span className="px-2.5 py-1 rounded-lg bg-rose-50 dark:bg-rose-500/15 border border-rose-200 dark:border-rose-500/30 text-rose-700 dark:text-rose-300 font-black tabular-nums shrink-0">
-                  {formatDeductionAmount(deductionSettings.completionDelayDeduction, deductionSettings.unitLabel)}
-                </span>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                {TASK_TYPES.map((t) => {
+                  const rule = getDeductionRuleForTaskType(deductionSettings, t.id);
+                  return (
+                    <div
+                      key={t.id}
+                      className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-950/80 border border-slate-200 dark:border-slate-800 space-y-1.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-slate-900 dark:text-white text-[11px]">
+                          {t.label}
+                        </span>
+                        <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                          {deductionSettings.enabled ? 'المهمة الأولى فقط' : 'متوقف'}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-2 text-[10px]">
+                        <span className="text-amber-700 dark:text-amber-300">
+                          قبول &gt; {rule.acceptDelayMinutes} د
+                        </span>
+                        <span className="font-bold text-rose-600 dark:text-rose-400 tabular-nums">
+                          {formatDeductionAmount(rule.acceptDelayDeduction, deductionSettings.unitLabel)}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-2 text-[10px]">
+                        <span className="text-rose-700 dark:text-rose-300">
+                          إنجاز &gt; {rule.completionDelayMinutes} د
+                        </span>
+                        <span className="font-bold text-rose-600 dark:text-rose-400 tabular-nums">
+                          {formatDeductionAmount(rule.completionDelayDeduction, deductionSettings.unitLabel)}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             </div>
 
@@ -2839,6 +2858,8 @@ export const TechnicianView: React.FC<Props> = ({
                     );
                   })()}
                 </div>
+
+                <ActionSignatureFooter items={buildTaskSignatureItems(task)} compact className="mt-0 pt-2" />
               </div>
             );
           })}

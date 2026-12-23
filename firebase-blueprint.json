@@ -110,6 +110,7 @@
         "acceptDelayDeduction": { "type": "number" },
         "completionDelayMinutes": { "type": "number" },
         "completionDelayDeduction": { "type": "number" },
+        "perTaskType": { "type": "object" },
         "whatsappPhone": { "type": "string", "maxLength": 40 },
         "whatsappTemplate": { "type": "string", "maxLength": 3500 },
         "outletPhones": { "type": "object" },

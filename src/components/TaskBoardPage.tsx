@@ -5,6 +5,7 @@ import { getTelUrl } from '../utils/whatsapp';
 import { formatIQD } from '../utils/warehouse';
 import { WhatsAppPreviewModal } from './WhatsAppPreviewModal';
 import { ConfirmDeleteTaskModal } from './ConfirmDeleteTaskModal';
+import { ActionSignatureFooter } from './ActionSignatureFooter';
 import {
   ClipboardList,
   Send,
@@ -535,8 +536,14 @@ export const TaskBoardPage: React.FC<Props> = ({
                           <Clock className="w-3 h-3" />
                           <span>رُفعت: {formatArabicDateTime(task.createdAt)}</span>
                         </span>
-                        <span>بواسطة: {task.createdBy}</span>
                       </div>
+
+                      <ActionSignatureFooter
+                        compact
+                        items={[
+                          { label: 'رُفعت بواسطة', name: task.createdBy, role: task.createdByRole, tone: 'indigo' },
+                        ]}
+                      />
                     </div>
 
                     {/* Streamlined Technician Assignment + Instant Send */}
