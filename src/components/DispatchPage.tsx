@@ -1,8 +1,15 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { User, AllowedTaskType, TASK_TYPES } from '../types';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { User, AllowedTaskType, MaintenanceTask, TASK_TYPES } from '../types';
 import { formatIQD } from '../utils/warehouse';
 import { parsePastedTaskNotes } from '../utils/taskPasteParser';
+import { findPreviousTasksByBg } from '../utils/activations';
 import { ActionSignatureFooter } from './ActionSignatureFooter';
+import {
+  formatArabicDateTime,
+  getTaskStatusColorClass,
+  getTaskStatusLabel,
+  TaskBgChip,
+} from './TaskBgAndHistoryBadge';
 import {
   Send,
   Wrench,
@@ -19,43 +26,72 @@ import {
   Megaphone,
   UserCheck,
   Sparkles,
+  AtSign,
+  History,
+  AlertTriangle,
+  RotateCcw,
+  X,
+  Clock,
 } from 'lucide-react';
+
+interface DispatchSubmitPayload {
+  taskType: AllowedTaskType;
+  subscriberName: string;
+  phone: string;
+  bg?: string;
+  notes: string;
+  assignedToId: string;
+  assignedToName: string;
+  collectionAmount?: number;
+  saveToBoard?: boolean;
+}
 
 interface Props {
   manager: User;
   technicians: User[];
-  onAddTask: (data: {
-    taskType: AllowedTaskType;
-    subscriberName: string;
-    phone: string;
-    notes: string;
-    assignedToId: string;
-    assignedToName: string;
-    collectionAmount?: number;
-    saveToBoard?: boolean;
-  }) => Promise<void>;
+  tasks?: MaintenanceTask[];
+  onAddTask: (data: DispatchSubmitPayload) => Promise<void>;
+  onReopenTaskByBg?: (
+    task: MaintenanceTask,
+    data: DispatchSubmitPayload & { bg: string }
+  ) => Promise<void>;
   onOpenWhatsAppTemplate?: () => void;
 }
 
 export const DispatchPage: React.FC<Props> = ({
   manager,
   technicians,
+  tasks = [],
   onAddTask,
+  onReopenTaskByBg,
 }) => {
   const [selectedTaskType, setSelectedTaskType] = useState<AllowedTaskType>('صيانة');
   const [subscriberName, setSubscriberName] = useState('');
+  const [bg, setBg] = useState('');
   const [phone, setPhone] = useState('');
   const [notes, setNotes] = useState('');
   const [dispatchTarget, setDispatchTarget] = useState<'all' | 'specific' | 'task_board'>('all');
   const [assignedTechId, setAssignedTechId] = useState(technicians[0]?.id || '');
   const [collectionAmount, setCollectionAmount] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isReopening, setIsReopening] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successToast, setSuccessToast] = useState<string | null>(null);
   const [pasteFeedback, setPasteFeedback] = useState<string | null>(null);
+  const [duplicateBgPrompt, setDuplicateBgPrompt] = useState<{
+    matchedTask: MaintenanceTask;
+    allMatches: MaintenanceTask[];
+    pendingPayload: DispatchSubmitPayload;
+  } | null>(null);
 
   const pasteTimerRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+
+  const matchingBgTasks = useMemo(() => {
+    const cleanBg = bg.trim();
+    if (cleanBg.length < 3 || tasks.length === 0) return [];
+    return findPreviousTasksByBg(tasks, cleanBg);
+  }, [bg, tasks]);
 
   useEffect(() => {
     if (!assignedTechId && technicians.length > 0) {
@@ -81,6 +117,10 @@ export const DispatchPage: React.FC<Props> = ({
 
     const extractedItems: string[] = [];
 
+    if (parsed.bg) {
+      setBg(parsed.bg);
+      extractedItems.push('BG');
+    }
     if (parsed.subscriberName) {
       setSubscriberName(parsed.subscriberName);
       extractedItems.push('الاسم');
@@ -120,18 +160,48 @@ export const DispatchPage: React.FC<Props> = ({
     }
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError(null);
+  const handleBgPaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
+    const pastedText = e.clipboardData?.getData('text') || '';
+    if (!pastedText.trim()) return;
+    if (/\s/.test(pastedText.trim()) || pastedText.includes('\n')) {
+      const parsed = parsePastedTaskNotes(pastedText);
+      if (parsed.bg) {
+        e.preventDefault();
+        setBg(parsed.bg);
+        setPasteFeedback('تم قص وتنسيق حقل BG تلقائياً');
+        if (pasteTimerRef.current) window.clearTimeout(pasteTimerRef.current);
+        pasteTimerRef.current = window.setTimeout(() => setPasteFeedback(null), 3500);
+      }
+    }
+  };
 
+  const resetDispatchForm = () => {
+    setSubscriberName('');
+    setBg('');
+    setPhone('');
+    setNotes('');
+    setCollectionAmount('');
+    setPasteFeedback(null);
+    setSelectedTaskType('صيانة');
+    setDispatchTarget('all');
+    setAssignedTechId(technicians[0]?.id || '');
+  };
+
+  const showSuccessToastMessage = (msg: string) => {
+    setSuccessToast(msg);
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setSuccessToast(null), 5000);
+  };
+
+  const resolveCurrentDispatchPayload = (): DispatchSubmitPayload | null => {
     if (!subscriberName.trim()) {
       setError('يرجى إدخال اسم المشترك');
-      return;
+      return null;
     }
 
     if (!phone.trim()) {
       setError('يرجى إدخال رقم هاتف المشترك');
-      return;
+      return null;
     }
 
     const isTaskBoard = dispatchTarget === 'task_board';
@@ -144,41 +214,37 @@ export const DispatchPage: React.FC<Props> = ({
 
     if (!isTaskBoard && !assignedTech) {
       setError('لا يوجد فنيين مسجلين حالياً. يرجى إضافة فني من الإعدادات أو اختيار الإرسال للكل أو لوحة المهام.');
-      return;
+      return null;
     }
 
     const parsedAmount = Math.max(0, Math.round(Number(collectionAmount) || 0));
+    return {
+      taskType: selectedTaskType,
+      subscriberName: subscriberName.trim(),
+      phone: phone.trim(),
+      bg: bg.trim() || undefined,
+      notes: notes.trim(),
+      assignedToId: assignedTech.id,
+      assignedToName: assignedTech.fullName,
+      collectionAmount: parsedAmount,
+      saveToBoard: isTaskBoard,
+    };
+  };
 
+  const executeAddNewTask = async (payload: DispatchSubmitPayload) => {
     try {
       setIsSubmitting(true);
-      await onAddTask({
-        taskType: selectedTaskType,
-        subscriberName: subscriberName.trim(),
-        phone: phone.trim(),
-        notes: notes.trim(),
-        assignedToId: assignedTech.id,
-        assignedToName: assignedTech.fullName,
-        collectionAmount: parsedAmount,
-        saveToBoard: isTaskBoard,
-      });
-
-      setSubscriberName('');
-      setPhone('');
-      setNotes('');
-      setCollectionAmount('');
-      setPasteFeedback(null);
-      setSelectedTaskType('صيانة');
-      setDispatchTarget('all');
-      setAssignedTechId(technicians[0]?.id || '');
-      setSuccessToast(
-        isTaskBoard
+      setError(null);
+      await onAddTask(payload);
+      resetDispatchForm();
+      setDuplicateBgPrompt(null);
+      showSuccessToastMessage(
+        payload.saveToBoard
           ? 'تم رفع المهمة إلى لوحة المهام الجاهزة بنجاح.'
-          : isAssignedToAll
+          : payload.assignedToId === 'all'
           ? 'تم إرسال المهمة للكل بنجاح وإشعار كافة الفنيين.'
-          : `تم إرسال المهمة وتكليف الفني (${assignedTech.fullName}) بنجاح.`
+          : `تم إرسال المهمة وتكليف الفني (${payload.assignedToName}) بنجاح.`
       );
-      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
-      toastTimerRef.current = window.setTimeout(() => setSuccessToast(null), 4500);
     } catch (err) {
       const msg =
         err instanceof Error && err.message
@@ -189,6 +255,87 @@ export const DispatchPage: React.FC<Props> = ({
     } finally {
       setIsSubmitting(false);
     }
+  };
+
+  const handleOpenOldTaskFromBanner = (matchedTask: MaintenanceTask) => {
+    setError(null);
+    const isTaskBoard = dispatchTarget === 'task_board';
+    const isAssignedToAll = dispatchTarget === 'all';
+    const assignedTech = isTaskBoard
+      ? { id: 'board', fullName: 'لوحة المهام (بانتظار التحديد)' }
+      : isAssignedToAll
+      ? { id: 'all', fullName: 'متاحة للكل (يمكن لأي فني نسبها لنفسه)' }
+      : (technicians.find((t) => t.id === assignedTechId) || technicians[0]);
+
+    const parsedAmount = Math.max(0, Math.round(Number(collectionAmount) || 0));
+    const fallbackPayload: DispatchSubmitPayload = {
+      taskType: selectedTaskType,
+      subscriberName: subscriberName.trim() || matchedTask.subscriberName,
+      phone: phone.trim() || matchedTask.phone,
+      bg: bg.trim() || matchedTask.bg,
+      notes: notes.trim(),
+      assignedToId: assignedTech?.id || 'all',
+      assignedToName: assignedTech?.fullName || 'متاحة للكل (يمكن لأي فني نسبها لنفسه)',
+      collectionAmount: parsedAmount,
+      saveToBoard: isTaskBoard,
+    };
+
+    setDuplicateBgPrompt({
+      matchedTask,
+      allMatches: matchingBgTasks,
+      pendingPayload: fallbackPayload,
+    });
+  };
+
+  const handleConfirmReopenOldTask = async () => {
+    if (!duplicateBgPrompt || !onReopenTaskByBg) return;
+    const { matchedTask, pendingPayload } = duplicateBgPrompt;
+    try {
+      setIsReopening(true);
+      setError(null);
+      await onReopenTaskByBg(matchedTask, {
+        ...pendingPayload,
+        bg: (pendingPayload.bg || matchedTask.bg || bg).trim(),
+      });
+      setDuplicateBgPrompt(null);
+      resetDispatchForm();
+      showSuccessToastMessage(
+        pendingPayload.saveToBoard
+          ? `تم فتح المهمة القديمة (${matchedTask.taskNumber}) ورفعها للوحة المهام مع الاحتفاظ بكامل سجلها وملاحظاتها.`
+          : `تم فتح المهمة القديمة (${matchedTask.taskNumber}) مع الاحتفاظ بكامل سجلها وملاحظاتها وإرسالها بنجاح.`
+      );
+    } catch (err) {
+      const msg =
+        err instanceof Error && err.message
+          ? err.message
+          : 'حدث خطأ أثناء فتح المهمة القديمة، يرجى المحاولة مرة أخرى.';
+      setError(msg);
+      console.error(err);
+    } finally {
+      setIsReopening(false);
+    }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+
+    const payload = resolveCurrentDispatchPayload();
+    if (!payload) return;
+
+    if (payload.bg && payload.bg.length >= 3 && onReopenTaskByBg) {
+      const matches = findPreviousTasksByBg(tasks, payload.bg);
+      if (matches.length > 0) {
+        setDuplicateBgPrompt({
+          matchedTask: matches[0],
+          allMatches: matches,
+          pendingPayload: payload,
+        });
+        return;
+      }
+    }
+
+    await executeAddNewTask(payload);
   };
 
   const getTaskIcon = (type: AllowedTaskType) => {
@@ -295,8 +442,8 @@ export const DispatchPage: React.FC<Props> = ({
             </div>
           </div>
 
-          {/* Row 2: بيانات المشترك ومبلغ التحصيل في صف واحد */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+          {/* Row 2: بيانات المشترك و BG والهاتف ومبلغ التحصيل */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
             {/* اسم المشترك */}
             <div>
               <label className="block text-xs font-bold text-slate-800 dark:text-slate-200 mb-1">
@@ -312,6 +459,27 @@ export const DispatchPage: React.FC<Props> = ({
                   onChange={(e) => setSubscriberName(e.target.value)}
                   placeholder="مثال: حيدر كريم الأسدي"
                   className="w-full pr-9 pl-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-blue-500"
+                />
+              </div>
+            </div>
+
+            {/* BG */}
+            <div>
+              <label className="block text-xs font-bold text-sky-800 dark:text-sky-300 mb-1">
+                BG
+              </label>
+              <div className="relative">
+                <div className="absolute inset-y-0 right-0 pr-3 flex items-center pointer-events-none text-sky-500 dark:text-sky-400">
+                  <AtSign className="w-4 h-4" />
+                </div>
+                <input
+                  type="text"
+                  value={bg}
+                  onChange={(e) => setBg(e.target.value)}
+                  onPaste={handleBgPaste}
+                  placeholder="bg-11-11-11@hr"
+                  dir="ltr"
+                  className="w-full pr-9 pl-3 py-2 bg-sky-50/40 dark:bg-sky-950/20 border border-sky-300 dark:border-sky-500/40 rounded-xl text-sm text-slate-900 dark:text-slate-100 text-right font-mono placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-sky-500"
                 />
               </div>
             </div>
@@ -340,7 +508,7 @@ export const DispatchPage: React.FC<Props> = ({
             <div>
               <div className="flex items-center justify-between gap-2 mb-1">
                 <label className="text-xs font-bold text-emerald-800 dark:text-emerald-300 truncate">
-                  مبلغ التحصيل (د.ع) — اختياري
+                  مبلغ التحصيل (د.ع)
                 </label>
                 {numericCollection > 0 && (
                   <span
@@ -368,6 +536,40 @@ export const DispatchPage: React.FC<Props> = ({
               </div>
             </div>
           </div>
+
+          {matchingBgTasks.length > 0 && (
+            <div className="p-2.5 sm:p-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-500/40 flex flex-wrap items-center justify-between gap-2 animate-in fade-in">
+              <div className="flex items-start gap-2 min-w-0">
+                <History className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                <div className="text-xs min-w-0">
+                  <div className="font-bold text-amber-950 dark:text-amber-200 flex flex-wrap items-center gap-1.5">
+                    <span>توجد مهمة سابقة بنفس الـ BG ({matchingBgTasks[0].taskNumber})</span>
+                    <span
+                      className={`px-1.5 py-0.5 rounded border text-[10px] font-bold ${getTaskStatusColorClass(
+                        matchingBgTasks[0].status
+                      )}`}
+                    >
+                      {getTaskStatusLabel(matchingBgTasks[0].status)}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-amber-800 dark:text-amber-300/90 truncate mt-0.5">
+                    {matchingBgTasks[0].subscriberName} — {matchingBgTasks[0].taskType}
+                    {matchingBgTasks[0].notes ? ` • ${matchingBgTasks[0].notes.slice(0, 70)}` : ''}
+                  </p>
+                </div>
+              </div>
+              {onReopenTaskByBg && (
+                <button
+                  type="button"
+                  onClick={() => handleOpenOldTaskFromBanner(matchingBgTasks[0])}
+                  className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>فتح المهمة القديمة</span>
+                </button>
+              )}
+            </div>
+          )}
 
           {/* Row 3: توجيه المهمة والتكليف (بطاقات مدمجة) */}
           <div>
@@ -477,7 +679,7 @@ export const DispatchPage: React.FC<Props> = ({
                   ملاحظات فقط
                 </label>
                 <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                  (عند لصق النص هنا يتم قص الاسم والهاتف وتحديد نوع المهمة تلقائياً)
+                  (عند لصق النص هنا يتم قص BG والاسم والهاتف وتحديد نوع المهمة تلقائياً)
                 </span>
               </div>
               {pasteFeedback && (
@@ -541,6 +743,207 @@ export const DispatchPage: React.FC<Props> = ({
           />
         </form>
       </div>
+
+      {/* Duplicate BG Notification Modal */}
+      {duplicateBgPrompt && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-3 bg-slate-900/60 dark:bg-slate-950/85 backdrop-blur-sm animate-in fade-in duration-150"
+          dir="rtl"
+          onClick={() => !isReopening && !isSubmitting && setDuplicateBgPrompt(null)}
+        >
+          <div
+            className="w-full max-w-xl bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-500/40 rounded-2xl shadow-2xl overflow-hidden max-h-[90vh] flex flex-col animate-in zoom-in-95 duration-150"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Header */}
+            <div className="px-4 py-3.5 bg-amber-50 dark:bg-amber-950/35 border-b border-amber-200 dark:border-amber-500/30 flex items-start justify-between gap-2">
+              <div className="flex items-start gap-2.5 min-w-0">
+                <div className="w-10 h-10 rounded-xl bg-amber-100 dark:bg-amber-500/20 text-amber-700 dark:text-amber-300 flex items-center justify-center shrink-0">
+                  <AlertTriangle className="w-5 h-5" />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="text-sm sm:text-base font-black text-slate-900 dark:text-white">
+                    توجد مهمة سابقة بنفس الـ BG
+                  </h3>
+                  <p className="text-[11px] sm:text-xs text-amber-900/90 dark:text-amber-200/90 mt-0.5 leading-relaxed">
+                    يمكنك فتح المهمة القديمة مباشرة مع <strong>الاحتفاظ بكامل سجلها وملاحظاتها السابقة</strong> دون تكرار.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={isReopening || isSubmitting}
+                onClick={() => setDuplicateBgPrompt(null)}
+                className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white hover:bg-amber-100/70 dark:hover:bg-slate-800 transition-colors cursor-pointer disabled:opacity-50"
+                title="إغلاق"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Body: Old task details & preserved notes */}
+            <div className="p-4 overflow-y-auto space-y-3 text-xs">
+              {duplicateBgPrompt.allMatches.length > 1 && (
+                <div className="space-y-1.5">
+                  <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-400">
+                    تم العثور على {duplicateBgPrompt.allMatches.length} مهام سابقة بنفس الـ BG — اختر المهمة المراد فتحها:
+                  </label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {duplicateBgPrompt.allMatches.map((m) => {
+                      const active = m.id === duplicateBgPrompt.matchedTask.id;
+                      return (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() =>
+                            setDuplicateBgPrompt((prev) =>
+                              prev ? { ...prev, matchedTask: m } : null
+                            )
+                          }
+                          className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-amber-600 text-white border-amber-600'
+                              : 'bg-slate-50 dark:bg-slate-950 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-amber-400'
+                          }`}
+                        >
+                          {m.taskNumber} — {getTaskStatusLabel(m.status)}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {(() => {
+                const oldTask = duplicateBgPrompt.matchedTask;
+                return (
+                  <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-200 dark:border-slate-800">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-mono font-black text-slate-900 dark:text-white text-xs tabular-nums">
+                          {oldTask.taskNumber}
+                        </span>
+                        <span
+                          className={`px-2 py-0.5 rounded-md border text-[10px] font-bold ${getTaskStatusColorClass(
+                            oldTask.status
+                          )}`}
+                        >
+                          {getTaskStatusLabel(oldTask.status)}
+                        </span>
+                        <span className="px-2 py-0.5 rounded-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 text-[10px] font-bold">
+                          {oldTask.taskType}
+                        </span>
+                        {(oldTask.reopenHistory?.length || 0) > 0 && (
+                          <span className="px-2 py-0.5 rounded-md bg-amber-100 dark:bg-amber-500/20 text-amber-800 dark:text-amber-300 text-[10px] font-bold tabular-nums">
+                            فُتحت سابقاً {oldTask.reopenHistory?.length}×
+                          </span>
+                        )}
+                      </div>
+                      <TaskBgChip bg={oldTask.bg || duplicateBgPrompt.pendingPayload.bg} compact />
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
+                      <div className="flex items-center gap-1.5 text-slate-800 dark:text-slate-200">
+                        <UserIcon className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                        <span className="text-slate-500 dark:text-slate-400">المشترك:</span>
+                        <span className="font-bold truncate">{oldTask.subscriberName}</span>
+                      </div>
+                      <div className="flex items-center gap-1.5 text-slate-800 dark:text-slate-200">
+                        <Phone className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                        <span className="text-slate-500 dark:text-slate-400">الهاتف:</span>
+                        <span className="font-mono font-bold" dir="ltr">
+                          {oldTask.phone}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1.5 text-slate-700 dark:text-slate-300">
+                        <UserCheck className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                        <span className="text-slate-500 dark:text-slate-400">الفني السابق:</span>
+                        <span className="font-bold truncate">{oldTask.assignedToName}</span>
+                      </div>
+                      <div className="flex items-center gap-1.5 text-slate-700 dark:text-slate-300">
+                        <Clock className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                        <span className="text-slate-500 dark:text-slate-400">التاريخ:</span>
+                        <span className="font-semibold tabular-nums">
+                          {formatArabicDateTime(oldTask.completedAt || oldTask.createdAt)}
+                        </span>
+                      </div>
+                    </div>
+
+                    {oldTask.notes && (
+                      <div className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-1">
+                        <div className="text-[10px] font-bold text-slate-500 dark:text-slate-400 flex items-center gap-1">
+                          <FileText className="w-3 h-3" />
+                          <span>ملاحظات المهمة القديمة (ستبقى محفوظة):</span>
+                        </div>
+                        <p className="text-[11px] text-slate-800 dark:text-slate-200 whitespace-pre-wrap leading-relaxed max-h-28 overflow-y-auto">
+                          {oldTask.notes}
+                        </p>
+                      </div>
+                    )}
+
+                    {oldTask.completionNotes && (
+                      <div className="p-2.5 rounded-lg bg-emerald-50/70 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-500/30 space-y-1">
+                        <div className="text-[10px] font-bold text-emerald-800 dark:text-emerald-300 flex items-center gap-1">
+                          <CheckCircle2 className="w-3 h-3" />
+                          <span>ملاحظات إنجاز الفني السابقة (ستُحفظ بالسجل):</span>
+                        </div>
+                        <p className="text-[11px] text-emerald-900 dark:text-emerald-200 whitespace-pre-wrap">
+                          {oldTask.completionNotes}
+                        </p>
+                      </div>
+                    )}
+
+                    {oldTask.rejectReason && (
+                      <div className="p-2.5 rounded-lg bg-rose-50/70 dark:bg-rose-950/20 border border-rose-200 dark:border-rose-500/30 text-[11px] text-rose-900 dark:text-rose-200">
+                        <strong>سبب الرفض/الإغلاق السابق:</strong> {oldTask.rejectReason}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
+              <div className="p-2.5 rounded-xl bg-sky-50/80 dark:bg-sky-950/25 border border-sky-200 dark:border-sky-500/30 text-[11px] text-sky-900 dark:text-sky-200 flex items-start gap-2">
+                <History className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0 mt-0.5" />
+                <span>
+                  عند الضغط على <strong>«فتح المهمة القديمة»</strong> سيتم تحديث نفس المهمة وإعادة توجيهها، مع حفظ السجل السابق وملاحظات الإنجاز داخل أرشيف المهمة ودمج الملاحظات الجديدة أسفل الملاحظات القديمة.
+                </span>
+              </div>
+            </div>
+
+            {/* Footer Actions */}
+            <div className="px-4 py-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={isReopening || isSubmitting}
+                  onClick={() => setDuplicateBgPrompt(null)}
+                  className="px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-bold transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  إلغاء
+                </button>
+                <button
+                  type="button"
+                  disabled={isReopening || isSubmitting}
+                  onClick={() => executeAddNewTask(duplicateBgPrompt.pendingPayload)}
+                  className="px-3 py-2 rounded-xl text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200/60 dark:hover:bg-slate-800 text-[11px] font-semibold transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  {isSubmitting ? 'جاري الإنشاء...' : 'إنشاء كمهمة جديدة رغم التكرار'}
+                </button>
+              </div>
+
+              <button
+                type="button"
+                disabled={isReopening || isSubmitting}
+                onClick={handleConfirmReopenOldTask}
+                className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-black shadow-md shadow-amber-600/20 flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-50"
+              >
+                <RotateCcw className="w-4 h-4" />
+                <span>{isReopening ? 'جاري فتح المهمة القديمة...' : 'فتح المهمة القديمة'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

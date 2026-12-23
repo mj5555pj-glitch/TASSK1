@@ -113,6 +113,37 @@ export interface MaintenanceTask {
   returnedByFollowUp?: boolean;
   followUpRejectionHistory?: FollowUpRejectionRecord[];
   speedTest?: TaskSpeedTestRecord | null;
+  bg?: string; // Subscriber BG account username (e.g. bg-11-11-11@hr)
+  reopenedCount?: number;
+  lastReopenedAt?: string | null;
+  lastReopenedBy?: string;
+  lastReopenedByRole?: UserRole;
+  reopenHistory?: TaskReopenHistoryRecord[];
+}
+
+export interface TaskReopenHistoryRecord {
+  round: number;
+  reopenedAt: string;
+  reopenedById?: string;
+  reopenedBy: string;
+  reopenedByRole?: UserRole;
+  previousStatus: TaskStatus;
+  previousTaskType: AllowedTaskType;
+  previousAssignedToId: string;
+  previousAssignedToName: string;
+  previousCreatedAt: string;
+  previousAcceptedAt?: string | null;
+  previousCompletedAt?: string | null;
+  previousDurationFormatted?: string | null;
+  previousNotes?: string;
+  previousCompletionNotes?: string;
+  previousPauseReason?: string;
+  previousSuspendReason?: string;
+  previousRejectReason?: string;
+  previousRejectedByName?: string;
+  previousCollectionAmount?: number;
+  previousDispatchedBy?: string;
+  newNotes?: string;
 }
 
 export interface TaskSpeedTestRecord {

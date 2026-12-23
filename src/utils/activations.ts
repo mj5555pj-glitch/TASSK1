@@ -384,7 +384,17 @@ export function exportActivationsToExcel(
 
 const BG_BIDI_RE = /[\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g;
 
-function normalizeBgForMatch(value: string): string {
+export function normalizeBgForMatch(value: string): string {
+  return value
+    .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 1632))
+    .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 1776))
+    .replace(BG_BIDI_RE, '')
+    .replace(/\s+/g, '')
+    .trim()
+    .toLowerCase();
+}
+
+function normalizeBgHaystack(value: string): string {
   return value
     .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 1632))
     .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 1776))
@@ -394,9 +404,18 @@ function normalizeBgForMatch(value: string): string {
     .toLowerCase();
 }
 
+function taskMatchesBg(task: MaintenanceTask, normBg: string, tokenRe: RegExp): boolean {
+  if (task.bg) {
+    const taskNormBg = normalizeBgForMatch(task.bg);
+    if (taskNormBg && taskNormBg === normBg) return true;
+  }
+  const haystack = normalizeBgHaystack(`${task.subscriberName || ''}\n${task.notes || ''}`);
+  return haystack.length > 0 && tokenRe.test(haystack);
+}
+
 /**
  * Finds an existing non-rejected task that contains the exact same BG token
- * (in subscriberName or notes), avoiding partial substring false positives.
+ * (in bg field, subscriberName, or notes), avoiding partial substring false positives.
  */
 export function findExistingTaskByBg(
   tasks: MaintenanceTask[],
@@ -414,16 +433,18 @@ export function findExistingTaskByBg(
     'i'
   );
 
-  const matches = tasks.filter((task) => {
-    if (!task || task.status === 'rejected') return false;
-    const haystack = normalizeBgForMatch(`${task.subscriberName || ''}\n${task.notes || ''}`);
-    return haystack.length > 0 && tokenRe.test(haystack);
-  });
+  const matches = tasks.filter(
+    (task) => task && task.status !== 'rejected' && taskMatchesBg(task, normBg, tokenRe)
+  );
 
   if (matches.length === 0) return null;
 
   const techId = (preferredTechId || '').trim();
   matches.sort((a, b) => {
+    const aExactBg = a.bg && normalizeBgForMatch(a.bg) === normBg ? 1 : 0;
+    const bExactBg = b.bg && normalizeBgForMatch(b.bg) === normBg ? 1 : 0;
+    if (aExactBg !== bExactBg) return bExactBg - aExactBg;
+
     const aTech = techId && a.assignedToId === techId ? 1 : 0;
     const bTech = techId && b.assignedToId === techId ? 1 : 0;
     if (aTech !== bTech) return bTech - aTech;
@@ -444,4 +465,59 @@ export function findExistingTaskByBg(
   });
 
   return matches[0];
+}
+
+/**
+ * Finds all previous tasks (of ANY status, including completed and rejected)
+ * matching the exact same BG, sorted with active tasks first then newest first.
+ */
+export function findPreviousTasksByBg(
+  tasks: MaintenanceTask[],
+  rawBg: string
+): MaintenanceTask[] {
+  const normBg = normalizeBgForMatch(rawBg || '');
+  if (normBg.length < 3 || !Array.isArray(tasks) || tasks.length === 0) {
+    return [];
+  }
+
+  const escaped = normBg.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const tokenRe = new RegExp(
+    `(?:^|[\\s:;|,=،()\\[\\]{}/\\\\])${escaped}(?:$|[\\s:;|,=،()\\[\\]{}/\\\\])`,
+    'i'
+  );
+
+  const matches = tasks.filter(
+    (task) => task && taskMatchesBg(task, normBg, tokenRe)
+  );
+
+  if (matches.length <= 1) return matches;
+
+  const statusWeight = (status: MaintenanceTask['status']) => {
+    switch (status) {
+      case 'in_progress':
+      case 'pending':
+      case 'paused':
+      case 'suspended':
+      case 'ready':
+        return 3;
+      case 'completed':
+        return 2;
+      case 'rejected':
+        return 1;
+      default:
+        return 0;
+    }
+  };
+
+  return matches.sort((a, b) => {
+    const aExactBg = a.bg && normalizeBgForMatch(a.bg) === normBg ? 1 : 0;
+    const bExactBg = b.bg && normalizeBgForMatch(b.bg) === normBg ? 1 : 0;
+    if (aExactBg !== bExactBg) return bExactBg - aExactBg;
+
+    const aWeight = statusWeight(a.status);
+    const bWeight = statusWeight(b.status);
+    if (aWeight !== bWeight) return bWeight - aWeight;
+
+    return String(b.createdAt || '').localeCompare(String(a.createdAt || ''));
+  });
 }

@@ -17,6 +17,7 @@ import { LegacyBoardAttributionBanner } from './LegacyBoardAttributionBanner';
 import { ConfirmDeleteTaskModal } from './ConfirmDeleteTaskModal';
 import { SpeedTestSummaryCard } from './SpeedTestSummaryCard';
 import { ActionSignatureFooter, buildTaskSignatureItems } from './ActionSignatureFooter';
+import { TaskBgChip, TaskReopenHistoryBadge } from './TaskBgAndHistoryBadge';
 import { 
   Clock, 
   Play, 
@@ -144,6 +145,7 @@ export const MonitoringPage: React.FC<Props> = ({
       const dispatchInfo = getTaskDispatchSourceInfo(t, allUsers);
       const matchSearch =
         t.subscriberName.toLowerCase().includes(q) ||
+        (t.bg || '').toLowerCase().includes(q) ||
         t.phone.includes(searchQuery) ||
         t.taskNumber.toLowerCase().includes(q) ||
         t.assignedToName.toLowerCase().includes(q) ||
@@ -774,9 +776,13 @@ export const MonitoringPage: React.FC<Props> = ({
 
                     {/* Subscriber Box with Phone Actions */}
                     <div className="mt-3 p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2">
-                      <div className="flex items-center justify-between text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-1.5 text-xs">
                         <span className="text-slate-500 dark:text-slate-400">المشترك:</span>
-                        <span className="text-slate-900 dark:text-white font-bold">{task.subscriberName}</span>
+                        <div className="flex flex-wrap items-center gap-1.5 justify-end">
+                          <span className="text-slate-900 dark:text-white font-bold">{task.subscriberName}</span>
+                          <TaskBgChip bg={task.bg} compact />
+                          <TaskReopenHistoryBadge task={task} />
+                        </div>
                       </div>
 
                       <div className="flex flex-wrap items-center justify-between gap-1.5 text-xs pt-1.5 border-t border-slate-200 dark:border-slate-800/80">
@@ -944,9 +950,13 @@ export const MonitoringPage: React.FC<Props> = ({
                   </div>
 
                   <div className="mt-3 p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2">
-                    <div className="flex items-center justify-between text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-1.5 text-xs">
                       <span className="text-slate-500 dark:text-slate-400">المشترك:</span>
-                      <span className="text-slate-900 dark:text-white font-bold">{task.subscriberName}</span>
+                      <div className="flex flex-wrap items-center gap-1.5 justify-end">
+                        <span className="text-slate-900 dark:text-white font-bold">{task.subscriberName}</span>
+                        <TaskBgChip bg={task.bg} compact />
+                        <TaskReopenHistoryBadge task={task} />
+                      </div>
                     </div>
 
                     <div className="flex flex-wrap items-center justify-between gap-1.5 text-xs pt-1.5 border-t border-slate-200 dark:border-slate-800/80">
@@ -1102,9 +1112,13 @@ export const MonitoringPage: React.FC<Props> = ({
                   </div>
 
                   <div className="mt-3 p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2">
-                    <div className="flex items-center justify-between text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-1.5 text-xs">
                       <span className="text-slate-500 dark:text-slate-400">المشترك:</span>
-                      <span className="text-slate-900 dark:text-white font-bold">{task.subscriberName}</span>
+                      <div className="flex flex-wrap items-center gap-1.5 justify-end">
+                        <span className="text-slate-900 dark:text-white font-bold">{task.subscriberName}</span>
+                        <TaskBgChip bg={task.bg} compact />
+                        <TaskReopenHistoryBadge task={task} />
+                      </div>
                     </div>
 
                     <div className="flex flex-wrap items-center justify-between gap-1.5 text-xs pt-1.5 border-t border-slate-200 dark:border-slate-800/80">
@@ -1260,9 +1274,13 @@ export const MonitoringPage: React.FC<Props> = ({
                     </div>
 
                     <div className="mt-3 p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2">
-                      <div className="flex items-center justify-between text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-1.5 text-xs">
                         <span className="text-slate-500 dark:text-slate-400">المشترك:</span>
-                        <span className="text-slate-900 dark:text-white font-bold">{task.subscriberName}</span>
+                        <div className="flex flex-wrap items-center gap-1.5 justify-end">
+                          <span className="text-slate-900 dark:text-white font-bold">{task.subscriberName}</span>
+                          <TaskBgChip bg={task.bg} compact />
+                          <TaskReopenHistoryBadge task={task} />
+                        </div>
                       </div>
 
                       <div className="flex flex-wrap items-center justify-between gap-1.5 text-xs pt-1.5 border-t border-slate-200 dark:border-slate-800/80">
@@ -1428,9 +1446,13 @@ export const MonitoringPage: React.FC<Props> = ({
 
                     {/* Subscriber Box with Phone Actions */}
                     <div className="mt-3 p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2">
-                      <div className="flex items-center justify-between text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-1.5 text-xs">
                         <span className="text-slate-500 dark:text-slate-400">المشترك:</span>
-                        <span className="text-slate-900 dark:text-white font-bold">{task.subscriberName}</span>
+                        <div className="flex flex-wrap items-center gap-1.5 justify-end">
+                          <span className="text-slate-900 dark:text-white font-bold">{task.subscriberName}</span>
+                          <TaskBgChip bg={task.bg} compact />
+                          <TaskReopenHistoryBadge task={task} />
+                        </div>
                       </div>
 
                       <div className="flex flex-wrap items-center justify-between gap-1.5 text-xs pt-1.5 border-t border-slate-200 dark:border-slate-800/80">
@@ -1608,9 +1630,13 @@ export const MonitoringPage: React.FC<Props> = ({
                       </div>
 
                       <div className="mt-3 p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2">
-                        <div className="flex items-center justify-between text-xs">
+                        <div className="flex flex-wrap items-center justify-between gap-1.5 text-xs">
                           <span className="text-slate-500 dark:text-slate-400">المشترك:</span>
-                          <span className="text-slate-900 dark:text-white font-bold">{task.subscriberName}</span>
+                          <div className="flex flex-wrap items-center gap-1.5 justify-end">
+                            <span className="text-slate-900 dark:text-white font-bold">{task.subscriberName}</span>
+                            <TaskBgChip bg={task.bg} compact />
+                            <TaskReopenHistoryBadge task={task} />
+                          </div>
                         </div>
 
                         <div className="flex flex-wrap items-center justify-between gap-1.5 text-xs pt-1.5 border-t border-slate-200 dark:border-slate-800/80">

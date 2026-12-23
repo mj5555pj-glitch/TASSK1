@@ -43,6 +43,7 @@ import {
   GeoPointRecord,
   TechnicianLocationLog,
   QuizAttempt,
+  TaskReopenHistoryRecord,
   QuizCategoryId,
   WeeklyWinnerRecord,
   FollowUpReviewStatus,
@@ -266,6 +267,7 @@ export async function addTaskToFirebase(taskData: {
   taskType: AllowedTaskType;
   subscriberName: string;
   phone: string;
+  bg?: string;
   notes: string;
   assignedToId: string;
   assignedToName: string;
@@ -285,6 +287,7 @@ export async function addTaskToFirebase(taskData: {
   const isReadyBoard = taskData.initialStatus === 'ready';
   const isBroadcast = !isReadyBoard && (taskData.assignedToId === 'all' || !taskData.assignedToId);
   const cleanCollectionAmount = Math.max(0, Math.round(Number(taskData.collectionAmount) || 0));
+  const cleanBg = (taskData.bg || '').trim().slice(0, 120);
 
   const newTask: MaintenanceTask = {
     id: taskId,
@@ -292,6 +295,7 @@ export async function addTaskToFirebase(taskData: {
     taskType: taskData.taskType,
     subscriberName: taskData.subscriberName.trim(),
     phone: taskData.phone.trim(),
+    ...(cleanBg ? { bg: cleanBg } : {}),
     notes: taskData.notes.trim(),
     assignedToId: isReadyBoard ? 'board' : taskData.assignedToId,
     assignedToName: isReadyBoard ? 'لوحة المهام (بانتظار التحديد)' : taskData.assignedToName,
@@ -953,6 +957,7 @@ export async function resendExistingTaskInFirebase(
     taskType: AllowedTaskType;
     subscriberName: string;
     phone: string;
+    bg?: string;
     notes: string;
     assignedToId: string;
     assignedToName: string;
@@ -972,6 +977,10 @@ export async function resendExistingTaskInFirebase(
     0,
     Math.round(Number(overrides.collectionAmount ?? task.collectionAmount) || 0)
   );
+  const cleanBg =
+    overrides.bg !== undefined
+      ? overrides.bg.trim().slice(0, 120)
+      : (task.bg || '').trim().slice(0, 120);
 
   try {
     const taskDocRef = doc(db, TASKS_COLLECTION, task.id);
@@ -979,6 +988,7 @@ export async function resendExistingTaskInFirebase(
       taskType: overrides.taskType,
       subscriberName: overrides.subscriberName.trim(),
       phone: overrides.phone.trim(),
+      bg: cleanBg,
       notes: overrides.notes.trim(),
       assignedToId: overrides.assignedToId,
       assignedToName: overrides.assignedToName,
@@ -1017,6 +1027,165 @@ export async function resendExistingTaskInFirebase(
       collectionSettledAt: null,
       collectionSettledBy: '',
       ...(overrides.dispatchLocation ? { dispatchLocation: overrides.dispatchLocation } : {}),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `${TASKS_COLLECTION}/${task.id}`);
+    throw error;
+  }
+}
+
+/**
+ * Reopens an existing task that shares the same BG instead of creating a duplicate.
+ * Preserves the full previous cycle snapshot in reopenHistory and retains old notes.
+ */
+export async function reopenTaskByBgInFirebase(
+  task: MaintenanceTask,
+  payload: {
+    taskType: AllowedTaskType;
+    subscriberName: string;
+    phone: string;
+    bg: string;
+    notes: string;
+    assignedToId: string;
+    assignedToName: string;
+    reopenedById?: string;
+    reopenedBy: string;
+    reopenedByRole?: UserRole;
+    initialStatus?: 'ready' | 'pending';
+    deductionExempt?: boolean;
+    deductionExemptReason?: string;
+    collectionAmount?: number;
+    dispatchLocation?: GeoPointRecord | null;
+  }
+): Promise<void> {
+  const now = new Date();
+  const nowIso = now.toISOString();
+  const isReadyBoard = payload.initialStatus === 'ready';
+  const isBroadcast = !isReadyBoard && (payload.assignedToId === 'all' || !payload.assignedToId);
+  const cleanBg = (payload.bg || task.bg || '').trim().slice(0, 120);
+  const oldNotes = (task.notes || '').trim();
+  const incomingNotes = (payload.notes || '').trim();
+
+  const dateLabel = new Intl.DateTimeFormat('ar-IQ', {
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(now);
+
+  let mergedNotes = oldNotes;
+  if (incomingNotes && incomingNotes !== oldNotes) {
+    mergedNotes = oldNotes
+      ? `${oldNotes}\n\n--- [إعادة فتح: ${dateLabel} — ${payload.reopenedBy}] ---\n${incomingNotes}`
+      : incomingNotes;
+  }
+
+  const existingHistory = Array.isArray(task.reopenHistory) ? task.reopenHistory : [];
+  const nextRound = existingHistory.length + 1;
+
+  const snapshot: TaskReopenHistoryRecord = {
+    round: nextRound,
+    reopenedAt: nowIso,
+    ...(payload.reopenedById ? { reopenedById: payload.reopenedById } : {}),
+    reopenedBy: payload.reopenedBy,
+    ...(payload.reopenedByRole ? { reopenedByRole: payload.reopenedByRole } : {}),
+    previousStatus: task.status,
+    previousTaskType: task.taskType,
+    previousAssignedToId: task.assignedToId,
+    previousAssignedToName: task.assignedToName,
+    previousCreatedAt: task.createdAt,
+    ...(task.acceptedAt ? { previousAcceptedAt: task.acceptedAt } : {}),
+    ...(task.completedAt ? { previousCompletedAt: task.completedAt } : {}),
+    ...(task.durationFormatted ? { previousDurationFormatted: task.durationFormatted } : {}),
+    ...(oldNotes ? { previousNotes: oldNotes } : {}),
+    ...(task.completionNotes ? { previousCompletionNotes: task.completionNotes } : {}),
+    ...(task.pauseReason ? { previousPauseReason: task.pauseReason } : {}),
+    ...(task.suspendReason ? { previousSuspendReason: task.suspendReason } : {}),
+    ...(task.rejectReason ? { previousRejectReason: task.rejectReason } : {}),
+    ...(task.rejectedByName ? { previousRejectedByName: task.rejectedByName } : {}),
+    ...(typeof task.collectionAmount === 'number' && task.collectionAmount > 0
+      ? { previousCollectionAmount: task.collectionAmount }
+      : {}),
+    ...(task.dispatchedBy || task.createdBy
+      ? { previousDispatchedBy: task.dispatchedBy || task.createdBy }
+      : {}),
+    ...(incomingNotes ? { newNotes: incomingNotes } : {}),
+  };
+
+  const nextHistory = [...existingHistory, snapshot].slice(-25);
+
+  const incomingCollection = Math.max(0, Math.round(Number(payload.collectionAmount) || 0));
+  const preservedUnsettledCollection =
+    task.collectionSettled ? 0 : Math.max(0, Math.round(Number(task.collectionAmount) || 0));
+  const finalCollection =
+    incomingCollection > 0 ? incomingCollection : preservedUnsettledCollection;
+
+  try {
+    const taskDocRef = doc(db, TASKS_COLLECTION, task.id);
+    await updateDoc(taskDocRef, {
+      taskType: payload.taskType,
+      subscriberName: payload.subscriberName.trim() || task.subscriberName,
+      phone: payload.phone.trim() || task.phone,
+      bg: cleanBg,
+      notes: mergedNotes,
+      assignedToId: isReadyBoard ? 'board' : payload.assignedToId,
+      assignedToName: isReadyBoard ? 'لوحة المهام (بانتظار التحديد)' : payload.assignedToName,
+      status: isReadyBoard ? 'ready' : 'pending',
+      createdAt: nowIso,
+      lastBroadcastAt: nowIso,
+      dispatchedFromBoard: false,
+      ...(isReadyBoard
+        ? {}
+        : {
+            ...(payload.reopenedById ? { dispatchedById: payload.reopenedById } : {}),
+            dispatchedBy: payload.reopenedBy,
+            ...(payload.reopenedByRole ? { dispatchedByRole: payload.reopenedByRole } : {}),
+            dispatchedAt: nowIso,
+          }),
+      acceptedAt: null,
+      pausedAt: null,
+      suspendedAt: null,
+      rejectedAt: null,
+      resumedAt: null,
+      pauseReason: '',
+      suspendReason: '',
+      rejectReason: '',
+      rejectedById: '',
+      rejectedByName: '',
+      accumulatedSeconds: 0,
+      completedAt: null,
+      durationSeconds: null,
+      durationFormatted: null,
+      completionNotes: '',
+      expiresAt: new Date(now.getTime() + SEVEN_DAYS_MS).toISOString(),
+      resentCount: (task.resentCount || 0) + 1,
+      reopenedCount: (task.reopenedCount || 0) + 1,
+      lastReopenedAt: nowIso,
+      lastReopenedBy: payload.reopenedBy,
+      ...(payload.reopenedByRole ? { lastReopenedByRole: payload.reopenedByRole } : {}),
+      reopenHistory: nextHistory,
+      originallyBroadcast: isBroadcast,
+      deductionExempt: isReadyBoard ? false : !!payload.deductionExempt,
+      deductionExemptReason: isReadyBoard ? '' : (payload.deductionExemptReason || ''),
+      acceptDeductionApplied: false,
+      acceptDeductionAmount: 0,
+      completionDeductionApplied: false,
+      completionDeductionAmount: 0,
+      collectionAmount: finalCollection,
+      ...(incomingCollection > 0
+        ? {
+            collectionSettled: false,
+            collectionSettledAt: null,
+            collectionSettledBy: '',
+          }
+        : {}),
+      followUpStatus: deleteField(),
+      followUpReviewedAt: deleteField(),
+      followUpReviewedBy: deleteField(),
+      followUpReviewedById: deleteField(),
+      followUpNote: deleteField(),
+      returnedByFollowUp: false,
+      ...(payload.dispatchLocation ? { dispatchLocation: payload.dispatchLocation } : {}),
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `${TASKS_COLLECTION}/${task.id}`);

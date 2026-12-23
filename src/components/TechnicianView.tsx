@@ -52,6 +52,7 @@ import { TaskSpeedTestModal } from './TaskSpeedTestModal';
 import { SpeedTestSummaryCard } from './SpeedTestSummaryCard';
 import { ActionSignatureFooter, buildTaskSignatureItems } from './ActionSignatureFooter';
 import { WhatsAppPreviewModal } from './WhatsAppPreviewModal';
+import { TaskBgChip, TaskReopenHistoryBadge } from './TaskBgAndHistoryBadge';
 import { 
   Phone, 
   MessageSquare, 
@@ -1964,14 +1965,18 @@ export const TechnicianView: React.FC<Props> = ({
                     <>
                       {/* اسم المشترك ورقم الهاتف مع أيقونة الاتصال وأيقونة الواتساب */}
                       <div className="mt-2.5 p-3 sm:p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950/80 border border-slate-200 dark:border-slate-800 space-y-2">
-                        <div className="flex items-center justify-between">
+                        <div className="flex flex-wrap items-center justify-between gap-1.5">
                           <span className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
                             <UserIcon className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500" />
                             <span>اسم المشترك:</span>
                           </span>
-                          <span className="text-sm font-bold text-slate-900 dark:text-white truncate max-w-[170px] sm:max-w-none">
-                            {task.subscriberName}
-                          </span>
+                          <div className="flex flex-wrap items-center gap-1.5 justify-end">
+                            <span className="text-sm font-bold text-slate-900 dark:text-white truncate max-w-[170px] sm:max-w-none">
+                              {task.subscriberName}
+                            </span>
+                            <TaskBgChip bg={task.bg} compact />
+                            <TaskReopenHistoryBadge task={task} />
+                          </div>
                         </div>
 
                         <div className="flex flex-wrap items-center justify-between gap-1.5 pt-2 border-t border-slate-200 dark:border-slate-800/80">

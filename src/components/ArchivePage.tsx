@@ -11,6 +11,7 @@ import { LegacyBoardAttributionBanner } from './LegacyBoardAttributionBanner';
 import { ConfirmDeleteTaskModal } from './ConfirmDeleteTaskModal';
 import { SpeedTestSummaryCard } from './SpeedTestSummaryCard';
 import { ActionSignatureFooter, buildTaskSignatureItems } from './ActionSignatureFooter';
+import { TaskBgChip, TaskReopenHistoryBadge } from './TaskBgAndHistoryBadge';
 import {
   CheckCircle2,
   Calendar,
@@ -128,6 +129,7 @@ export const ArchivePage: React.FC<Props> = ({
     const matchSearch =
       !q ||
       t.subscriberName.toLowerCase().includes(q) ||
+      (t.bg || '').toLowerCase().includes(q) ||
       t.phone.includes(searchQuery) ||
       t.taskNumber.toLowerCase().includes(q) ||
       t.taskType.toLowerCase().includes(q) ||
@@ -244,6 +246,7 @@ export const ArchivePage: React.FC<Props> = ({
       'الحالة',
       'نوع المهمة',
       'المشترك',
+      'BG',
       'الهاتف',
       'الفني',
       'مصدر الإرسال',
@@ -280,6 +283,7 @@ export const ArchivePage: React.FC<Props> = ({
         `"${getStatusLabel(status)}"`,
         `"${t.taskType}"`,
         `"${t.subscriberName}"`,
+        `"${t.bg || ''}"`,
         `"${t.phone}"`,
         `"${t.rejectedByName || t.assignedToName}"`,
         `"${dispatchInfo.label}"`,
@@ -674,9 +678,13 @@ export const ArchivePage: React.FC<Props> = ({
 
                 {/* Subscriber details & WhatsApp / Phone */}
                 <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-                  <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex items-center justify-between">
+                  <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-1.5">
                     <span className="text-slate-500 dark:text-slate-400">اسم المشترك:</span>
-                    <span className="text-slate-900 dark:text-white font-bold">{task.subscriberName}</span>
+                    <div className="flex flex-wrap items-center gap-1.5 justify-end">
+                      <span className="text-slate-900 dark:text-white font-bold">{task.subscriberName}</span>
+                      <TaskBgChip bg={task.bg} compact />
+                      <TaskReopenHistoryBadge task={task} />
+                    </div>
                   </div>
 
                   <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex items-center justify-between">

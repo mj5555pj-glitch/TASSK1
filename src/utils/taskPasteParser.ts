@@ -3,6 +3,7 @@ import { AllowedTaskType } from '../types';
 export interface ParsedTaskPasteResult {
   subscriberName: string | null;
   phone: string | null;
+  bg: string | null;
   detectedTaskType: AllowedTaskType | null;
   remainingNotes: string;
   didExtractAny: boolean;
@@ -187,6 +188,9 @@ const NON_NAME_KEYWORDS = new Set([
   'cable',
   'fiber',
   'internet',
+  'user',
+  'username',
+  'bg',
   'null',
   'undefined',
 ]);
@@ -234,7 +238,7 @@ function cleanupNotesText(text: string): string {
         .replace(BIDI_CHARS_RE, '')
         // Remove dangling empty labels left after cutting phone or name
         .replace(
-          /^\s*(?:رقم\s+الهاتف|رقم\s+الموبايل|رقم\s+الجوال|رقم\s+التلفون|الهاتف|الموبايل|موبايل|التلفون|تلفون|تليفون|جوال|هاتف|الرقم|رقم|اسم\s+المشترك|اسم\s+العميل|اسم\s+الزبون|المشترك|العميل|الزبون|الاسم|اسم|phone|tel|mobile|name)\s*[:：\-–—]*\s*$/i,
+          /^\s*(?:bg|user(?:name)?|اليوزر|اسم\s+المستخدم|الحساب|رقم\s+الهاتف|رقم\s+الموبايل|رقم\s+الجوال|رقم\s+التلفون|الهاتف|الموبايل|موبايل|التلفون|تلفون|تليفون|جوال|هاتف|الرقم|رقم|اسم\s+المشترك|اسم\s+العميل|اسم\s+الزبون|المشترك|العميل|الزبون|الاسم|اسم|phone|tel|mobile|name)\s*[:：\-–—]*\s*$/i,
           ''
         )
         .replace(/\b(?:null|undefined)\b/gi, ' ')
@@ -250,10 +254,11 @@ function cleanupNotesText(text: string): string {
 
 /**
  * Parses text pasted into the Notes field on the Dispatch page:
+ * - Cuts BG username (e.g. bg-11-11-11@hr) -> returns bg
  * - Cuts phone number -> returns normalized phone
  * - Cuts subscriber name -> returns subscriberName
- * - Detects 'تنصيب' or 'دلفري' -> returns detectedTaskType
- * - Returns cleaned remainingNotes with phone & name removed
+ * - Detects 'ضعف', 'تنصيب' or 'دلفري' -> returns detectedTaskType
+ * - Returns cleaned remainingNotes with BG, phone & name removed
  */
 export function parsePastedTaskNotes(rawText: string): ParsedTaskPasteResult {
   const cleanedInput = rawText.replace(BIDI_CHARS_RE, '');
@@ -261,6 +266,7 @@ export function parsePastedTaskNotes(rawText: string): ParsedTaskPasteResult {
     return {
       subscriberName: null,
       phone: null,
+      bg: null,
       detectedTaskType: null,
       remainingNotes: '',
       didExtractAny: false,
@@ -269,11 +275,48 @@ export function parsePastedTaskNotes(rawText: string): ParsedTaskPasteResult {
 
   const detectedTaskType = detectTaskTypeFromText(cleanedInput);
   let working = cleanedInput;
+  let extractedBg: string | null = null;
   let extractedPhone: string | null = null;
   let extractedName: string | null = null;
   let phoneCutLineIndex = -1;
   let inlineBeforePhone = '';
   let inlineAfterPhone = '';
+
+  // 0. Extract & cut BG (e.g. bg-11-11-11@hr, BG_12_34@hr, labeled BG: xxx)
+  const bgLabelPart =
+    '(?:(?:اسم\\s+المستخدم|اليوزر|يوزر|الحساب|user(?:name)?|bg\\s*code|البي\\s*جي|بي\\s*جي|bg)\\s*[:：\\-–—]*\\s*)?';
+  const bgPriorityRe = new RegExp(
+    `(${bgLabelPart})(bg[-_a-z0-9.]+@[a-z0-9._-]+)`,
+    'i'
+  );
+  const bgSpacedRe = new RegExp(
+    `(${bgLabelPart})(bg\\s*[-_]?\\s*[0-9٠-٩۰-۹]+(?:\\s*[-_.]\\s*[0-9٠-٩۰-۹]+)+\\s*@\\s*[a-z0-9._-]+)`,
+    'i'
+  );
+  const genericAccountRe = new RegExp(
+    `(${bgLabelPart})([a-z][a-z0-9._-]{2,}@[a-z0-9.-]+)`,
+    'i'
+  );
+  const labeledBgOnlyRe =
+    /((?:bg|البي\s*جي|بي\s*جي)\s*[:：\-–—]+\s*)([a-z0-9._@-]+)/i;
+
+  const bgMatch =
+    working.match(bgPriorityRe) ||
+    working.match(bgSpacedRe) ||
+    working.match(genericAccountRe) ||
+    working.match(labeledBgOnlyRe);
+
+  if (bgMatch && typeof bgMatch.index === 'number') {
+    const fullMatch = bgMatch[0];
+    const candidateBg = toAsciiDigits(bgMatch[2]).replace(/\s+/g, '').trim();
+    if (candidateBg.length >= 3) {
+      extractedBg = candidateBg;
+      working =
+        working.slice(0, bgMatch.index) +
+        ' ' +
+        working.slice(bgMatch.index + fullMatch.length);
+    }
+  }
 
   // 1. Extract & cut phone number
   // Match optional label + Iraqi mobile (or labeled generic phone) with ASCII/Arabic/Persian digits
@@ -448,11 +491,12 @@ export function parsePastedTaskNotes(rawText: string): ParsedTaskPasteResult {
   }
 
   const remainingNotes = cleanupNotesText(working);
-  const didExtractAny = Boolean(extractedPhone || extractedName || detectedTaskType);
+  const didExtractAny = Boolean(extractedBg || extractedPhone || extractedName || detectedTaskType);
 
   return {
     subscriberName: extractedName,
     phone: extractedPhone,
+    bg: extractedBg,
     detectedTaskType,
     remainingNotes,
     didExtractAny,

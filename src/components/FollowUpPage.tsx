@@ -13,6 +13,7 @@ import { getTelUrl } from '../utils/whatsapp';
 import { WhatsAppPreviewModal } from './WhatsAppPreviewModal';
 import { SpeedTestSummaryCard } from './SpeedTestSummaryCard';
 import { ActionSignatureFooter, buildTaskSignatureItems } from './ActionSignatureFooter';
+import { TaskBgChip, TaskReopenHistoryBadge } from './TaskBgAndHistoryBadge';
 import {
   ClipboardCheck,
   CheckCircle2,
@@ -174,6 +175,7 @@ export const FollowUpPage: React.FC<Props> = ({
         const hay = [
           task.taskNumber,
           task.subscriberName,
+          task.bg || '',
           task.phone,
           task.taskType,
           task.assignedToName,
@@ -624,9 +626,13 @@ export const FollowUpPage: React.FC<Props> = ({
 
                   {/* Subscriber & Technician Box */}
                   <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2 text-xs">
-                    <div className="flex items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-slate-500 dark:text-slate-400">المشترك:</span>
-                      <span className="font-bold text-slate-900 dark:text-white">{task.subscriberName}</span>
+                      <div className="flex flex-wrap items-center gap-1.5 justify-end">
+                        <span className="font-bold text-slate-900 dark:text-white">{task.subscriberName}</span>
+                        <TaskBgChip bg={task.bg} compact />
+                        <TaskReopenHistoryBadge task={task} />
+                      </div>
                     </div>
 
                     <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-slate-200/80 dark:border-slate-800/80">

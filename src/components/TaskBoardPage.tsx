@@ -6,6 +6,7 @@ import { formatIQD } from '../utils/warehouse';
 import { WhatsAppPreviewModal } from './WhatsAppPreviewModal';
 import { ConfirmDeleteTaskModal } from './ConfirmDeleteTaskModal';
 import { ActionSignatureFooter } from './ActionSignatureFooter';
+import { TaskBgChip, TaskReopenHistoryBadge } from './TaskBgAndHistoryBadge';
 import {
   ClipboardList,
   Send,
@@ -68,6 +69,7 @@ export const TaskBoardPage: React.FC<Props> = ({
   const [editTaskType, setEditTaskType] = useState<AllowedTaskType>('صيانة');
   const [editSubscriberName, setEditSubscriberName] = useState('');
   const [editPhone, setEditPhone] = useState('');
+  const [editBg, setEditBg] = useState('');
   const [editNotes, setEditNotes] = useState('');
   const [editCollectionAmount, setEditCollectionAmount] = useState('');
   const [isSavingEdit, setIsSavingEdit] = useState(false);
@@ -79,6 +81,7 @@ export const TaskBoardPage: React.FC<Props> = ({
     const matchSearch =
       !q ||
       t.subscriberName.toLowerCase().includes(q) ||
+      (t.bg || '').toLowerCase().includes(q) ||
       t.phone.includes(searchQuery.trim()) ||
       t.taskNumber.toLowerCase().includes(q) ||
       (t.notes || '').toLowerCase().includes(q);
@@ -148,6 +151,7 @@ export const TaskBoardPage: React.FC<Props> = ({
     setEditTaskType(task.taskType);
     setEditSubscriberName(task.subscriberName);
     setEditPhone(task.phone);
+    setEditBg(task.bg || '');
     setEditNotes(task.notes || '');
     setEditCollectionAmount(
       task.collectionAmount && task.collectionAmount > 0 ? String(task.collectionAmount) : ''
@@ -167,6 +171,7 @@ export const TaskBoardPage: React.FC<Props> = ({
         taskType: editTaskType,
         subscriberName: editSubscriberName.trim(),
         phone: editPhone.trim(),
+        bg: editBg.trim(),
         notes: editNotes.trim(),
         collectionAmount: parsedCollection,
       });
@@ -396,20 +401,35 @@ export const TaskBoardPage: React.FC<Props> = ({
                       />
                     </div>
 
-                    <div>
-                      <label className="block text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 mb-1">
-                        مبلغ التحصيل من المشترك (د.ع)
-                      </label>
-                      <input
-                        type="number"
-                        min="0"
-                        step="250"
-                        dir="ltr"
-                        value={editCollectionAmount}
-                        onChange={(e) => setEditCollectionAmount(e.target.value)}
-                        placeholder="0"
-                        className="w-full p-2 bg-slate-50 dark:bg-slate-950 border border-emerald-300 dark:border-emerald-500/40 rounded-xl text-xs text-right font-mono text-slate-900 dark:text-slate-100"
-                      />
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <div>
+                        <label className="block text-[11px] font-semibold text-sky-700 dark:text-sky-300 mb-1">
+                          BG
+                        </label>
+                        <input
+                          type="text"
+                          dir="ltr"
+                          value={editBg}
+                          onChange={(e) => setEditBg(e.target.value)}
+                          placeholder="bg-11-11-11@hr"
+                          className="w-full p-2 bg-sky-50/40 dark:bg-sky-950/20 border border-sky-300 dark:border-sky-500/40 rounded-xl text-xs text-right font-mono text-slate-900 dark:text-slate-100"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 mb-1">
+                          مبلغ التحصيل من المشترك (د.ع)
+                        </label>
+                        <input
+                          type="number"
+                          min="0"
+                          step="250"
+                          dir="ltr"
+                          value={editCollectionAmount}
+                          onChange={(e) => setEditCollectionAmount(e.target.value)}
+                          placeholder="0"
+                          className="w-full p-2 bg-slate-50 dark:bg-slate-950 border border-emerald-300 dark:border-emerald-500/40 rounded-xl text-xs text-right font-mono text-slate-900 dark:text-slate-100"
+                        />
+                      </div>
                     </div>
 
                     <textarea
@@ -493,9 +513,11 @@ export const TaskBoardPage: React.FC<Props> = ({
                       {/* Subscriber Details */}
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-slate-50 dark:bg-slate-950/70 p-3 rounded-xl border border-slate-200/80 dark:border-slate-800">
                         <div className="space-y-1 min-w-0">
-                          <div className="flex items-center gap-1.5 text-sm font-bold text-slate-900 dark:text-white truncate">
+                          <div className="flex flex-wrap items-center gap-1.5 text-sm font-bold text-slate-900 dark:text-white">
                             <UserIcon className="w-4 h-4 text-indigo-500 shrink-0" />
                             <span className="truncate">{task.subscriberName}</span>
+                            <TaskBgChip bg={task.bg} compact />
+                            <TaskReopenHistoryBadge task={task} />
                           </div>
                           <div className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400">
                             <Phone className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />

@@ -21,6 +21,7 @@ import {
   AlertCircle,
   Coins,
   ShieldCheck,
+  AtSign,
 } from 'lucide-react';
 
 export type TaskModalMode = 'edit' | 'resend_existing' | 'resend_completed';
@@ -29,6 +30,7 @@ export interface TaskEditPayload {
   taskType: AllowedTaskType;
   subscriberName: string;
   phone: string;
+  bg?: string;
   notes: string;
   assignedToId: string;
   assignedToName: string;
@@ -65,6 +67,7 @@ export const TaskEditModal: React.FC<Props> = ({
   const [taskType, setTaskType] = useState<AllowedTaskType>(task.taskType);
   const [subscriberName, setSubscriberName] = useState(task.subscriberName);
   const [phone, setPhone] = useState(task.phone);
+  const [bg, setBg] = useState(task.bg || '');
   const [notes, setNotes] = useState(task.notes || '');
   const [collectionAmount, setCollectionAmount] = useState<string>(
     task.collectionAmount && task.collectionAmount > 0 ? String(task.collectionAmount) : ''
@@ -158,6 +161,7 @@ export const TaskEditModal: React.FC<Props> = ({
       taskType,
       subscriberName: subscriberName.trim(),
       phone: phone.trim(),
+      bg: bg.trim(),
       notes: notes.trim(),
       assignedToId: assignee.id,
       assignedToName: assignee.name,
@@ -332,8 +336,8 @@ export const TaskEditModal: React.FC<Props> = ({
             </div>
           </div>
 
-          {/* Subscriber Name & Phone */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {/* Subscriber Name, BG & Phone */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
               <label className="block text-xs font-bold text-slate-800 dark:text-slate-200 mb-1.5">
                 اسم المشترك <span className="text-rose-500 dark:text-rose-400">*</span>
@@ -346,6 +350,23 @@ export const TaskEditModal: React.FC<Props> = ({
                   onChange={(e) => setSubscriberName(e.target.value)}
                   className="w-full pr-9 pl-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl text-xs sm:text-sm text-slate-900 dark:text-white focus:outline-none focus:border-blue-500"
                   placeholder="اسم المشترك"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-sky-800 dark:text-sky-300 mb-1.5">
+                BG
+              </label>
+              <div className="relative">
+                <AtSign className="w-4 h-4 absolute right-3 top-2.5 text-sky-500 dark:text-sky-400 pointer-events-none" />
+                <input
+                  type="text"
+                  value={bg}
+                  onChange={(e) => setBg(e.target.value)}
+                  dir="ltr"
+                  className="w-full pr-9 pl-3 py-2 bg-sky-50/40 dark:bg-sky-950/20 border border-sky-300 dark:border-sky-500/40 rounded-xl text-xs sm:text-sm text-slate-900 dark:text-white text-right font-mono focus:outline-none focus:border-sky-500"
+                  placeholder="bg-11-11-11@hr"
                 />
               </div>
             </div>

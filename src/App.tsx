@@ -47,6 +47,7 @@ import {
   completeTaskInFirebase, 
   updateTaskInFirebase,
   resendExistingTaskInFirebase,
+  reopenTaskByBgInFirebase,
   deleteTaskFromFirebase, 
   purgeExpiredTasksFromFirebase,
   reassignTaskToAllInFirebase,
@@ -1011,6 +1012,7 @@ export default function App() {
     taskType: AllowedTaskType;
     subscriberName: string;
     phone: string;
+    bg?: string;
     notes: string;
     assignedToId: string;
     assignedToName: string;
@@ -1048,6 +1050,7 @@ export default function App() {
       taskType: taskData.taskType,
       subscriberName: taskData.subscriberName,
       phone: taskData.phone,
+      bg: taskData.bg,
       notes: taskData.notes,
       assignedToId: taskData.assignedToId,
       assignedToName: taskData.assignedToName,
@@ -1069,6 +1072,82 @@ export default function App() {
       lastPassiveLocSyncRef.current = Date.now();
     }
 
+    playSuccessSound();
+  };
+
+  // Reopen an existing task that shares the same BG while preserving its full history & notes
+  const handleReopenTaskByBg = async (
+    task: MaintenanceTask,
+    taskData: {
+      taskType: AllowedTaskType;
+      subscriberName: string;
+      phone: string;
+      bg: string;
+      notes: string;
+      assignedToId: string;
+      assignedToName: string;
+      collectionAmount?: number;
+      saveToBoard?: boolean;
+    }
+  ) => {
+    if (!currentUser) return;
+    const isBoard = !!taskData.saveToBoard;
+    const dispatchPoint = isBoard
+      ? null
+      : await captureLocationIfRequired(
+          {
+            eventType: 'dispatch',
+            taskId: task.id,
+            taskNumber: task.taskNumber,
+            subscriberName: taskData.subscriberName.trim() || task.subscriberName,
+            actorId: currentUser.id,
+            actorName: currentUser.fullName,
+          },
+          true
+        );
+
+    const isSpecificTech = !isBoard && taskData.assignedToId && taskData.assignedToId !== 'all';
+    const hasEarlierActiveTask = isSpecificTech
+      ? tasks.some(
+          (t) =>
+            t.id !== task.id &&
+            t.assignedToId === taskData.assignedToId &&
+            t.status !== 'ready' &&
+            t.status !== 'completed' &&
+            t.status !== 'rejected' &&
+            !t.completedAt &&
+            !t.rejectedAt
+        )
+      : false;
+
+    const activeActor = currentUserRef.current || currentUser;
+    await reopenTaskByBgInFirebase(task, {
+      taskType: taskData.taskType,
+      subscriberName: taskData.subscriberName,
+      phone: taskData.phone,
+      bg: taskData.bg,
+      notes: taskData.notes,
+      assignedToId: taskData.assignedToId,
+      assignedToName: taskData.assignedToName,
+      collectionAmount: taskData.collectionAmount,
+      reopenedById: activeActor.id,
+      reopenedBy: activeActor.fullName,
+      reopenedByRole: activeActor.role,
+      initialStatus: isBoard ? 'ready' : 'pending',
+      deductionExempt: hasEarlierActiveTask,
+      deductionExemptReason: hasEarlierActiveTask
+        ? 'مهمة إضافية — يُطبق الخصم على المهمة الأولى فقط'
+        : '',
+      dispatchLocation: dispatchPoint,
+    });
+
+    if (isTrackedUser(currentUser) && dispatchPoint) {
+      await updateUserLastLocationInFirebase(currentUser.id, dispatchPoint);
+      lastTechPresenceAtRef.current = Date.now();
+      lastPassiveLocSyncRef.current = Date.now();
+    }
+
+    alertedOverdueTaskIdsRef.current.delete(task.id);
     playSuccessSound();
   };
 
@@ -2052,7 +2131,9 @@ export default function App() {
               <DispatchPage
                 manager={currentUser}
                 technicians={technicians}
+                tasks={tasks}
                 onAddTask={handleAddTask}
+                onReopenTaskByBg={handleReopenTaskByBg}
                 onOpenWhatsAppTemplate={
                   effectivePerms.canEditWhatsAppTemplate
                     ? () => setShowWhatsAppTemplateModal(true)
