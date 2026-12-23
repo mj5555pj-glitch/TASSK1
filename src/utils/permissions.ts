@@ -255,6 +255,16 @@ export function getSupervisorLabel(
   return SUPERVISOR_TYPE_META[getSupervisorType(user)].defaultSpecialty;
 }
 
+export function isUserLocationTracked(
+  user: Pick<User, 'role' | 'locationTrackingEnabled'> | null | undefined
+): boolean {
+  if (!user) return false;
+  if (typeof user.locationTrackingEnabled === 'boolean') {
+    return user.locationTrackingEnabled;
+  }
+  return user.role === 'technician' || user.role === 'supervisor';
+}
+
 export interface PermissionItemMeta {
   key: keyof SupervisorPermissions;
   label: string;

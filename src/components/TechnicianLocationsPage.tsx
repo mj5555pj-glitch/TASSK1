@@ -9,6 +9,7 @@ import {
 } from '../utils/time';
 import {
   MapPin,
+  MapPinOff,
   Navigation,
   Search,
   Clock,
@@ -16,18 +17,32 @@ import {
   Layers,
   Maximize2,
   ExternalLink,
+  Shield,
   ShieldCheck,
+  ClipboardCheck,
   Wallet,
+  Settings,
+  X,
+  Wrench,
+  Check,
+  Loader2,
 } from 'lucide-react';
 import {
+  ACCOUNT_ROLE_META,
   getSupervisorLabel,
   getSupervisorType,
+  isUserLocationTracked,
   SUPERVISOR_TYPE_META,
 } from '../utils/permissions';
+import { ActionSignatureFooter } from './ActionSignatureFooter';
 
 interface Props {
   technicians: User[];
   supervisors?: User[];
+  allUsers?: User[];
+  currentUser?: User | null;
+  canManageLocationSettings?: boolean;
+  onToggleUserLocationTracking?: (userId: string, enabled: boolean) => Promise<void>;
 }
 
 interface StaffPinData {
@@ -39,7 +54,8 @@ interface StaffPinData {
 }
 
 type MapLayerMode = 'street' | 'satellite';
-type RoleFilterMode = 'all' | 'technician' | 'supervisor';
+type RoleFilterMode = 'all' | 'technician' | 'supervisor' | 'other';
+type SettingsFilterMode = 'all' | 'included' | 'excluded';
 
 const DEFAULT_IRAQ_CENTER = { lat: 33.3152, lng: 44.3661 };
 const ACTIVE_LOCATION_WINDOW_MINUTES = 15;
@@ -64,6 +80,28 @@ function getFreshnessStyle(ageMinutes: number | null, user: User) {
         ? 'bg-teal-500 border-teal-950'
         : 'bg-violet-500 border-violet-950',
       badgeClass,
+    };
+  }
+
+  if (user.role === 'manager') {
+    return {
+      pillClasses: 'bg-amber-700 border-white',
+      dotClasses: 'bg-amber-500 border-amber-950',
+      badgeClass:
+        ageMinutes === null
+          ? 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+          : 'bg-amber-50 dark:bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-500/30',
+    };
+  }
+
+  if (user.role === 'follow_up') {
+    return {
+      pillClasses: 'bg-sky-700 border-white',
+      dotClasses: 'bg-sky-500 border-sky-950',
+      badgeClass:
+        ageMinutes === null
+          ? 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+          : 'bg-sky-50 dark:bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-200 dark:border-sky-500/30',
     };
   }
 
@@ -99,11 +137,18 @@ function getFreshnessStyle(ageMinutes: number | null, user: User) {
   };
 }
 
+function getMemberRoleShortLabel(user: User): string {
+  if (user.role === 'supervisor') return SUPERVISOR_TYPE_META[getSupervisorType(user)].label;
+  if (user.role === 'follow_up') return 'قسم المتابعة';
+  if (user.role === 'manager') return 'مدير';
+  return 'فني صيانة';
+}
+
 function buildMarkerIcon(item: StaffPinData, nowMs: number): L.DivIcon {
   const ageMinutes = getLocationAgeMinutes(item.capturedAt, nowMs);
   const ageLabel = formatRelativeLocationAge(item.capturedAt, nowMs);
   const style = getFreshnessStyle(ageMinutes, item.user);
-  const isSupervisor = item.user.role === 'supervisor';
+  const showRoleTag = item.user.role !== 'technician';
 
   const wrapper = document.createElement('div');
   wrapper.className = 'flex flex-col items-center -translate-x-1/2 -translate-y-full select-none cursor-pointer';
@@ -112,10 +157,10 @@ function buildMarkerIcon(item: StaffPinData, nowMs: number): L.DivIcon {
   const pill = document.createElement('div');
   pill.className = `px-2.5 py-0.5 mb-1 rounded-full text-white text-[11px] font-bold shadow-md border whitespace-nowrap flex items-center gap-1 ${style.pillClasses}`;
 
-  if (isSupervisor) {
+  if (showRoleTag) {
     const roleTag = document.createElement('span');
     roleTag.className = 'bg-white/20 px-1.5 rounded text-[10px]';
-    roleTag.textContent = SUPERVISOR_TYPE_META[getSupervisorType(item.user)].label;
+    roleTag.textContent = getMemberRoleShortLabel(item.user);
     pill.append(roleTag);
   }
 
@@ -174,8 +219,14 @@ function buildPopupElement(item: StaffPinData, nowMs: number): HTMLElement {
     ? 'text-[10px] font-bold text-teal-700'
     : isSupervisor
     ? 'text-[10px] font-bold text-violet-700'
+    : item.user.role === 'manager'
+    ? 'text-[10px] font-bold text-amber-700'
+    : item.user.role === 'follow_up'
+    ? 'text-[10px] font-bold text-sky-700'
     : 'text-[10px] font-bold text-blue-700';
-  roleLabel.textContent = isSupervisor ? getSupervisorLabel(item.user) : 'فني صيانة';
+  roleLabel.textContent = isSupervisor
+    ? getSupervisorLabel(item.user)
+    : getMemberRoleShortLabel(item.user);
 
   titleWrap.append(title, roleLabel);
 
@@ -241,12 +292,23 @@ function buildPopupElement(item: StaffPinData, nowMs: number): HTMLElement {
 export const TechnicianLocationsPage: React.FC<Props> = ({
   technicians,
   supervisors = [],
+  allUsers,
+  currentUser,
+  canManageLocationSettings = false,
+  onToggleUserLocationTracking,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [roleFilter, setRoleFilter] = useState<RoleFilterMode>('all');
   const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
   const [mapLayer, setMapLayer] = useState<MapLayerMode>('street');
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
+
+  // Settings modal state (include / exclude employees from location tracking)
+  const [showSettingsModal, setShowSettingsModal] = useState(false);
+  const [settingsSearch, setSettingsSearch] = useState('');
+  const [settingsFilter, setSettingsFilter] = useState<SettingsFilterMode>('all');
+  const [togglingUserId, setTogglingUserId] = useState<string | null>(null);
+  const [settingsError, setSettingsError] = useState<string | null>(null);
 
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
@@ -262,10 +324,79 @@ export const TechnicianLocationsPage: React.FC<Props> = ({
     return () => window.clearInterval(timer);
   }, []);
 
-  const trackedStaff = useMemo(
-    () => [...supervisors, ...technicians],
-    [supervisors, technicians]
+  const employeePool = useMemo(
+    () => (allUsers && allUsers.length > 0 ? allUsers : [...supervisors, ...technicians]),
+    [allUsers, supervisors, technicians]
   );
+
+  // Staff currently included in location tracking
+  const trackedStaff = useMemo(
+    () => employeePool.filter((u) => isUserLocationTracked(u)),
+    [employeePool]
+  );
+
+  const trackedTechniciansCount = useMemo(
+    () => trackedStaff.filter((u) => u.role === 'technician').length,
+    [trackedStaff]
+  );
+  const trackedSupervisorsCount = useMemo(
+    () => trackedStaff.filter((u) => u.role === 'supervisor').length,
+    [trackedStaff]
+  );
+  const trackedOtherCount = useMemo(
+    () =>
+      trackedStaff.filter((u) => u.role !== 'technician' && u.role !== 'supervisor').length,
+    [trackedStaff]
+  );
+
+  const excludedCount = useMemo(
+    () => employeePool.length - trackedStaff.length,
+    [employeePool.length, trackedStaff.length]
+  );
+
+  const filteredSettingsUsers = useMemo(() => {
+    const q = settingsSearch.trim().toLowerCase();
+    return [...employeePool]
+      .filter((u) => {
+        const included = isUserLocationTracked(u);
+        if (settingsFilter === 'included' && !included) return false;
+        if (settingsFilter === 'excluded' && included) return false;
+        if (!q) return true;
+        return (
+          u.fullName.toLowerCase().includes(q) ||
+          u.username.toLowerCase().includes(q) ||
+          (u.phone || '').toLowerCase().includes(q) ||
+          (u.specialty || '').toLowerCase().includes(q)
+        );
+      })
+      .sort((a, b) => {
+        const roleOrder: Record<User['role'], number> = {
+          technician: 0,
+          supervisor: 1,
+          follow_up: 2,
+          manager: 3,
+        };
+        if (roleOrder[a.role] !== roleOrder[b.role]) {
+          return roleOrder[a.role] - roleOrder[b.role];
+        }
+        return a.fullName.localeCompare(b.fullName, 'ar');
+      });
+  }, [employeePool, settingsSearch, settingsFilter]);
+
+  const handleToggleEmployee = async (member: User) => {
+    if (!onToggleUserLocationTracking || togglingUserId) return;
+    const nextEnabled = !isUserLocationTracked(member);
+    setSettingsError(null);
+    try {
+      setTogglingUserId(member.id);
+      await onToggleUserLocationTracking(member.id, nextEnabled);
+    } catch (err) {
+      console.error(err);
+      setSettingsError('تعذر حفظ التغيير في قاعدة البيانات، يرجى المحاولة مرة أخرى.');
+    } finally {
+      setTogglingUserId(null);
+    }
+  };
 
   // Only keep locations captured within the last 15 minutes; older pins stay hidden until refreshed
   const allPins: StaffPinData[] = useMemo(() => {
@@ -301,7 +432,11 @@ export const TechnicianLocationsPage: React.FC<Props> = ({
   const filteredStaff = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const list = trackedStaff.filter((member) => {
-      if (roleFilter !== 'all' && member.role !== roleFilter) return false;
+      if (roleFilter === 'other') {
+        if (member.role === 'technician' || member.role === 'supervisor') return false;
+      } else if (roleFilter !== 'all' && member.role !== roleFilter) {
+        return false;
+      }
       if (!q) return true;
       return (
         member.fullName.toLowerCase().includes(q) ||
@@ -323,7 +458,11 @@ export const TechnicianLocationsPage: React.FC<Props> = ({
   const visiblePins = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return allPins.filter((p) => {
-      if (roleFilter !== 'all' && p.user.role !== roleFilter) return false;
+      if (roleFilter === 'other') {
+        if (p.user.role === 'technician' || p.user.role === 'supervisor') return false;
+      } else if (roleFilter !== 'all' && p.user.role !== roleFilter) {
+        return false;
+      }
       if (!q) return true;
       return (
         p.user.fullName.toLowerCase().includes(q) ||
@@ -497,31 +636,48 @@ export const TechnicianLocationsPage: React.FC<Props> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-3 gap-2 text-xs">
-            <div className="px-3 py-2 rounded-xl bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/20">
-              <div className="text-[10px] text-emerald-700 dark:text-emerald-300 font-semibold">
-                مواقع نشطة الآن
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="grid grid-cols-3 gap-2 text-xs">
+              <div className="px-3 py-2 rounded-xl bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/20">
+                <div className="text-[10px] text-emerald-700 dark:text-emerald-300 font-semibold">
+                  مواقع نشطة الآن
+                </div>
+                <div className="text-base font-black text-emerald-900 dark:text-white tabular-nums">
+                  {allPins.length} / {trackedStaff.length}
+                </div>
               </div>
-              <div className="text-base font-black text-emerald-900 dark:text-white tabular-nums">
-                {allPins.length} / {trackedStaff.length}
+              <div className="px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+                <div className="text-[10px] text-slate-600 dark:text-slate-300 font-semibold">
+                  مخفي (دون موقع حديث)
+                </div>
+                <div className="text-base font-black text-slate-900 dark:text-white tabular-nums">
+                  {hiddenCount}
+                </div>
+              </div>
+              <div className="px-3 py-2 rounded-xl bg-violet-50 dark:bg-violet-500/10 border border-violet-200 dark:border-violet-500/20">
+                <div className="text-[10px] text-violet-700 dark:text-violet-300 font-semibold">
+                  المشرفون النشطون
+                </div>
+                <div className="text-base font-black text-violet-900 dark:text-white tabular-nums">
+                  {supervisorsWithLocationCount} / {trackedSupervisorsCount}
+                </div>
               </div>
             </div>
-            <div className="px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
-              <div className="text-[10px] text-slate-600 dark:text-slate-300 font-semibold">
-                مخفي (دون موقع حديث)
-              </div>
-              <div className="text-base font-black text-slate-900 dark:text-white tabular-nums">
-                {hiddenCount}
-              </div>
-            </div>
-            <div className="px-3 py-2 rounded-xl bg-violet-50 dark:bg-violet-500/10 border border-violet-200 dark:border-violet-500/20">
-              <div className="text-[10px] text-violet-700 dark:text-violet-300 font-semibold">
-                المشرفون النشطون
-              </div>
-              <div className="text-base font-black text-violet-900 dark:text-white tabular-nums">
-                {supervisorsWithLocationCount} / {supervisors.length}
-              </div>
-            </div>
+
+            {canManageLocationSettings && onToggleUserLocationTracking && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSettingsError(null);
+                  setShowSettingsModal(true);
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-slate-100 dark:hover:bg-white text-white dark:text-slate-900 text-xs font-bold shadow-sm transition-colors cursor-pointer shrink-0"
+                title="إعدادات شمول واستبعاد الموظفين من تتبع الموقع"
+              >
+                <Settings className="w-4 h-4" />
+                <span>إعدادات</span>
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -583,11 +739,11 @@ export const TechnicianLocationsPage: React.FC<Props> = ({
               <span>الفنيون والمشرفون ({trackedStaff.length})</span>
             </h2>
 
-            <div className="grid grid-cols-3 gap-1.5 text-[11px] font-bold">
+            <div className={`grid ${trackedOtherCount > 0 ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-3'} gap-1.5 text-[11px] font-bold`}>
               <button
                 type="button"
                 onClick={() => setRoleFilter('all')}
-                className={`py-1.5 px-2 rounded-lg border transition-colors cursor-pointer ${
+                className={`py-1.5 px-2 rounded-lg border transition-colors cursor-pointer tabular-nums ${
                   roleFilter === 'all'
                     ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 border-slate-900 dark:border-white'
                     : 'bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-800'
@@ -598,25 +754,38 @@ export const TechnicianLocationsPage: React.FC<Props> = ({
               <button
                 type="button"
                 onClick={() => setRoleFilter('technician')}
-                className={`py-1.5 px-2 rounded-lg border transition-colors cursor-pointer ${
+                className={`py-1.5 px-2 rounded-lg border transition-colors cursor-pointer tabular-nums ${
                   roleFilter === 'technician'
                     ? 'bg-blue-600 text-white border-blue-600'
                     : 'bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-800'
                 }`}
               >
-                الفنيون ({technicians.length})
+                الفنيون ({trackedTechniciansCount})
               </button>
               <button
                 type="button"
                 onClick={() => setRoleFilter('supervisor')}
-                className={`py-1.5 px-2 rounded-lg border transition-colors cursor-pointer ${
+                className={`py-1.5 px-2 rounded-lg border transition-colors cursor-pointer tabular-nums ${
                   roleFilter === 'supervisor'
                     ? 'bg-violet-600 text-white border-violet-600'
                     : 'bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-800'
                 }`}
               >
-                المسؤولون ({supervisors.length})
+                المسؤولون ({trackedSupervisorsCount})
               </button>
+              {trackedOtherCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setRoleFilter('other')}
+                  className={`py-1.5 px-2 rounded-lg border transition-colors cursor-pointer tabular-nums ${
+                    roleFilter === 'other'
+                      ? 'bg-sky-600 text-white border-sky-600'
+                      : 'bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-800'
+                  }`}
+                >
+                  آخرون ({trackedOtherCount})
+                </button>
+              )}
             </div>
 
             <div className="relative">
@@ -663,7 +832,7 @@ export const TechnicianLocationsPage: React.FC<Props> = ({
                           <span className="font-bold text-xs sm:text-sm text-slate-900 dark:text-white truncate">
                             {member.fullName}
                           </span>
-                          {isSupervisor && (
+                          {isSupervisor ? (
                             <span
                               className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[10px] font-bold shrink-0 ${
                                 isAccountsSup
@@ -678,7 +847,20 @@ export const TechnicianLocationsPage: React.FC<Props> = ({
                               )}
                               <span>{SUPERVISOR_TYPE_META[supType!].label}</span>
                             </span>
-                          )}
+                          ) : member.role !== 'technician' ? (
+                            <span
+                              className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[10px] font-bold shrink-0 ${
+                                ACCOUNT_ROLE_META[member.role].badgeClass
+                              }`}
+                            >
+                              {member.role === 'manager' ? (
+                                <Shield className="w-3 h-3" />
+                              ) : (
+                                <ClipboardCheck className="w-3 h-3" />
+                              )}
+                              <span>{getMemberRoleShortLabel(member)}</span>
+                            </span>
+                          ) : null}
                         </div>
                         {member.phone && (
                           <div className="text-[11px] text-slate-500 dark:text-slate-400 font-mono" dir="ltr">
@@ -737,6 +919,214 @@ export const TechnicianLocationsPage: React.FC<Props> = ({
           </div>
         </div>
       </div>
+
+      {/* Location Tracking Inclusion Settings Modal */}
+      {showSettingsModal && canManageLocationSettings && onToggleUserLocationTracking && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4 bg-slate-900/50 dark:bg-slate-950/85 backdrop-blur-md">
+          <div
+            className="relative w-full max-w-[calc(100vw-1.25rem)] sm:max-w-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl sm:rounded-3xl shadow-2xl p-4 sm:p-6 text-slate-900 dark:text-slate-100 max-h-[90vh] flex flex-col animate-in fade-in zoom-in-95 duration-200"
+            dir="rtl"
+          >
+            {/* Modal Header */}
+            <div className="flex items-center justify-between gap-3 pb-3.5 border-b border-slate-200 dark:border-slate-800 shrink-0">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-10 h-10 rounded-2xl bg-emerald-50 dark:bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-500/25 flex items-center justify-center shrink-0">
+                  <Settings className="w-5 h-5" />
+                </div>
+                <div className="min-w-0">
+                  <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white truncate">
+                    إعدادات شمول الموظفين بالموقع
+                  </h2>
+                  <p className="text-[11px] sm:text-xs text-slate-600 dark:text-slate-400 truncate">
+                    اختر من يُشمَل بتتبع الموقع والظهور على الخريطة أو يُزال منه
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowSettingsModal(false)}
+                className="p-2 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer shrink-0"
+                title="إغلاق"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {settingsError && (
+              <div className="mt-3 p-3 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/25 text-xs font-semibold text-rose-700 dark:text-rose-300 shrink-0">
+                {settingsError}
+              </div>
+            )}
+
+            {/* Filters & Search */}
+            <div className="mt-4 space-y-2.5 shrink-0">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <button
+                  type="button"
+                  onClick={() => setSettingsFilter('all')}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer tabular-nums ${
+                    settingsFilter === 'all'
+                      ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 border-slate-900 dark:border-white'
+                      : 'bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-800'
+                  }`}
+                >
+                  الكل ({employeePool.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSettingsFilter('included')}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer tabular-nums ${
+                    settingsFilter === 'included'
+                      ? 'bg-emerald-600 text-white border-emerald-600'
+                      : 'bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-500/25'
+                  }`}
+                >
+                  مشمول بالموقع ({trackedStaff.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSettingsFilter('excluded')}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer tabular-nums ${
+                    settingsFilter === 'excluded'
+                      ? 'bg-rose-600 text-white border-rose-600'
+                      : 'bg-rose-50 dark:bg-rose-500/10 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-500/25'
+                  }`}
+                >
+                  مُزال من الموقع ({excludedCount})
+                </button>
+              </div>
+
+              <div className="relative">
+                <Search className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={settingsSearch}
+                  onChange={(e) => setSettingsSearch(e.target.value)}
+                  placeholder="بحث باسم الموظف، اسم المستخدم أو الهاتف..."
+                  className="w-full pr-9 pl-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-xs sm:text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-500"
+                />
+              </div>
+            </div>
+
+            {/* Employees List */}
+            <div className="mt-4 space-y-2 overflow-y-auto flex-1 pr-0.5">
+              {filteredSettingsUsers.length === 0 ? (
+                <div className="p-8 text-center text-xs text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-slate-950/60 rounded-2xl border border-slate-200 dark:border-slate-800">
+                  لا توجد حسابات مطابقة للتصفية الحالية.
+                </div>
+              ) : (
+                filteredSettingsUsers.map((member) => {
+                  const included = isUserLocationTracked(member);
+                  const isSaving = togglingUserId === member.id;
+                  const roleMeta = ACCOUNT_ROLE_META[member.role];
+                  const isSup = member.role === 'supervisor';
+                  const supType = isSup ? getSupervisorType(member) : null;
+                  const badgeClass = isSup
+                    ? SUPERVISOR_TYPE_META[supType!].badgeClass
+                    : roleMeta.badgeClass;
+
+                  return (
+                    <div
+                      key={member.id}
+                      className={`p-3 rounded-xl border transition-all flex items-center justify-between gap-3 ${
+                        included
+                          ? 'bg-emerald-50/60 dark:bg-emerald-500/10 border-emerald-200 dark:border-emerald-500/25'
+                          : 'bg-slate-50 dark:bg-slate-950/70 border-slate-200 dark:border-slate-800'
+                      }`}
+                    >
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-bold text-xs sm:text-sm text-slate-900 dark:text-white truncate">
+                            {member.fullName}
+                          </span>
+                          <span
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-bold shrink-0 ${badgeClass}`}
+                          >
+                            {isSup ? (
+                              supType === 'accounts' ? (
+                                <Wallet className="w-3 h-3" />
+                              ) : (
+                                <ShieldCheck className="w-3 h-3" />
+                              )
+                            ) : member.role === 'manager' ? (
+                              <Shield className="w-3 h-3" />
+                            ) : member.role === 'follow_up' ? (
+                              <ClipboardCheck className="w-3 h-3" />
+                            ) : (
+                              <Wrench className="w-3 h-3" />
+                            )}
+                            <span>{getMemberRoleShortLabel(member)}</span>
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-2 flex-wrap">
+                          <span className="font-mono" dir="ltr">
+                            @{member.username}
+                          </span>
+                          {member.phone && member.phone !== '—' && (
+                            <span className="font-mono" dir="ltr">
+                              · {member.phone}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={isSaving}
+                        onClick={() => void handleToggleEmployee(member)}
+                        className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border transition-all shrink-0 cursor-pointer disabled:opacity-60 ${
+                          included
+                            ? 'bg-emerald-600 hover:bg-rose-600 text-white border-emerald-600 hover:border-rose-600'
+                            : 'bg-white dark:bg-slate-900 hover:bg-emerald-600 text-slate-700 dark:text-slate-200 hover:text-white border-slate-300 dark:border-slate-700 hover:border-emerald-600'
+                        }`}
+                        title={
+                          included
+                            ? 'اضغط لإزالة هذا الموظف من تتبع الموقع'
+                            : 'اضغط لشمول هذا الموظف بتتبع الموقع'
+                        }
+                      >
+                        {isSaving ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : included ? (
+                          <Check className="w-3.5 h-3.5" />
+                        ) : (
+                          <MapPinOff className="w-3.5 h-3.5" />
+                        )}
+                        <span>{included ? 'مشمول' : 'مُزال'}</span>
+                      </button>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            {/* Footer */}
+            <div className="mt-4 pt-3 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 flex-wrap shrink-0">
+              {currentUser ? (
+                <ActionSignatureFooter
+                  items={[
+                    {
+                      label: 'التعديل بواسطة',
+                      name: currentUser.fullName,
+                      role: currentUser.role,
+                      tone: 'emerald',
+                    },
+                  ]}
+                />
+              ) : (
+                <span />
+              )}
+              <button
+                type="button"
+                onClick={() => setShowSettingsModal(false)}
+                className="px-5 py-2 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 text-xs font-bold rounded-xl border border-slate-200 dark:border-slate-700 transition-colors cursor-pointer"
+              >
+                تم
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

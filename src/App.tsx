@@ -85,6 +85,7 @@ import {
   MaterialDebtReturnInput,
   SettleDebtResult,
   updateUserLastLocationInFirebase,
+  updateUserLocationTrackingInFirebase,
   backfillTaskDispatchSourcesInFirebase,
   subscribeToMaterialRequests,
   createMaterialRequestInFirebase,
@@ -135,6 +136,7 @@ import {
   getEffectivePermissions,
   canAccessPage,
   getFirstAllowedPage,
+  isUserLocationTracked,
 } from './utils/permissions';
 import {
   evaluateAllTechnicians,
@@ -240,14 +242,14 @@ export default function App() {
     setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
   };
 
-  const isTrackedFieldRole = (role?: User['role']) =>
-    role === 'technician' || role === 'supervisor';
+  const isTrackedUser = (user?: Pick<User, 'role' | 'locationTrackingEnabled'> | null) =>
+    isUserLocationTracked(user);
 
   const recordTechnicianPresenceLocation = async (
     user: User,
     eventType: 'login' | 'periodic' | 'live' = 'live'
   ) => {
-    if (!isTrackedFieldRole(user.role)) return;
+    if (!isTrackedUser(user)) return;
     if (presenceSyncInFlightRef.current) return;
     presenceSyncInFlightRef.current = true;
 
@@ -272,7 +274,7 @@ export default function App() {
 
   const handleLocationVerified = (point: GeoPointRecord) => {
     const active = currentUserRef.current;
-    if (!active || !isTrackedFieldRole(active.role)) return;
+    if (!active || !isTrackedUser(active)) return;
     const now = Date.now();
     if (now - lastPassiveLocSyncRef.current < 60000) return;
     lastPassiveLocSyncRef.current = now;
@@ -307,7 +309,7 @@ export default function App() {
     forceFresh = true
   ): Promise<GeoPointRecord | null> => {
     const active = currentUserRef.current || currentUser;
-    if (active?.role === 'manager') {
+    if (!active || !isTrackedUser(active)) {
       return null;
     }
     return await captureCurrentGeolocation(meta, forceFresh);
@@ -938,11 +940,11 @@ export default function App() {
     }
   }, [currentUser, currentPage]);
 
-  // Capture technician & maintenance supervisor location automatically on every app entry/login, foreground return, and every 10 minutes
+  // Capture tracked employee locations automatically on entry/login, foreground return, and every 10 minutes
   useEffect(() => {
     const userId = currentUser?.id;
-    const role = currentUser?.role;
-    if (!userId || !isTrackedFieldRole(role)) {
+    const isTracked = isTrackedUser(currentUser);
+    if (!userId || !isTracked) {
       return;
     }
 
@@ -957,14 +959,14 @@ export default function App() {
 
     const periodicTimer = window.setInterval(() => {
       const latestUser = currentUserRef.current;
-      if (!latestUser || !isTrackedFieldRole(latestUser.role)) return;
+      if (!latestUser || !isTrackedUser(latestUser)) return;
       void recordTechnicianPresenceLocation(latestUser, 'periodic');
     }, TEN_MINUTES_MS);
 
     const handleReturnToApp = () => {
       if (document.visibilityState !== 'visible') return;
       const latestUser = currentUserRef.current;
-      if (!latestUser || !isTrackedFieldRole(latestUser.role)) return;
+      if (!latestUser || !isTrackedUser(latestUser)) return;
       if (Date.now() - lastTechPresenceAtRef.current >= REOPEN_DEBOUNCE_MS) {
         void recordTechnicianPresenceLocation(latestUser, 'login');
       }
@@ -978,7 +980,7 @@ export default function App() {
       document.removeEventListener('visibilitychange', handleReturnToApp);
       window.removeEventListener('focus', handleReturnToApp);
     };
-  }, [currentUser?.id, currentUser?.role]);
+  }, [currentUser?.id, currentUser?.role, currentUser?.locationTrackingEnabled]);
 
   const handleLogin = (user: User) => {
     loggedSessionUserIdRef.current = null;
@@ -990,7 +992,7 @@ export default function App() {
     if (firstPage) {
       setCurrentPage(firstPage);
     }
-    if (isTrackedFieldRole(user.role)) {
+    if (isTrackedUser(user)) {
       loggedSessionUserIdRef.current = user.id;
       void recordTechnicianPresenceLocation(user, 'login');
     }
@@ -1061,7 +1063,7 @@ export default function App() {
       dispatchLocation: dispatchPoint,
     });
 
-    if (currentUser.role === 'supervisor' && dispatchPoint) {
+    if (isTrackedUser(currentUser) && dispatchPoint) {
       await updateUserLastLocationInFirebase(currentUser.id, dispatchPoint);
       lastTechPresenceAtRef.current = Date.now();
       lastPassiveLocSyncRef.current = Date.now();
@@ -1117,7 +1119,7 @@ export default function App() {
       dispatchLocation: dispatchPoint,
     });
 
-    if (currentUser?.role === 'supervisor' && dispatchPoint) {
+    if (currentUser && isTrackedUser(currentUser) && dispatchPoint) {
       await updateUserLastLocationInFirebase(currentUser.id, dispatchPoint);
       lastTechPresenceAtRef.current = Date.now();
       lastPassiveLocSyncRef.current = Date.now();
@@ -1173,7 +1175,7 @@ export default function App() {
         }
       );
 
-      if (isTrackedFieldRole(currentUser.role) && acceptPoint) {
+      if (isTrackedUser(currentUser) && acceptPoint) {
         await updateUserLastLocationInFirebase(currentUser.id, acceptPoint);
         lastTechPresenceAtRef.current = Date.now();
         lastPassiveLocSyncRef.current = Date.now();
@@ -1233,7 +1235,7 @@ export default function App() {
 
     await completeTaskInFirebase(task, notes, completePoint, speedTest);
 
-    if (isTrackedFieldRole(currentUser?.role) && completePoint && currentUser) {
+    if (isTrackedUser(currentUser) && completePoint && currentUser) {
       await updateUserLastLocationInFirebase(currentUser.id, completePoint);
       lastTechPresenceAtRef.current = Date.now();
       lastPassiveLocSyncRef.current = Date.now();
@@ -1293,6 +1295,24 @@ export default function App() {
       saveUsersCache(next);
       return next;
     });
+    playSuccessSound();
+  };
+
+  const handleToggleUserLocationTracking = async (userId: string, enabled: boolean) => {
+    await updateUserLocationTrackingInFirebase(userId, enabled);
+    setUsers((prev) => {
+      const next = prev.map((u) =>
+        u.id === userId ? { ...u, locationTrackingEnabled: enabled } : u
+      );
+      saveUsersCache(next);
+      return next;
+    });
+    if (currentUserRef.current?.id === userId) {
+      const updated = { ...currentUserRef.current, locationTrackingEnabled: enabled };
+      setLoggedUser(updated);
+      setCurrentUser(updated);
+      currentUserRef.current = updated;
+    }
     playSuccessSound();
   };
 
@@ -1439,7 +1459,7 @@ export default function App() {
       dispatchLocation: dispatchPoint,
     });
 
-    if (currentUser?.role === 'supervisor' && dispatchPoint) {
+    if (currentUser && isTrackedUser(currentUser) && dispatchPoint) {
       await updateUserLastLocationInFirebase(currentUser.id, dispatchPoint);
       lastTechPresenceAtRef.current = Date.now();
       lastPassiveLocSyncRef.current = Date.now();
@@ -1487,7 +1507,7 @@ export default function App() {
       dispatchLocation: dispatchPoint,
     });
 
-    if (currentUser?.role === 'supervisor' && dispatchPoint) {
+    if (currentUser && isTrackedUser(currentUser) && dispatchPoint) {
       await updateUserLastLocationInFirebase(currentUser.id, dispatchPoint);
       lastTechPresenceAtRef.current = Date.now();
       lastPassiveLocSyncRef.current = Date.now();
@@ -1805,7 +1825,7 @@ export default function App() {
   if (!isLoaded) {
     return (
       <LocationRequiredGate
-        enabled={!!currentUser && isTrackedFieldRole(currentUser.role)}
+        enabled={!!currentUser && isTrackedUser(currentUser)}
         onLocationVerified={handleLocationVerified}
       >
         <OfflineAlertCard />
@@ -1897,7 +1917,7 @@ export default function App() {
 
   return (
     <LocationRequiredGate
-      enabled={isTrackedFieldRole(currentUser.role)}
+      enabled={isTrackedUser(currentUser)}
       onLocationVerified={handleLocationVerified}
     >
       <div className="min-h-screen w-full max-w-full overflow-x-clip bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col font-sans selection:bg-blue-600 selection:text-white transition-colors duration-200" dir="rtl">
@@ -2228,6 +2248,10 @@ export default function App() {
               <TechnicianLocationsPage
                 technicians={technicians}
                 supervisors={supervisors}
+                allUsers={users}
+                currentUser={currentUser}
+                canManageLocationSettings={currentUser.role === 'manager'}
+                onToggleUserLocationTracking={handleToggleUserLocationTracking}
               />
             )}
 

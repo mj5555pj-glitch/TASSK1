@@ -33,6 +33,7 @@ export interface User {
   materialDebtBalance?: number; // Total unsettled IQD amount owed by technician for consumed materials
   permissions?: SupervisorPermissions; // Granular manager-controlled permissions for supervisor accounts
   lastLocation?: GeoPointRecord | null; // Most recent captured GPS coordinate
+  locationTrackingEnabled?: boolean; // Whether employee is included in GPS location tracking (defaults true for technician/supervisor)
 }
 
 // Allowed task types including Delivery (دلفري)

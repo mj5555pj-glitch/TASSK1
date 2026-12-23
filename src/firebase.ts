@@ -2707,6 +2707,19 @@ export async function updateUserLastLocationInFirebase(
 }
 
 /**
+ * Enable or disable GPS location tracking inclusion for an employee
+ */
+export async function updateUserLocationTrackingInFirebase(
+  userId: string,
+  enabled: boolean
+): Promise<void> {
+  if (!userId || userId === 'all' || userId === 'board') return;
+  await updateDoc(doc(db, USERS_COLLECTION, userId), {
+    locationTrackingEnabled: enabled,
+  });
+}
+
+/**
  * Record a GPS capture event in /technician_locations and update the relevant technician's lastLocation when applicable
  */
 export async function recordTechnicianLocationEventInFirebase(params: {
