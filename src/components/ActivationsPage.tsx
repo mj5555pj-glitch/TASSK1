@@ -71,7 +71,15 @@ interface Props {
     notes?: string;
     dateKey: string;
     markWhatsAppSent?: boolean;
-  }) => Promise<ActivationRecord>;
+  }) => Promise<{
+    record: ActivationRecord;
+    linkedTask?: {
+      id: string;
+      taskNumber: string;
+      taskType: string;
+      assignedToName: string;
+    };
+  }>;
   onUpdateActivation: (params: {
     existing: ActivationRecord;
     subscriberName: string;
@@ -141,6 +149,12 @@ export const ActivationsPage: React.FC<Props> = ({
     record: ActivationRecord;
     whatsappUrl: string;
     messageText: string;
+    linkedTask?: {
+      id: string;
+      taskNumber: string;
+      taskType: string;
+      assignedToName: string;
+    };
   } | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
@@ -337,7 +351,7 @@ export const ActivationsPage: React.FC<Props> = ({
     try {
       setSubmitting(true);
       const dateKey = getLocalDateKey(new Date());
-      const created = await onAddActivation({
+      const { record: created, linkedTask } = await onAddActivation({
         subscriberName: cleanName,
         bg: cleanBg,
         price: numericPrice,
@@ -375,6 +389,7 @@ export const ActivationsPage: React.FC<Props> = ({
         record: created,
         whatsappUrl,
         messageText,
+        linkedTask,
       });
 
       // Reset form fields cleanly (keep channel for rapid entry)
@@ -1230,6 +1245,12 @@ export const ActivationsPage: React.FC<Props> = ({
                 <X className="w-4 h-4" />
               </button>
             </div>
+
+            {lastActivated.linkedTask && (
+              <div className="px-3 py-2 rounded-lg bg-cyan-50 dark:bg-cyan-950/40 border border-cyan-300 dark:border-cyan-500/40 text-xs font-bold text-cyan-900 dark:text-cyan-200">
+                تم ربط تفعيل الدلفري بالمهمة الموجودة ({lastActivated.linkedTask.taskNumber} — {lastActivated.linkedTask.taskType}) التي تحمل نفس BG دون إنشاء مهمة جديدة.
+              </div>
+            )}
 
             <div className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-500/30 text-xs font-mono text-slate-800 dark:text-slate-200 whitespace-pre-line">
               {lastActivated.messageText}

@@ -64,6 +64,7 @@ import { getCollectionCategory } from './utils/collections';
 import {
   activationPriceToIqd,
   buildOutletCollectionTaskNotes,
+  findExistingTaskByBg,
 } from './utils/activations';
 import { normalizeCardOrderSettings } from './utils/cardOrder';
 import { SEVEN_DAYS_MS, isTaskOlderThanOneWeek, calculateDurationSeconds, formatDurationArabic } from './utils/time';
@@ -4010,6 +4011,16 @@ export function subscribeToActivations(
   );
 }
 
+export interface AddActivationResult {
+  record: ActivationRecord;
+  linkedTask?: {
+    id: string;
+    taskNumber: string;
+    taskType: string;
+    assignedToName: string;
+  };
+}
+
 export async function addActivationToFirebase(params: {
   subscriberName: string;
   bg: string;
@@ -4023,7 +4034,8 @@ export async function addActivationToFirebase(params: {
   createdById: string;
   createdByName: string;
   markWhatsAppSent?: boolean;
-}): Promise<ActivationRecord> {
+  existingTasks?: MaintenanceTask[];
+}): Promise<AddActivationResult> {
   const nowIso = new Date().toISOString();
   const id = `act_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 
@@ -4048,6 +4060,7 @@ export async function addActivationToFirebase(params: {
   const cleanReceipt = (params.receiptNumber || '').trim().slice(0, 60);
   if (cleanReceipt) record.receiptNumber = cleanReceipt;
 
+  let matchedTask: MaintenanceTask | null = null;
   if (params.channel === 'دلفري') {
     const techId = (params.deliveryTechnicianId || '').trim().slice(0, 128);
     const techName = (params.deliveryTechnicianName || '').trim().slice(0, 120);
@@ -4060,6 +4073,10 @@ export async function addActivationToFirebase(params: {
       record.outletCollectedAt = nowIso;
       record.outletCollectedBy = record.createdByName;
     }
+
+    if (Array.isArray(params.existingTasks) && params.existingTasks.length > 0) {
+      matchedTask = findExistingTaskByBg(params.existingTasks, record.bg, techId);
+    }
   }
 
   const cleanNotes = (params.notes || '').trim().slice(0, 500);
@@ -4070,8 +4087,68 @@ export async function addActivationToFirebase(params: {
   }
 
   try {
-    await setDoc(doc(db, ACTIVATIONS_COLLECTION, id), record);
-    return record;
+    const actRef = doc(db, ACTIVATIONS_COLLECTION, id);
+
+    if (matchedTask) {
+      const taskRef = doc(db, TASKS_COLLECTION, matchedTask.id);
+      const txResult = await runTransaction(db, async (transaction) => {
+        const taskSnap = await transaction.get(taskRef);
+        if (!taskSnap.exists()) {
+          transaction.set(actRef, record);
+          return null;
+        }
+        const taskData = { ...(taskSnap.data() as MaintenanceTask), id: taskSnap.id };
+        if (taskData.status === 'rejected') {
+          transaction.set(actRef, record);
+          return null;
+        }
+
+        const existingIds = Array.isArray(taskData.activationIds)
+          ? Array.from(new Set(taskData.activationIds.map((x) => String(x).trim()).filter(Boolean)))
+          : [];
+        if (!existingIds.includes(id)) {
+          existingIds.push(id);
+        }
+
+        const taskUpdates: Record<string, unknown> = {
+          activationIds: existingIds.slice(0, 450),
+        };
+
+        const existingAmount = Math.max(0, Math.round(Number(taskData.collectionAmount) || 0));
+        if (!taskData.collectionSettled && existingAmount <= 0) {
+          taskUpdates.collectionAmount = activationPriceToIqd(cleanPrice);
+          taskUpdates.collectionSettled = false;
+          taskUpdates.collectionSettledAt = null;
+          taskUpdates.collectionSettledBy = '';
+        }
+
+        const linkedRecord: ActivationRecord = {
+          ...record,
+          outletCollectionTaskId: taskData.id,
+        };
+
+        transaction.update(taskRef, taskUpdates);
+        transaction.set(actRef, linkedRecord);
+
+        return {
+          record: linkedRecord,
+          linkedTask: {
+            id: taskData.id,
+            taskNumber: taskData.taskNumber,
+            taskType: taskData.taskType,
+            assignedToName: taskData.assignedToName,
+          },
+        };
+      });
+
+      if (txResult) {
+        return txResult;
+      }
+      return { record };
+    }
+
+    await setDoc(actRef, record);
+    return { record };
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `${ACTIVATIONS_COLLECTION}/${id}`);
     throw error;

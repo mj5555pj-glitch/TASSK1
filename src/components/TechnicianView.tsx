@@ -307,16 +307,51 @@ export const TechnicianView: React.FC<Props> = ({
     }
   })();
 
+  const taskRequiresSpeedTest = (task: MaintenanceTask): boolean =>
+    task.taskType === 'صيانة' || task.taskType === 'ضعف';
+
+  const triggerMaterialReconciliationIfNeeded = (task: MaintenanceTask) => {
+    const taskPendingCustodyReqs = materialRequests.filter(
+      (r) =>
+        r.taskId === task.id &&
+        r.status === 'approved' &&
+        r.custodyStatus === 'in_custody'
+    );
+    if (
+      onReconcileTaskMaterials &&
+      (taskPendingCustodyReqs.length > 0 || availableStocks.length > 0)
+    ) {
+      setReconcilingTask(task);
+    }
+  };
+
   const handleStartComplete = (taskId: string) => {
     const target = tasks.find((t) => t.id === taskId) || null;
     if (!target) return;
-    setCompletingTaskId(null);
     setPausingTaskId(null);
     setSuspendingTaskId(null);
     setRejectingTaskId(null);
     setRejectError(null);
     setCompletionNotes('');
-    setSpeedTestTask(target);
+    if (taskRequiresSpeedTest(target)) {
+      setCompletingTaskId(null);
+      setSpeedTestTask(target);
+    } else {
+      setSpeedTestTask(null);
+      setCompletingTaskId(taskId);
+    }
+  };
+
+  const handleConfirmCompleteWithoutSpeedTest = async (task: MaintenanceTask) => {
+    setActionLoading(true);
+    try {
+      await onCompleteTask(task, completionNotes, null);
+      setCompletingTaskId(null);
+      setCompletionNotes('');
+      triggerMaterialReconciliationIfNeeded(task);
+    } finally {
+      setActionLoading(false);
+    }
   };
 
   const handleConfirmCompleteWithSpeedTest = async (
@@ -330,18 +365,7 @@ export const TechnicianView: React.FC<Props> = ({
       setSpeedTestTask(null);
       setCompletingTaskId(null);
       setCompletionNotes('');
-      const taskPendingCustodyReqs = materialRequests.filter(
-        (r) =>
-          r.taskId === task.id &&
-          r.status === 'approved' &&
-          r.custodyStatus === 'in_custody'
-      );
-      if (
-        onReconcileTaskMaterials &&
-        (taskPendingCustodyReqs.length > 0 || availableStocks.length > 0)
-      ) {
-        setReconcilingTask(task);
-      }
+      triggerMaterialReconciliationIfNeeded(task);
     } finally {
       setActionLoading(false);
     }
@@ -2357,29 +2381,62 @@ export const TechnicianView: React.FC<Props> = ({
                   {(isInProgress || isPaused || isSuspended) && (
                     <>
                       {completingTaskId === task.id ? (
-                        <div className="space-y-2 p-3 bg-sky-50 dark:bg-sky-950/30 border border-sky-200 dark:border-sky-500/40 rounded-xl text-xs">
-                          <p className="font-semibold text-sky-900 dark:text-sky-200">
-                            يجب إجراء فحص سرعة الإنترنت داخل التطبيق قبل إتمام المهمة.
-                          </p>
-                          <div className="flex items-center gap-2">
-                            <button
-                              type="button"
-                              disabled={actionLoading}
-                              onClick={() => handleStartComplete(task.id)}
-                              className="flex-1 py-2 bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold rounded-lg transition-colors flex items-center justify-center gap-1.5 disabled:opacity-50"
-                            >
-                              <Check className="w-3.5 h-3.5" />
-                              <span>فتح فحص السرعة وإتمام المهمة</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setCompletingTaskId(null)}
-                              className="px-3 py-2 bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 text-xs font-medium rounded-lg"
-                            >
-                              إلغاء
-                            </button>
+                        taskRequiresSpeedTest(task) ? (
+                          <div className="space-y-2 p-3 bg-sky-50 dark:bg-sky-950/30 border border-sky-200 dark:border-sky-500/40 rounded-xl text-xs">
+                            <p className="font-semibold text-sky-900 dark:text-sky-200">
+                              يجب إجراء فحص سرعة الإنترنت داخل التطبيق قبل إتمام المهمة.
+                            </p>
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                disabled={actionLoading}
+                                onClick={() => handleStartComplete(task.id)}
+                                className="flex-1 py-2 bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold rounded-lg transition-colors flex items-center justify-center gap-1.5 disabled:opacity-50"
+                              >
+                                <Check className="w-3.5 h-3.5" />
+                                <span>فتح فحص السرعة وإتمام المهمة</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setCompletingTaskId(null)}
+                                className="px-3 py-2 bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 text-xs font-medium rounded-lg"
+                              >
+                                إلغاء
+                              </button>
+                            </div>
                           </div>
-                        </div>
+                        ) : (
+                          <div className="space-y-2 p-3 bg-blue-50 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-500/40 rounded-xl text-xs">
+                            <label className="block text-xs font-semibold text-blue-900 dark:text-blue-200">
+                              ملاحظات الإنجاز (اختياري):
+                            </label>
+                            <textarea
+                              value={completionNotes}
+                              onChange={(e) => setCompletionNotes(e.target.value)}
+                              rows={2}
+                              placeholder="اكتب ملاحظة حول إنجاز المهمة إن وجدت..."
+                              className="w-full p-2 bg-white dark:bg-slate-900 border border-blue-200 dark:border-blue-500/30 rounded-lg text-xs text-slate-900 dark:text-slate-200 focus:outline-none focus:border-blue-500"
+                            />
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                disabled={actionLoading}
+                                onClick={() => handleConfirmCompleteWithoutSpeedTest(task)}
+                                className="flex-1 py-2 bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold rounded-lg transition-colors flex items-center justify-center gap-1.5 disabled:opacity-50"
+                              >
+                                <Check className="w-3.5 h-3.5" />
+                                <span>تأكيد إتمام المهمة وتوثيق الوقت</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setCompletingTaskId(null)}
+                                className="px-3 py-2 bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 text-xs font-medium rounded-lg"
+                              >
+                                إلغاء
+                              </button>
+                            </div>
+                          </div>
+                        )
                       ) : pausingTaskId === task.id ? (
                         <div className="space-y-2 p-3 bg-yellow-50 dark:bg-yellow-950/20 border border-yellow-300 dark:border-yellow-500/40 rounded-xl">
                           <label className="block text-xs font-semibold text-yellow-800 dark:text-yellow-300">

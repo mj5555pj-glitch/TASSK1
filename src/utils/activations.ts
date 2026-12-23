@@ -3,6 +3,7 @@ import {
   ACTIVATION_OUTLET_CHANNELS,
   ActivationChannel,
   ActivationRecord,
+  MaintenanceTask,
   OutletCollectionStatus,
 } from '../types';
 import {
@@ -379,4 +380,68 @@ export function exportActivationsToExcel(
 
   const finalName = fileName.endsWith('.xlsx') ? fileName : `${fileName}.xlsx`;
   XLSX.writeFile(wb, finalName);
+}
+
+const BG_BIDI_RE = /[\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g;
+
+function normalizeBgForMatch(value: string): string {
+  return value
+    .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 1632))
+    .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 1776))
+    .replace(BG_BIDI_RE, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+/**
+ * Finds an existing non-rejected task that contains the exact same BG token
+ * (in subscriberName or notes), avoiding partial substring false positives.
+ */
+export function findExistingTaskByBg(
+  tasks: MaintenanceTask[],
+  rawBg: string,
+  preferredTechId?: string
+): MaintenanceTask | null {
+  const normBg = normalizeBgForMatch(rawBg || '');
+  if (normBg.length < 2 || !Array.isArray(tasks) || tasks.length === 0) {
+    return null;
+  }
+
+  const escaped = normBg.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const tokenRe = new RegExp(
+    `(?:^|[\\s:;|,=،()\\[\\]{}/\\\\])${escaped}(?:$|[\\s:;|,=،()\\[\\]{}/\\\\])`,
+    'i'
+  );
+
+  const matches = tasks.filter((task) => {
+    if (!task || task.status === 'rejected') return false;
+    const haystack = normalizeBgForMatch(`${task.subscriberName || ''}\n${task.notes || ''}`);
+    return haystack.length > 0 && tokenRe.test(haystack);
+  });
+
+  if (matches.length === 0) return null;
+
+  const techId = (preferredTechId || '').trim();
+  matches.sort((a, b) => {
+    const aTech = techId && a.assignedToId === techId ? 1 : 0;
+    const bTech = techId && b.assignedToId === techId ? 1 : 0;
+    if (aTech !== bTech) return bTech - aTech;
+
+    const aUnsettled = a.collectionSettled ? 0 : 1;
+    const bUnsettled = b.collectionSettled ? 0 : 1;
+    if (aUnsettled !== bUnsettled) return bUnsettled - aUnsettled;
+
+    const aDelivery = a.taskType === 'دلفري' ? 1 : 0;
+    const bDelivery = b.taskType === 'دلفري' ? 1 : 0;
+    if (aDelivery !== bDelivery) return bDelivery - aDelivery;
+
+    const aActive = a.status !== 'completed' ? 1 : 0;
+    const bActive = b.status !== 'completed' ? 1 : 0;
+    if (aActive !== bActive) return bActive - aActive;
+
+    return String(b.createdAt || '').localeCompare(String(a.createdAt || ''));
+  });
+
+  return matches[0];
 }

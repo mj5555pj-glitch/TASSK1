@@ -2121,6 +2121,7 @@ export default function App() {
                     ...params,
                     createdById: currentUser.id,
                     createdByName: currentUser.fullName,
+                    existingTasks: tasks,
                   });
                 }}
                 onUpdateActivation={async (params) => {

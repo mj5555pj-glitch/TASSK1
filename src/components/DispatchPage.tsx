@@ -165,6 +165,9 @@ export const DispatchPage: React.FC<Props> = ({
       setNotes('');
       setCollectionAmount('');
       setPasteFeedback(null);
+      setSelectedTaskType('صيانة');
+      setDispatchTarget('all');
+      setAssignedTechId(technicians[0]?.id || '');
       setSuccessToast(
         isTaskBoard
           ? 'تم رفع المهمة إلى لوحة المهام الجاهزة بنجاح.'

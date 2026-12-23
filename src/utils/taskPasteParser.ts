@@ -31,13 +31,22 @@ function detectTaskTypeFromText(rawText: string): AllowedTaskType | null {
   const norm = normalizeArabicForMatch(rawText);
   const deliveryMatch = norm.match(/(?:دلفري|دليفري|ديليفري|دلفر|\bdelivery\b)/i);
   const installMatch = norm.match(/(?:تنصيب|\binstall(?:ation)?\b)/i);
+  const weaknessMatch = norm.match(/(?:ضعف\s+(?:في\s+|ب)?(?:ال)?خدمه|الضعف|ضعف)/i);
 
-  if (deliveryMatch && installMatch) {
-    return (deliveryMatch.index ?? 0) <= (installMatch.index ?? 0) ? 'دلفري' : 'تنصيب';
+  const candidates: Array<{ type: AllowedTaskType; index: number }> = [];
+  if (deliveryMatch && deliveryMatch.index !== undefined) {
+    candidates.push({ type: 'دلفري', index: deliveryMatch.index });
   }
-  if (deliveryMatch) return 'دلفري';
-  if (installMatch) return 'تنصيب';
-  return null;
+  if (installMatch && installMatch.index !== undefined) {
+    candidates.push({ type: 'تنصيب', index: installMatch.index });
+  }
+  if (weaknessMatch && weaknessMatch.index !== undefined) {
+    candidates.push({ type: 'ضعف', index: weaknessMatch.index });
+  }
+
+  if (candidates.length === 0) return null;
+  candidates.sort((a, b) => a.index - b.index);
+  return candidates[0].type;
 }
 
 function normalizePhoneDigits(rawPhone: string): string {
