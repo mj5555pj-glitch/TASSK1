@@ -3,6 +3,7 @@ import { User, AllowedTaskType, MaintenanceTask, TASK_TYPES } from '../types';
 import { formatIQD } from '../utils/warehouse';
 import { parsePastedTaskNotes } from '../utils/taskPasteParser';
 import { findPreviousTasksByBg } from '../utils/activations';
+import { getAccountRoleLabel } from '../utils/permissions';
 import { ActionSignatureFooter } from './ActionSignatureFooter';
 import {
   formatArabicDateTime,
@@ -737,6 +738,7 @@ export const DispatchPage: React.FC<Props> = ({
                 label: dispatchTarget === 'task_board' ? 'سيُرفع باسم' : 'سيُرسل باسم',
                 name: manager.fullName,
                 role: manager.role,
+                roleLabel: getAccountRoleLabel(manager.role, manager),
                 tone: 'blue',
               },
             ]}

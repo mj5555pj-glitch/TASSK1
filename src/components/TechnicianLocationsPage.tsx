@@ -29,6 +29,7 @@ import {
 } from 'lucide-react';
 import {
   ACCOUNT_ROLE_META,
+  getAccountRoleLabel,
   getSupervisorLabel,
   getSupervisorType,
   isUserLocationTracked,
@@ -1109,6 +1110,7 @@ export const TechnicianLocationsPage: React.FC<Props> = ({
                       label: 'التعديل بواسطة',
                       name: currentUser.fullName,
                       role: currentUser.role,
+                      roleLabel: getAccountRoleLabel(currentUser.role, currentUser),
                       tone: 'emerald',
                     },
                   ]}

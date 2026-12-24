@@ -3,7 +3,7 @@ import { MaintenanceTask, User, MaterialUsageRecord } from '../types';
 import { formatArabicDateTime, getRetentionCountdown } from '../utils/time';
 import { getTelUrl } from '../utils/whatsapp';
 import { formatIQD, formatQuantity } from '../utils/warehouse';
-import { getTaskDispatchSourceInfo } from '../utils/taskSource';
+import { getTaskDispatchSourceInfo, DispatchSourceCategory } from '../utils/taskSource';
 import { getEffectiveFollowUpStatus } from '../utils/followUp';
 import { WhatsAppPreviewModal } from './WhatsAppPreviewModal';
 import { TaskEditModal, TaskModalMode, TaskEditPayload } from './TaskEditModal';
@@ -34,6 +34,7 @@ import {
   Shield,
   ShieldCheck,
   BadgeCheck,
+  Calculator,
 } from 'lucide-react';
 
 type ArchiveStatusFilter =
@@ -90,7 +91,7 @@ export const ArchivePage: React.FC<Props> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<ArchiveStatusFilter>('all');
   const [selectedTechId, setSelectedTechId] = useState<string>('all');
-  const [senderFilter, setSenderFilter] = useState<'all' | 'supervisor' | 'manager'>('all');
+  const [senderFilter, setSenderFilter] = useState<'all' | DispatchSourceCategory>('all');
   const [selectedWhatsAppTask, setSelectedWhatsAppTask] = useState<MaintenanceTask | null>(null);
   const [editingTaskState, setEditingTaskState] = useState<{ task: MaintenanceTask; mode: TaskModalMode } | null>(null);
   const [settlingTaskId, setSettlingTaskId] = useState<string | null>(null);
@@ -144,11 +145,14 @@ export const ArchivePage: React.FC<Props> = ({
     return matchSearch && matchesTechnicianSelection(t);
   });
 
-  const supervisorSentCount = archiveMatchingSearchAndTech.filter(
-    (t) => getTaskDispatchSourceInfo(t, allUsers).senderRole === 'supervisor'
+  const maintenanceSupervisorSentCount = archiveMatchingSearchAndTech.filter(
+    (t) => getTaskDispatchSourceInfo(t, allUsers).senderCategory === 'maintenance_supervisor'
+  ).length;
+  const accountsSupervisorSentCount = archiveMatchingSearchAndTech.filter(
+    (t) => getTaskDispatchSourceInfo(t, allUsers).senderCategory === 'accounts_supervisor'
   ).length;
   const managerSentCount = archiveMatchingSearchAndTech.filter(
-    (t) => getTaskDispatchSourceInfo(t, allUsers).senderRole === 'manager'
+    (t) => getTaskDispatchSourceInfo(t, allUsers).senderCategory === 'manager'
   ).length;
 
   const filteredTasks = archiveMatchingSearchAndTech.filter((t) => {
@@ -156,7 +160,7 @@ export const ArchivePage: React.FC<Props> = ({
     const matchStatus = statusFilter === 'all' || taskStatus === statusFilter;
     const dispatchInfo = getTaskDispatchSourceInfo(t, allUsers);
     const matchSender =
-      senderFilter === 'all' || dispatchInfo.senderRole === senderFilter;
+      senderFilter === 'all' || dispatchInfo.senderCategory === senderFilter;
     return matchStatus && matchSender;
   });
 
@@ -562,10 +566,12 @@ export const ArchivePage: React.FC<Props> = ({
           <button
             type="button"
             onClick={() =>
-              setSenderFilter((prev) => (prev === 'supervisor' ? 'all' : 'supervisor'))
+              setSenderFilter((prev) =>
+                prev === 'maintenance_supervisor' ? 'all' : 'maintenance_supervisor'
+              )
             }
             className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all border flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
-              senderFilter === 'supervisor'
+              senderFilter === 'maintenance_supervisor'
                 ? 'bg-violet-600 text-white border-violet-500 shadow-sm'
                 : 'bg-slate-50 dark:bg-slate-950 text-violet-700 dark:text-violet-300 border-violet-200 dark:border-violet-500/25 hover:border-violet-400/70'
             }`}
@@ -573,7 +579,27 @@ export const ArchivePage: React.FC<Props> = ({
             <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
             <span>مسؤول الصيانات</span>
             <span className="px-1.5 py-0.5 rounded-md text-[10px] bg-violet-500/15 tabular-nums">
-              {supervisorSentCount}
+              {maintenanceSupervisorSentCount}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              setSenderFilter((prev) =>
+                prev === 'accounts_supervisor' ? 'all' : 'accounts_supervisor'
+              )
+            }
+            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all border flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
+              senderFilter === 'accounts_supervisor'
+                ? 'bg-teal-600 text-white border-teal-500 shadow-sm'
+                : 'bg-slate-50 dark:bg-slate-950 text-teal-700 dark:text-teal-300 border-teal-200 dark:border-teal-500/25 hover:border-teal-400/70'
+            }`}
+          >
+            <Calculator className="w-3.5 h-3.5 shrink-0" />
+            <span>مسؤول الحسابات</span>
+            <span className="px-1.5 py-0.5 rounded-md text-[10px] bg-teal-500/15 tabular-nums">
+              {accountsSupervisorSentCount}
             </span>
           </button>
 
@@ -719,7 +745,9 @@ export const ArchivePage: React.FC<Props> = ({
                       <span
                         className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-bold border ${dispatchInfo.badgeClass}`}
                       >
-                        {dispatchInfo.senderRole === 'supervisor' ? (
+                        {dispatchInfo.senderCategory === 'accounts_supervisor' ? (
+                          <Calculator className="w-3 h-3 shrink-0" />
+                        ) : dispatchInfo.senderCategory === 'maintenance_supervisor' ? (
                           <ShieldCheck className="w-3 h-3 shrink-0" />
                         ) : (
                           <Shield className="w-3 h-3 shrink-0" />
@@ -908,7 +936,7 @@ export const ArchivePage: React.FC<Props> = ({
                   </div>
                 </div>
 
-                <ActionSignatureFooter items={buildTaskSignatureItems(task)} />
+                <ActionSignatureFooter items={buildTaskSignatureItems(task, allUsers)} />
 
                 {/* Retention Countdown & Actions */}
                 <div className="mt-3 pt-2.5 border-t border-slate-200 dark:border-slate-800/60 flex flex-wrap items-center justify-between gap-2">

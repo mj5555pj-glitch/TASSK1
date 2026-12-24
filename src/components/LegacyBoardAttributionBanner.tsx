@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { MaintenanceTask, User } from '../types';
 import { getLegacyUnattributedBoardTasks } from '../utils/taskSource';
+import { getSupervisorLabel } from '../utils/permissions';
 import { ShieldCheck, Sparkles } from 'lucide-react';
 
 interface Props {
@@ -48,7 +49,7 @@ export const LegacyBoardAttributionBanner: React.FC<Props> = ({
             توجد ({legacyTasks.length}) مهمة سابقة محوّلة من لوحة المهام قبل التحديث بدون اسم المرسِل
           </div>
           <p className="text-[11px] text-indigo-800/85 dark:text-indigo-300/85 leading-relaxed">
-            تظهر حالياً باسم المدير لأنها أُرسلت قبل حفظ هوية المرسِل. إذا كانت محوّلة من قِبل مسؤول الصيانات، اضغط الزر لتطبيق التعديل عليها وحفظه نهائياً.
+            تظهر حالياً باسم المدير لأنها أُرسلت قبل حفظ هوية المرسِل. إذا كانت محوّلة من قِبل مسؤول الصيانات أو مسؤول الحسابات، اختر الحساب واضغط الزر لحفظ التعديل نهائياً.
           </p>
         </div>
       </div>
@@ -62,7 +63,7 @@ export const LegacyBoardAttributionBanner: React.FC<Props> = ({
           >
             {supervisors.map((s) => (
               <option key={s.id} value={s.id}>
-                مسؤول الصيانات: {s.fullName}
+                {getSupervisorLabel(s)}: {s.fullName}
               </option>
             ))}
           </select>

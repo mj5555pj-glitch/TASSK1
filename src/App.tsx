@@ -1501,7 +1501,7 @@ export default function App() {
           dispatchedFromBoard: true,
           dispatchedById: supervisorUser.id,
           dispatchedBy: supervisorUser.fullName,
-          dispatchedByRole: 'supervisor',
+          dispatchedByRole: supervisorUser.role,
         },
       }))
     );
@@ -2176,6 +2176,7 @@ export default function App() {
               <TaskBoardPage
                 tasks={tasks}
                 technicians={technicians}
+                allUsers={users}
                 whatsappTemplate={whatsappTemplate}
                 onOpenWhatsAppTemplate={
                   effectivePerms.canEditWhatsAppTemplate
@@ -2221,6 +2222,7 @@ export default function App() {
                 currentUser={currentUser}
                 tasks={tasks}
                 technicians={technicians}
+                allUsers={users}
                 followUpWhatsAppTemplate={followUpWhatsAppTemplate}
                 onReviewTask={handleReviewTaskByFollowUp}
                 onMarkWhatsAppSent={handleMarkFollowUpWhatsAppSent}
@@ -2239,6 +2241,7 @@ export default function App() {
               <ActivationsPage
                 currentUser={currentUser}
                 technicians={technicians}
+                allUsers={users}
                 activations={activations}
                 outletSettlements={outletSettlements}
                 activationSettings={activationSettings}
@@ -2322,6 +2325,7 @@ export default function App() {
               <WarehousePage
                 manager={currentUser}
                 technicians={technicians}
+                allUsers={users}
                 tasks={tasks}
                 materials={materials}
                 technicianStocks={technicianStocks}
@@ -2355,6 +2359,7 @@ export default function App() {
                 <MaterialRequestsPanel
                   standalone
                   currentUser={currentUser}
+                  allUsers={users}
                   materialRequests={materialRequests}
                   materials={materials}
                   onSupervisorReview={handleSupervisorReviewMaterialRequest}

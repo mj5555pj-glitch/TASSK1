@@ -9,7 +9,7 @@ import {
 } from '../utils/time';
 import { getTelUrl } from '../utils/whatsapp';
 import { formatIQD, formatQuantity } from '../utils/warehouse';
-import { getTaskDispatchSourceInfo } from '../utils/taskSource';
+import { getTaskDispatchSourceInfo, DispatchSourceCategory } from '../utils/taskSource';
 import { getEffectiveFollowUpStatus } from '../utils/followUp';
 import { WhatsAppPreviewModal } from './WhatsAppPreviewModal';
 import { TaskEditModal, TaskModalMode, TaskEditPayload } from './TaskEditModal';
@@ -41,6 +41,7 @@ import {
   Shield,
   ShieldCheck,
   BadgeCheck,
+  Calculator,
 } from 'lucide-react';
 
 type MonitoringStatusFilter =
@@ -85,7 +86,7 @@ export const MonitoringPage: React.FC<Props> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [filterType, setFilterType] = useState<string>('all');
   const [selectedTechId, setSelectedTechId] = useState<string>('all');
-  const [senderFilter, setSenderFilter] = useState<'all' | 'supervisor' | 'manager'>('all');
+  const [senderFilter, setSenderFilter] = useState<'all' | DispatchSourceCategory>('all');
   const [statusFilter, setStatusFilter] = useState<MonitoringStatusFilter>('all');
   const [selectedWhatsAppTask, setSelectedWhatsAppTask] = useState<MaintenanceTask | null>(null);
   const [editingTaskState, setEditingTaskState] = useState<{ task: MaintenanceTask; mode: TaskModalMode } | null>(null);
@@ -157,7 +158,7 @@ export const MonitoringPage: React.FC<Props> = ({
       const matchType = filterType === 'all' || t.taskType === filterType;
       const matchTech = matchesTechnicianSelection(t);
       const matchSender =
-        ignoreSenderFilter || senderFilter === 'all' || dispatchInfo.senderRole === senderFilter;
+        ignoreSenderFilter || senderFilter === 'all' || dispatchInfo.senderCategory === senderFilter;
       return matchSearch && matchType && matchTech && matchSender;
     });
   };
@@ -199,11 +200,14 @@ export const MonitoringPage: React.FC<Props> = ({
         ],
     true
   );
-  const supervisorSentCount = senderCountPool.filter(
-    (t) => getTaskDispatchSourceInfo(t, allUsers).senderRole === 'supervisor'
+  const maintenanceSupervisorSentCount = senderCountPool.filter(
+    (t) => getTaskDispatchSourceInfo(t, allUsers).senderCategory === 'maintenance_supervisor'
+  ).length;
+  const accountsSupervisorSentCount = senderCountPool.filter(
+    (t) => getTaskDispatchSourceInfo(t, allUsers).senderCategory === 'accounts_supervisor'
   ).length;
   const managerSentCount = senderCountPool.filter(
-    (t) => getTaskDispatchSourceInfo(t, allUsers).senderRole === 'manager'
+    (t) => getTaskDispatchSourceInfo(t, allUsers).senderCategory === 'manager'
   ).length;
   const hasAnyActiveFilter =
     statusFilter !== 'all' ||
@@ -220,7 +224,9 @@ export const MonitoringPage: React.FC<Props> = ({
         <span
           className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-bold border ${info.badgeClass}`}
         >
-          {info.senderRole === 'supervisor' ? (
+          {info.senderCategory === 'accounts_supervisor' ? (
+            <Calculator className="w-3 h-3 shrink-0" />
+          ) : info.senderCategory === 'maintenance_supervisor' ? (
             <ShieldCheck className="w-3 h-3 shrink-0" />
           ) : (
             <Shield className="w-3 h-3 shrink-0" />
@@ -659,10 +665,12 @@ export const MonitoringPage: React.FC<Props> = ({
           <button
             type="button"
             onClick={() =>
-              setSenderFilter((prev) => (prev === 'supervisor' ? 'all' : 'supervisor'))
+              setSenderFilter((prev) =>
+                prev === 'maintenance_supervisor' ? 'all' : 'maintenance_supervisor'
+              )
             }
             className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all border flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
-              senderFilter === 'supervisor'
+              senderFilter === 'maintenance_supervisor'
                 ? 'bg-violet-600 text-white border-violet-500 shadow-sm'
                 : 'bg-slate-50 dark:bg-slate-950 text-violet-700 dark:text-violet-300 border-violet-200 dark:border-violet-500/30 hover:border-violet-400/70'
             }`}
@@ -671,12 +679,38 @@ export const MonitoringPage: React.FC<Props> = ({
             <span>مسؤول الصيانات</span>
             <span
               className={`px-1.5 py-0.5 rounded-md text-[10px] tabular-nums ${
-                senderFilter === 'supervisor'
+                senderFilter === 'maintenance_supervisor'
                   ? 'bg-violet-700 text-white'
                   : 'bg-violet-100 dark:bg-violet-500/15 text-violet-800 dark:text-violet-300'
               }`}
             >
-              {supervisorSentCount}
+              {maintenanceSupervisorSentCount}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              setSenderFilter((prev) =>
+                prev === 'accounts_supervisor' ? 'all' : 'accounts_supervisor'
+              )
+            }
+            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all border flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
+              senderFilter === 'accounts_supervisor'
+                ? 'bg-teal-600 text-white border-teal-500 shadow-sm'
+                : 'bg-slate-50 dark:bg-slate-950 text-teal-700 dark:text-teal-300 border-teal-200 dark:border-teal-500/30 hover:border-teal-400/70'
+            }`}
+          >
+            <Calculator className="w-3.5 h-3.5 shrink-0" />
+            <span>مسؤول الحسابات</span>
+            <span
+              className={`px-1.5 py-0.5 rounded-md text-[10px] tabular-nums ${
+                senderFilter === 'accounts_supervisor'
+                  ? 'bg-teal-700 text-white'
+                  : 'bg-teal-100 dark:bg-teal-500/15 text-teal-800 dark:text-teal-300'
+              }`}
+            >
+              {accountsSupervisorSentCount}
             </span>
           </button>
 
@@ -878,7 +912,7 @@ export const MonitoringPage: React.FC<Props> = ({
                     </div>
                   </div>
 
-                  <ActionSignatureFooter items={buildTaskSignatureItems(task)} compact />
+                  <ActionSignatureFooter items={buildTaskSignatureItems(task, allUsers)} compact />
 
                   {/* Actions */}
                   <div className="mt-2.5 pt-2.5 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
@@ -1033,7 +1067,7 @@ export const MonitoringPage: React.FC<Props> = ({
                   </div>
                 </div>
 
-                <ActionSignatureFooter items={buildTaskSignatureItems(task)} compact />
+                <ActionSignatureFooter items={buildTaskSignatureItems(task, allUsers)} compact />
 
                 <div className="mt-2.5 pt-2.5 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
                   <span className="text-[10px] text-slate-500 dark:text-slate-400">
@@ -1195,7 +1229,7 @@ export const MonitoringPage: React.FC<Props> = ({
                   </div>
                 </div>
 
-                <ActionSignatureFooter items={buildTaskSignatureItems(task)} compact />
+                <ActionSignatureFooter items={buildTaskSignatureItems(task, allUsers)} compact />
 
                 <div className="mt-2.5 pt-2.5 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
                   <span className="text-[10px] text-slate-500 dark:text-slate-400">
@@ -1351,7 +1385,7 @@ export const MonitoringPage: React.FC<Props> = ({
                     </div>
                   </div>
 
-                  <ActionSignatureFooter items={buildTaskSignatureItems(task)} compact />
+                  <ActionSignatureFooter items={buildTaskSignatureItems(task, allUsers)} compact />
 
                   <div className="mt-2.5 pt-2.5 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
                     <span className="text-[10px] text-slate-500 dark:text-slate-400">
@@ -1522,7 +1556,7 @@ export const MonitoringPage: React.FC<Props> = ({
                     </div>
                   </div>
 
-                  <ActionSignatureFooter items={buildTaskSignatureItems(task)} compact />
+                  <ActionSignatureFooter items={buildTaskSignatureItems(task, allUsers)} compact />
 
                   {/* Footer Action */}
                   <div className="mt-2.5 pt-2.5 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
@@ -1738,7 +1772,7 @@ export const MonitoringPage: React.FC<Props> = ({
                       </div>
                     </div>
 
-                    <ActionSignatureFooter items={buildTaskSignatureItems(task)} compact />
+                    <ActionSignatureFooter items={buildTaskSignatureItems(task, allUsers)} compact />
 
                     <div className="mt-2.5 pt-2.5 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
                       <span className="text-[10px] text-slate-500 dark:text-slate-400">

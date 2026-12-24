@@ -255,6 +255,24 @@ export function getSupervisorLabel(
   return SUPERVISOR_TYPE_META[getSupervisorType(user)].defaultSpecialty;
 }
 
+export function getAccountRoleLabel(
+  role?: UserRole | string,
+  user?: Pick<User, 'supervisorType' | 'specialty'> | null
+): string {
+  switch (role) {
+    case 'manager':
+      return 'المدير';
+    case 'supervisor':
+      return user ? getSupervisorLabel(user) : 'مشرف';
+    case 'follow_up':
+      return 'المتابعة';
+    case 'technician':
+      return 'فني';
+    default:
+      return '';
+  }
+}
+
 export function isUserLocationTracked(
   user: Pick<User, 'role' | 'locationTrackingEnabled'> | null | undefined
 ): boolean {

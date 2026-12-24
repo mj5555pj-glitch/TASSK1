@@ -280,7 +280,7 @@ export const TechnicianQuizPage: React.FC<Props> = ({
                 ابدأ اختبار صيانة الشبكات والإنترنت
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                بنك أسئلة يحتوي على {TECHNICIAN_QUIZ_QUESTIONS.length} سؤالاً عملياً (4 خيارات لكل سؤال: إجابة صحيحة و3 غير صحيحة) · تُرسل نقاطك تلقائياً لترتيب الأفضل لدى المدير ومسؤول الصيانات
+                بنك أسئلة يحتوي على {TECHNICIAN_QUIZ_QUESTIONS.length} سؤالاً عملياً (4 خيارات لكل سؤال: إجابة صحيحة و3 غير صحيحة) · تُرسل نقاطك تلقائياً لترتيب الأفضل لدى المدير والمسؤولين
               </p>
             </div>
           </div>
@@ -752,7 +752,7 @@ export const TechnicianQuizPage: React.FC<Props> = ({
         {!savingResult && lastSavedAttempt && (
           <div className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700 dark:text-emerald-400">
             <CheckCircle2 className="w-4 h-4" />
-            <span>تم حفظ نقاطك بنجاح وظهرت الآن في ترتيب المدير ومسؤول الصيانات</span>
+            <span>تم حفظ نقاطك بنجاح وظهرت الآن في ترتيب المدير والمسؤولين</span>
           </div>
         )}
         {saveError && (

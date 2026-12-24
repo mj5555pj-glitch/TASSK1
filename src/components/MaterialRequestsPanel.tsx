@@ -27,6 +27,7 @@ import {
 
 interface Props {
   currentUser: User;
+  allUsers?: User[];
   materialRequests: WarehouseMaterialRequest[];
   materials: MaterialItem[];
   onSupervisorReview?: (params: {
@@ -53,6 +54,7 @@ type FilterKey = 'actionable' | 'pending_supervisor' | 'pending_manager' | 'appr
 
 export const MaterialRequestsPanel: React.FC<Props> = ({
   currentUser,
+  allUsers = [],
   materialRequests,
   materials,
   onSupervisorReview,
@@ -802,19 +804,22 @@ export const MaterialRequestsPanel: React.FC<Props> = ({
 
                 <ActionSignatureFooter
                   compact
+                  allUsers={allUsers}
                   items={[
-                    { label: 'طلب بواسطة', name: req.technicianName, role: 'technician', tone: 'blue' },
+                    { label: 'طلب بواسطة', name: req.technicianName, userId: req.technicianId, role: 'technician', tone: 'blue' },
                     ...(req.supervisorReviewedBy
                       ? [{
-                          label: req.status === 'rejected_supervisor' ? 'رفض الصيانات' : 'موافقة الصيانات',
+                          label: req.status === 'rejected_supervisor' ? 'رفض المرحلة 1' : 'موافقة المرحلة 1',
                           name: req.supervisorReviewedBy,
+                          userId: req.supervisorReviewedById,
                           tone: req.status === 'rejected_supervisor' ? 'rose' as const : 'indigo' as const,
                         }]
                       : []),
                     ...(req.managerReviewedBy
                       ? [{
-                          label: req.status === 'rejected_manager' ? 'رفض الحسابات/المدير' : 'موافقة الحسابات/المدير',
+                          label: req.status === 'rejected_manager' ? 'رفض الاعتماد النهائي' : 'الاعتماد النهائي',
                           name: req.managerReviewedBy,
+                          userId: req.managerReviewedById,
                           tone: req.status === 'rejected_manager' ? 'rose' as const : 'emerald' as const,
                         }]
                       : []),

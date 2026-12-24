@@ -1,8 +1,17 @@
-import { MaintenanceTask, User, UserRole } from '../types';
+import { MaintenanceTask, SupervisorType, User, UserRole } from '../types';
+import { getSupervisorType } from './permissions';
+
+export type DispatchSourceCategory =
+  | 'manager'
+  | 'maintenance_supervisor'
+  | 'accounts_supervisor'
+  | 'follow_up';
 
 export interface DispatchSourceInfo {
   fromBoard: boolean;
   senderRole: UserRole;
+  senderCategory: DispatchSourceCategory;
+  supervisorType?: SupervisorType;
   senderName: string;
   label: string;
   badgeClass: string;
@@ -47,7 +56,7 @@ export function resolveLocationActorUser(
     const byName = allUsers.find(
       (u) =>
         u.fullName?.trim() === cleanName &&
-        (u.role === 'manager' || u.role === 'supervisor')
+        (u.role === 'manager' || u.role === 'supervisor' || u.role === 'follow_up')
     );
     if (byName) return byName;
   }
@@ -103,6 +112,21 @@ export function getTaskDispatchSourceInfo(
     locActorName ||
     'المدير';
 
+  const matchedByName = senderName
+    ? allUsers.find(
+        (u) =>
+          u.fullName?.trim() === senderName &&
+          (u.role === 'manager' || u.role === 'supervisor' || u.role === 'follow_up')
+      )
+    : undefined;
+
+  const matchedSenderUser =
+    dispatchedUserById ||
+    (!explicitSenderName && locationActorUser?.role === 'supervisor'
+      ? locationActorUser
+      : undefined) ||
+    matchedByName;
+
   let senderRole: UserRole | undefined =
     task.dispatchedByRole || dispatchedUserById?.role;
 
@@ -110,15 +134,8 @@ export function getTaskDispatchSourceInfo(
     senderRole = 'supervisor';
   }
 
-  if (!senderRole && senderName) {
-    const matchedByName = allUsers.find(
-      (u) =>
-        u.fullName?.trim() === senderName &&
-        (u.role === 'manager' || u.role === 'supervisor')
-    );
-    if (matchedByName) {
-      senderRole = matchedByName.role;
-    }
+  if (!senderRole && matchedByName) {
+    senderRole = matchedByName.role;
   }
 
   if (!senderRole && !fromBoard && task.createdByRole) {
@@ -128,9 +145,25 @@ export function getTaskDispatchSourceInfo(
   const resolvedRole: UserRole = senderRole || 'manager';
 
   if (resolvedRole === 'supervisor') {
+    const supType: SupervisorType = getSupervisorType(matchedSenderUser);
+    if (supType === 'accounts') {
+      return {
+        fromBoard,
+        senderRole: 'supervisor',
+        senderCategory: 'accounts_supervisor',
+        supervisorType: 'accounts',
+        senderName,
+        label: 'مسؤول الحسابات',
+        badgeClass:
+          'bg-teal-50 dark:bg-teal-500/15 text-teal-800 dark:text-teal-200 border-teal-200 dark:border-teal-500/30',
+      };
+    }
+
     return {
       fromBoard,
       senderRole: 'supervisor',
+      senderCategory: 'maintenance_supervisor',
+      supervisorType: 'maintenance',
       senderName,
       label: 'مسؤول الصيانات',
       badgeClass:
@@ -138,9 +171,22 @@ export function getTaskDispatchSourceInfo(
     };
   }
 
+  if (resolvedRole === 'follow_up') {
+    return {
+      fromBoard,
+      senderRole: 'follow_up',
+      senderCategory: 'follow_up',
+      senderName,
+      label: 'قسم المتابعة',
+      badgeClass:
+        'bg-cyan-50 dark:bg-cyan-500/15 text-cyan-800 dark:text-cyan-200 border-cyan-200 dark:border-cyan-500/30',
+    };
+  }
+
   return {
     fromBoard,
     senderRole: 'manager',
+    senderCategory: 'manager',
     senderName,
     label: 'المدير',
     badgeClass:

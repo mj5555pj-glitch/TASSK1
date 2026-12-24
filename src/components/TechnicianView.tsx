@@ -575,8 +575,8 @@ export const TechnicianView: React.FC<Props> = ({
       const count = params.items.length;
       setReqSuccessMsg(
         count > 1
-          ? `تم إرسال طلب (${count} أغراض) إلى مسؤول الصيانات للموافقة ثم تحويله للمدير.`
-          : `تم إرسال طلب "${params.items[0].materialName}" إلى مسؤول الصيانات للموافقة ثم تحويله للمدير.`
+          ? `تم إرسال طلب (${count} أغراض) إلى مسؤول الصيانات للموافقة ثم تحويله لمسؤول الحسابات (أو المدير).`
+          : `تم إرسال طلب "${params.items[0].materialName}" إلى مسؤول الصيانات للموافقة ثم تحويله لمسؤول الحسابات (أو المدير).`
       );
       window.setTimeout(() => setReqSuccessMsg(null), 5000);
     } finally {
@@ -1605,7 +1605,7 @@ export const TechnicianView: React.FC<Props> = ({
               لا توجد مهام عامة مرسلة للكل حالياً
             </h3>
             <p className="text-xs text-slate-600 dark:text-slate-400 max-w-sm mx-auto mt-1">
-              عندما يرسل المدير أو مسؤول الصيانات مهمة عامة للكل ستظهر هنا فوراً ويظهر عددها فوق أيقونة المهام العامة في الشريط العلوي.
+              عندما يرسل المدير أو مسؤول الصيانات أو مسؤول الحسابات مهمة عامة للكل ستظهر هنا فوراً ويظهر عددها فوق أيقونة المهام العامة في الشريط العلوي.
             </p>
           </div>
         ) : (

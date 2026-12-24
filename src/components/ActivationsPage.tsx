@@ -10,6 +10,7 @@ import {
 } from '../types';
 import { OutletCollectionsPanel } from './OutletCollectionsPanel';
 import { ActionSignatureFooter } from './ActionSignatureFooter';
+import { getAccountRoleLabel } from '../utils/permissions';
 import { parsePastedActivationNotes } from '../utils/activationParser';
 import {
   buildActivationWhatsAppMessage,
@@ -60,6 +61,7 @@ import {
 interface Props {
   currentUser: User;
   technicians: User[];
+  allUsers?: User[];
   activations: ActivationRecord[];
   outletSettlements: ActivationOutletSettlement[];
   activationSettings: ActivationSettings;
@@ -127,6 +129,7 @@ interface Props {
 export const ActivationsPage: React.FC<Props> = ({
   currentUser,
   technicians,
+  allUsers = [],
   activations,
   outletSettlements,
   activationSettings,
@@ -1130,8 +1133,9 @@ export const ActivationsPage: React.FC<Props> = ({
 
               <ActionSignatureFooter
                 compact
+                allUsers={allUsers}
                 items={[
-                  { label: 'التفعيل بواسطة', name: rec.createdByName, tone: 'blue' },
+                  { label: 'التفعيل بواسطة', name: rec.createdByName, userId: rec.createdById, tone: 'blue' },
                   ...(rec.outletCollectedBy && rec.outletCollectedBy !== rec.createdByName
                     ? [{ label: 'التحصيل', name: rec.outletCollectedBy, tone: 'violet' as const }]
                     : []),
@@ -1398,9 +1402,10 @@ export const ActivationsPage: React.FC<Props> = ({
 
             <ActionSignatureFooter
               compact
+              allUsers={allUsers}
               className="mt-1 pt-1.5 border-emerald-200/70 dark:border-emerald-500/20"
               items={[
-                { label: 'تم التفعيل بواسطة', name: lastActivated.record.createdByName, tone: 'emerald' },
+                { label: 'تم التفعيل بواسطة', name: lastActivated.record.createdByName, userId: lastActivated.record.createdById, tone: 'emerald' },
               ]}
             />
 
@@ -2124,6 +2129,7 @@ export const ActivationsPage: React.FC<Props> = ({
                     label: 'سيُصفَّر بواسطة',
                     name: currentUser.fullName,
                     role: currentUser.role,
+                    roleLabel: getAccountRoleLabel(currentUser.role, currentUser),
                     tone: 'emerald',
                   },
                 ]}
@@ -2208,8 +2214,9 @@ export const ActivationsPage: React.FC<Props> = ({
                     </div>
                     <ActionSignatureFooter
                       compact
+                      allUsers={allUsers}
                       items={[
-                        { label: 'بواسطة', name: item.resetByName, tone: 'emerald' },
+                        { label: 'بواسطة', name: item.resetByName, userId: item.resetById, tone: 'emerald' },
                       ]}
                     />
                   </div>

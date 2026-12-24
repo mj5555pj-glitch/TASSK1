@@ -38,6 +38,7 @@ interface Props {
   currentUser: User;
   tasks: MaintenanceTask[];
   technicians: User[];
+  allUsers?: User[];
   followUpWhatsAppTemplate: string;
   onReviewTask: (params: {
     taskId: string;
@@ -85,6 +86,7 @@ function getActionIcon(action: TaskStatus) {
 export const FollowUpPage: React.FC<Props> = ({
   tasks,
   technicians,
+  allUsers = [],
   followUpWhatsAppTemplate,
   onReviewTask,
   onMarkWhatsAppSent,
@@ -864,7 +866,7 @@ export const FollowUpPage: React.FC<Props> = ({
                   )}
                 </div>
 
-                <ActionSignatureFooter items={buildTaskSignatureItems(task)} compact />
+                <ActionSignatureFooter items={buildTaskSignatureItems(task, allUsers)} compact />
 
                 {/* Action Footer */}
                 <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center gap-2">

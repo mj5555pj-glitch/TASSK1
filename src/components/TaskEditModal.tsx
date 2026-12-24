@@ -7,6 +7,7 @@ import {
 } from '../types';
 import { formatIQD } from '../utils/warehouse';
 import { getTaskDispatchSourceInfo } from '../utils/taskSource';
+import { getAccountRoleLabel, getSupervisorType } from '../utils/permissions';
 import {
   X,
   Save,
@@ -97,6 +98,12 @@ export const TaskEditModal: React.FC<Props> = ({
       (u) =>
         u.role === initialSource.senderRole &&
         u.fullName.trim() === initialSource.senderName.trim()
+    ) ||
+    dispatchActors.find(
+      (u) =>
+        u.role === initialSource.senderRole &&
+        (!initialSource.supervisorType ||
+          getSupervisorType(u) === initialSource.supervisorType)
     ) ||
     dispatchActors.find((u) => u.role === initialSource.senderRole);
 
@@ -500,7 +507,7 @@ export const TaskEditModal: React.FC<Props> = ({
               >
                 {dispatchActors.map((actor) => (
                   <option key={actor.id} value={actor.id}>
-                    {actor.role === 'supervisor' ? 'مسؤول الصيانات' : 'المدير'}: {actor.fullName}
+                    {getAccountRoleLabel(actor.role, actor)}: {actor.fullName}
                   </option>
                 ))}
               </select>

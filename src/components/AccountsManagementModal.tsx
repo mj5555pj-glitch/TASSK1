@@ -20,6 +20,7 @@ import {
   SUPERVISOR_PERMISSION_ITEMS,
   SUPERVISOR_TYPE_META,
   SUPERVISOR_TYPE_ORDER,
+  getAccountRoleLabel,
   getEffectivePermissions,
   getSupervisorType,
 } from '../utils/permissions';
@@ -894,6 +895,7 @@ export const AccountsManagementModal: React.FC<Props> = ({
                     label: editingUser ? 'تعديل بواسطة' : 'إنشاء بواسطة',
                     name: currentUser.fullName,
                     role: currentUser.role,
+                    roleLabel: getAccountRoleLabel(currentUser.role, currentUser),
                     tone: 'indigo',
                   },
                 ]}
@@ -1277,6 +1279,8 @@ export const AccountsManagementModal: React.FC<Props> = ({
               {
                 label: 'الإدارة الحالية',
                 name: currentUser.fullName,
+                role: currentUser.role,
+                roleLabel: getAccountRoleLabel(currentUser.role, currentUser),
                 tone: 'slate',
               },
             ]}

@@ -33,6 +33,7 @@ import {
 interface Props {
   tasks: MaintenanceTask[];
   technicians: User[];
+  allUsers?: User[];
   whatsappTemplate?: string;
   onOpenWhatsAppTemplate?: () => void;
   onDispatchReadyTask: (
@@ -48,6 +49,7 @@ interface Props {
 export const TaskBoardPage: React.FC<Props> = ({
   tasks,
   technicians,
+  allUsers = [],
   whatsappTemplate,
   onOpenWhatsAppTemplate,
   onDispatchReadyTask,
@@ -562,6 +564,7 @@ export const TaskBoardPage: React.FC<Props> = ({
 
                       <ActionSignatureFooter
                         compact
+                        allUsers={allUsers}
                         items={[
                           { label: 'رُفعت بواسطة', name: task.createdBy, role: task.createdByRole, tone: 'indigo' },
                         ]}

@@ -55,6 +55,7 @@ import {
 interface Props {
   manager: User;
   technicians: User[];
+  allUsers?: User[];
   tasks?: MaintenanceTask[];
   materials: MaterialItem[];
   technicianStocks: TechnicianMaterialStock[];
@@ -162,6 +163,7 @@ const PRESET_UNITS = ['قطعة', 'متر', 'علبة', 'لفة', 'طقم'];
 export const WarehousePage: React.FC<Props> = ({
   manager,
   technicians,
+  allUsers = [],
   tasks = [],
   materials,
   technicianStocks,
@@ -1241,6 +1243,7 @@ export const WarehousePage: React.FC<Props> = ({
       {activeTab === 'requests' && (
         <MaterialRequestsPanel
           currentUser={manager}
+          allUsers={allUsers}
           materialRequests={materialRequests}
           materials={materials}
           onSupervisorReview={onSupervisorReviewMaterialRequest}
@@ -2967,6 +2970,7 @@ export const WarehousePage: React.FC<Props> = ({
                       </div>
                       <ActionSignatureFooter
                         compact
+                        allUsers={allUsers}
                         className="mt-1 pt-1 border-slate-200/60 dark:border-slate-800/60"
                         items={[{ label: 'التصفير بواسطة', name: rst.resetBy, tone: 'emerald' }]}
                       />
@@ -3025,6 +3029,7 @@ export const WarehousePage: React.FC<Props> = ({
                     )}
                     <ActionSignatureFooter
                       compact
+                      allUsers={allUsers}
                       className="mt-1 pt-1 border-slate-200/60 dark:border-slate-800/60"
                       items={[{ label: 'بواسطة', name: tr.performedBy, tone: 'indigo' }]}
                     />
