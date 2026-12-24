@@ -19,6 +19,7 @@ import {
 } from '../utils/collections';
 import { formatIQD, formatQuantity, calculateUsageReturnAmounts } from '../utils/warehouse';
 import { formatArabicDateTime } from '../utils/time';
+import { getSupervisorType } from '../utils/permissions';
 import {
   MaterialDebtReturnInput,
   SettleDebtResult,
@@ -198,11 +199,18 @@ export const WarehousePage: React.FC<Props> = ({
   const pendingReturnRequests = materialRequests.filter(
     (r) => r.status === 'approved' && r.custodyStatus === 'pending_return'
   );
-  const actionableRequestsCount = materialRequests.filter((r) =>
-    manager.role === 'supervisor'
-      ? r.status === 'pending_supervisor'
-      : r.status === 'pending_manager'
-  ).length;
+  const actionableRequestsCount = materialRequests.filter((r) => {
+    if (manager.role === 'supervisor' && getSupervisorType(manager) === 'maintenance') {
+      return r.status === 'pending_supervisor';
+    }
+    if (manager.role === 'supervisor' && getSupervisorType(manager) === 'accounts') {
+      return r.status === 'pending_manager';
+    }
+    if (manager.role === 'manager') {
+      return r.status === 'pending_supervisor' || r.status === 'pending_manager';
+    }
+    return false;
+  }).length;
 
   const handleConfirmPendingReturn = async (req: WarehouseMaterialRequest) => {
     if (!onConfirmReturnPendingRequest) return;

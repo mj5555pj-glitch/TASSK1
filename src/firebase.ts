@@ -52,6 +52,7 @@ import {
   ActivationRecord,
   ActivationChannel,
   ActivationSettings,
+  ActivationCollectedResetLog,
   ActivationOutletSettlement,
   ACTIVATION_OUTLET_CHANNELS,
   CardOrderSettings,
@@ -3161,6 +3162,7 @@ export async function approveMaterialRequestByManagerTransaction(params: {
   requestId: string;
   manager: { id: string; fullName: string };
   note?: string;
+  allowFromPendingSupervisor?: boolean;
 }): Promise<void> {
   const reqRef = doc(db, MATERIAL_REQUESTS_COLLECTION, params.requestId);
   const nowIso = new Date().toISOString();
@@ -3174,7 +3176,9 @@ export async function approveMaterialRequestByManagerTransaction(params: {
       }
 
       const reqData = reqSnap.data() as WarehouseMaterialRequest;
-      if (reqData.status !== 'pending_manager') {
+      const isDirectFromStage1 =
+        reqData.status === 'pending_supervisor' && !!params.allowFromPendingSupervisor;
+      if (reqData.status !== 'pending_manager' && !isDirectFromStage1) {
         throw new Error(
           reqData.status === 'pending_supervisor'
             ? 'هذا الطلب لا يزال بانتظار موافقة مسؤول الصيانات أولاً.'
@@ -3310,7 +3314,7 @@ export async function approveMaterialRequestByManagerTransaction(params: {
       });
 
       // Mark request approved and held in technician custody (free & paid stay in custody until task completion reconciliation)
-      transaction.update(reqRef, {
+      const updatePayload: Record<string, unknown> = {
         status: 'approved',
         custodyStatus: 'in_custody',
         managerReviewedById: params.manager.id.slice(0, 128),
@@ -3319,7 +3323,14 @@ export async function approveMaterialRequestByManagerTransaction(params: {
         managerNote: cleanNote,
         transferRecordId: firstTransferId,
         updatedAt: nowIso,
-      });
+      };
+      if (isDirectFromStage1) {
+        updatePayload.supervisorReviewedById = params.manager.id.slice(0, 128);
+        updatePayload.supervisorReviewedBy = params.manager.fullName.slice(0, 120);
+        updatePayload.supervisorReviewedAt = nowIso;
+        updatePayload.supervisorNote = reqData.supervisorNote || cleanNote;
+      }
+      transaction.update(reqRef, updatePayload);
     });
   } catch (error) {
     if (error instanceof Error && (
@@ -4073,11 +4084,32 @@ export function subscribeToActivationSettings(
             }
           });
         }
+        const cleanHistory: ActivationCollectedResetLog[] = Array.isArray(data.collectedResetHistory)
+          ? data.collectedResetHistory
+              .filter(
+                (item): item is ActivationCollectedResetLog =>
+                  Boolean(item && typeof item.id === 'string' && typeof item.resetAt === 'string')
+              )
+              .slice(-20)
+          : [];
         const normalized: ActivationSettings = {
           whatsappPhone: typeof data.whatsappPhone === 'string' ? data.whatsappPhone : '',
           whatsappTemplate:
             typeof data.whatsappTemplate === 'string' ? data.whatsappTemplate : undefined,
           ...(Object.keys(cleanPhones).length > 0 ? { outletPhones: cleanPhones } : {}),
+          ...(typeof data.collectedResetAt === 'string' && data.collectedResetAt
+            ? { collectedResetAt: data.collectedResetAt }
+            : {}),
+          ...(typeof data.collectedResetById === 'string' && data.collectedResetById
+            ? { collectedResetById: data.collectedResetById }
+            : {}),
+          ...(typeof data.collectedResetByName === 'string' && data.collectedResetByName
+            ? { collectedResetByName: data.collectedResetByName }
+            : {}),
+          ...(typeof data.collectedResetDateKey === 'string' && data.collectedResetDateKey
+            ? { collectedResetDateKey: data.collectedResetDateKey }
+            : {}),
+          ...(cleanHistory.length > 0 ? { collectedResetHistory: cleanHistory } : {}),
           updatedAt: data.updatedAt,
           updatedBy: data.updatedBy,
         };
@@ -4117,13 +4149,78 @@ export async function saveActivationSettingsToFirebase(
   };
 
   try {
-    localStorage.setItem(ACTIVATION_SETTINGS_LOCAL_KEY, JSON.stringify(payload));
+    const cachedRaw = localStorage.getItem(ACTIVATION_SETTINGS_LOCAL_KEY);
+    const cached = cachedRaw ? (JSON.parse(cachedRaw) as Partial<ActivationSettings>) : {};
+    localStorage.setItem(
+      ACTIVATION_SETTINGS_LOCAL_KEY,
+      JSON.stringify({ ...cached, ...payload })
+    );
   } catch {
     // Ignore
   }
 
   try {
     await setDoc(doc(db, SETTINGS_COLLECTION, ACTIVATION_SETTINGS_DOC_ID), payload, { merge: true });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `${SETTINGS_COLLECTION}/${ACTIVATION_SETTINGS_DOC_ID}`);
+    throw error;
+  }
+}
+
+export async function resetActivationCollectedTotalsInFirebase(params: {
+  dateKey: string;
+  resetById: string;
+  resetByName: string;
+  previousCollectedAmount: number;
+  previousCollectedCount: number;
+  shopAmount: number;
+  deliveryAmount: number;
+  settledOutletsAmount: number;
+  existingHistory?: ActivationCollectedResetLog[];
+}): Promise<ActivationCollectedResetLog> {
+  const nowIso = new Date().toISOString();
+  const entry: ActivationCollectedResetLog = {
+    id: `act_rst_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    dateKey: params.dateKey.trim().slice(0, 10),
+    resetAt: nowIso,
+    resetById: params.resetById.trim().slice(0, 128),
+    resetByName: params.resetByName.trim().slice(0, 120),
+    previousCollectedAmount: Math.max(0, Number(params.previousCollectedAmount) || 0),
+    previousCollectedCount: Math.max(0, Math.round(Number(params.previousCollectedCount) || 0)),
+    shopAmount: Math.max(0, Number(params.shopAmount) || 0),
+    deliveryAmount: Math.max(0, Number(params.deliveryAmount) || 0),
+    settledOutletsAmount: Math.max(0, Number(params.settledOutletsAmount) || 0),
+  };
+
+  const nextHistory = [
+    ...(Array.isArray(params.existingHistory) ? params.existingHistory : []),
+    entry,
+  ].slice(-20);
+
+  const patch: Partial<ActivationSettings> = {
+    collectedResetAt: nowIso,
+    collectedResetById: entry.resetById,
+    collectedResetByName: entry.resetByName,
+    collectedResetDateKey: entry.dateKey,
+    collectedResetHistory: nextHistory,
+    updatedAt: nowIso,
+    updatedBy: entry.resetByName,
+  };
+
+  try {
+    const cachedRaw = localStorage.getItem(ACTIVATION_SETTINGS_LOCAL_KEY);
+    const cached = cachedRaw ? (JSON.parse(cachedRaw) as Partial<ActivationSettings>) : {};
+    localStorage.setItem(
+      ACTIVATION_SETTINGS_LOCAL_KEY,
+      JSON.stringify({ ...cached, ...patch })
+    );
+  } catch {
+    // Ignore
+  }
+
+  try {
+    await setDoc(doc(db, SETTINGS_COLLECTION, ACTIVATION_SETTINGS_DOC_ID), patch, { merge: true });
+    return entry;
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `${SETTINGS_COLLECTION}/${ACTIVATION_SETTINGS_DOC_ID}`);
     throw error;

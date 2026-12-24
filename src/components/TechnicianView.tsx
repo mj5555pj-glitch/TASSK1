@@ -514,7 +514,7 @@ export const TechnicianView: React.FC<Props> = ({
         };
       case 'pending_manager':
         return {
-          label: 'وافق مسؤول الصيانات · بانتظار المدير',
+          label: 'وافق مسؤول الصيانات · بانتظار مسؤول الحسابات',
           badgeClass: 'bg-indigo-100 dark:bg-indigo-500/20 text-indigo-800 dark:text-indigo-300',
         };
       case 'approved':
@@ -547,7 +547,7 @@ export const TechnicianView: React.FC<Props> = ({
         };
       case 'rejected_manager':
         return {
-          label: 'مرفوض من المدير',
+          label: 'مرفوض من مسؤول الحسابات أو المدير',
           badgeClass: 'bg-rose-100 dark:bg-rose-500/20 text-rose-800 dark:text-rose-300',
         };
     }

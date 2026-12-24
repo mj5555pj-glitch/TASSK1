@@ -454,10 +454,28 @@ export type OutletCollectionStatus = 'pending_outlet' | 'with_technician' | 'set
 
 export const ACTIVATION_PRICE_PRESETS = [35, 45, 65, 100] as const;
 
+export interface ActivationCollectedResetLog {
+  id: string;
+  dateKey: string;
+  resetAt: string; // ISO string
+  resetById: string;
+  resetByName: string;
+  previousCollectedAmount: number;
+  previousCollectedCount: number;
+  shopAmount: number;
+  deliveryAmount: number;
+  settledOutletsAmount: number;
+}
+
 export interface ActivationSettings {
   whatsappPhone: string;
   whatsappTemplate?: string;
   outletPhones?: Record<string, string>;
+  collectedResetAt?: string;
+  collectedResetById?: string;
+  collectedResetByName?: string;
+  collectedResetDateKey?: string;
+  collectedResetHistory?: ActivationCollectedResetLog[];
   updatedAt?: string;
   updatedBy?: string;
 }

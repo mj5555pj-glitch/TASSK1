@@ -7,6 +7,7 @@ import {
 } from '../types';
 import { formatIQD, formatQuantity, getRequestItems } from '../utils/warehouse';
 import { formatArabicDateTime } from '../utils/time';
+import { getSupervisorType } from '../utils/permissions';
 import { ActionSignatureFooter } from './ActionSignatureFooter';
 import {
   PackagePlus,
@@ -60,8 +61,11 @@ export const MaterialRequestsPanel: React.FC<Props> = ({
   onConfirmReturnPendingRequest,
   standalone = false,
 }) => {
-  const isSupervisor = currentUser.role === 'supervisor';
   const isManager = currentUser.role === 'manager';
+  const isMaintenanceSupervisor =
+    currentUser.role === 'supervisor' && getSupervisorType(currentUser) === 'maintenance';
+  const isAccountsSupervisor =
+    currentUser.role === 'supervisor' && getSupervisorType(currentUser) === 'accounts';
 
   const [activeFilter, setActiveFilter] = useState<FilterKey>('actionable');
   const [searchQuery, setSearchQuery] = useState('');
@@ -77,7 +81,13 @@ export const MaterialRequestsPanel: React.FC<Props> = ({
     const rejected = materialRequests.filter(
       (r) => r.status === 'rejected_supervisor' || r.status === 'rejected_manager'
     ).length;
-    const actionable = isSupervisor ? pendingSupervisor : isManager ? pendingManager : 0;
+    const actionable = isMaintenanceSupervisor
+      ? pendingSupervisor
+      : isAccountsSupervisor
+        ? pendingManager
+        : isManager
+          ? pendingSupervisor + pendingManager
+          : 0;
     return {
       actionable,
       pendingSupervisor,
@@ -86,7 +96,7 @@ export const MaterialRequestsPanel: React.FC<Props> = ({
       rejected,
       all: materialRequests.length,
     };
-  }, [materialRequests, isSupervisor, isManager]);
+  }, [materialRequests, isMaintenanceSupervisor, isAccountsSupervisor, isManager]);
 
   const filteredRequests = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -94,11 +104,13 @@ export const MaterialRequestsPanel: React.FC<Props> = ({
       const matchesFilter = (() => {
         switch (activeFilter) {
           case 'actionable':
-            return isSupervisor
+            return isMaintenanceSupervisor
               ? req.status === 'pending_supervisor'
-              : isManager
+              : isAccountsSupervisor
                 ? req.status === 'pending_manager'
-                : true;
+                : isManager
+                  ? req.status === 'pending_supervisor' || req.status === 'pending_manager'
+                  : true;
           case 'pending_supervisor':
             return req.status === 'pending_supervisor';
           case 'pending_manager':
@@ -125,7 +137,7 @@ export const MaterialRequestsPanel: React.FC<Props> = ({
         (req.note || '').toLowerCase().includes(q)
       );
     });
-  }, [materialRequests, activeFilter, searchQuery, isSupervisor, isManager]);
+  }, [materialRequests, activeFilter, searchQuery, isMaintenanceSupervisor, isAccountsSupervisor, isManager]);
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -149,7 +161,7 @@ export const MaterialRequestsPanel: React.FC<Props> = ({
       });
       showToast(
         approve
-          ? `تمت الموافقة على طلب "${req.materialName}" وتحويله للمدير للموافقة النهائية.`
+          ? `تمت الموافقة على طلب "${req.materialName}" وتحويله لمسؤول الحسابات للموافقة النهائية.`
           : `تم رفض طلب "${req.materialName}" للفني ${req.technicianName}.`
       );
     } catch (err) {
@@ -178,7 +190,9 @@ export const MaterialRequestsPanel: React.FC<Props> = ({
           requestId: req.id,
           note: noteByRequestId[req.id] || '',
         });
-        showToast(`تم رفض طلب "${req.materialName}" من قبل المدير.`);
+        showToast(
+          `تم رفض طلب "${req.materialName}" من قبل ${isManager ? 'المدير' : 'مسؤول الحسابات'}.`
+        );
       }
       setNoteByRequestId((prev) => {
         const next = { ...prev };
@@ -186,7 +200,7 @@ export const MaterialRequestsPanel: React.FC<Props> = ({
         return next;
       });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'تعذر تنفيذ إجراء المدير على الطلب.');
+      setError(err instanceof Error ? err.message : 'تعذر تنفيذ الموافقة أو الرفض على الطلب.');
     } finally {
       setBusyId(null);
     }
@@ -205,7 +219,7 @@ export const MaterialRequestsPanel: React.FC<Props> = ({
         };
       case 'pending_manager':
         return {
-          label: 'وافق مسؤول الصيانات · بانتظار موافقة المدير',
+          label: 'وافق مسؤول الصيانات · بانتظار موافقة مسؤول الحسابات',
           className:
             'text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-500/15 border-indigo-200 dark:border-indigo-500/30',
         };
@@ -244,7 +258,7 @@ export const MaterialRequestsPanel: React.FC<Props> = ({
         };
       case 'rejected_manager':
         return {
-          label: 'مرفوض من المدير',
+          label: 'مرفوض من مسؤول الحسابات أو المدير',
           className:
             'text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-500/15 border-rose-200 dark:border-rose-500/30',
         };
@@ -264,7 +278,7 @@ export const MaterialRequestsPanel: React.FC<Props> = ({
                 طلبات المخزن من الفنيين
               </h1>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                مسار الاعتماد: طلب الفني ← موافقة مسؤول الصيانات ← موافقة المدير وتسجيل الغرض بذمة الفني
+                مسار الاعتماد: طلب الفني ← موافقة مسؤول الصيانات ← موافقة مسؤول الحسابات (أو المدير بدل أي منهما)
               </p>
             </div>
           </div>
@@ -272,7 +286,7 @@ export const MaterialRequestsPanel: React.FC<Props> = ({
           <div className="flex items-center gap-3 text-xs font-bold text-slate-600 dark:text-slate-300 tabular-nums">
             <span>بانتظار مسؤول الصيانات: {counts.pendingSupervisor}</span>
             <span aria-hidden="true">·</span>
-            <span>بانتظار المدير: {counts.pendingManager}</span>
+            <span>بانتظار مسؤول الحسابات: {counts.pendingManager}</span>
             <span aria-hidden="true">·</span>
             <span className="text-emerald-700 dark:text-emerald-400">معتمد: {counts.approved}</span>
           </div>
@@ -314,10 +328,10 @@ export const MaterialRequestsPanel: React.FC<Props> = ({
                 : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
             }`}
           >
-            {isSupervisor ? 'بانتظار موافقتي' : 'بانتظار موافقتي (المدير)'} ({counts.actionable})
+            {isManager ? 'بانتظار المراجعة أو الموافقة' : 'بانتظار موافقتي'} ({counts.actionable})
           </button>
 
-          {isManager && (
+          {(isManager || isAccountsSupervisor) && (
             <button
               type="button"
               onClick={() => setActiveFilter('pending_supervisor')}
@@ -331,7 +345,7 @@ export const MaterialRequestsPanel: React.FC<Props> = ({
             </button>
           )}
 
-          {isSupervisor && (
+          {(isManager || isMaintenanceSupervisor) && (
             <button
               type="button"
               onClick={() => setActiveFilter('pending_manager')}
@@ -341,7 +355,7 @@ export const MaterialRequestsPanel: React.FC<Props> = ({
                   : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
               }`}
             >
-              محوّلة للمدير ({counts.pendingManager})
+              بانتظار مسؤول الحسابات ({counts.pendingManager})
             </button>
           )}
 
@@ -404,7 +418,7 @@ export const MaterialRequestsPanel: React.FC<Props> = ({
             لا توجد طلبات مخزن في هذا القسم حالياً
           </h3>
           <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
-            عندما يقدّم أي فني طلب غرض من المخزن من داخل مهمته مع سعر الصرف، سيظهر هنا لمسؤول الصيانات أولاً ثم للمدير للموافقة النهائية.
+            عندما يقدّم أي فني طلب غرض من المخزن من داخل مهمته مع سعر الصرف، سيظهر هنا لمسؤول الصيانات أولاً ثم لمسؤول الحسابات للموافقة النهائية، ويمكن للمدير الموافقة بدل أي منهما.
           </p>
         </div>
       ) : (
@@ -433,8 +447,16 @@ export const MaterialRequestsPanel: React.FC<Props> = ({
               }
             });
             const stockInsufficient = shortageNames.length > 0;
-            const canSupervisorAct = isSupervisor && req.status === 'pending_supervisor' && !!onSupervisorReview;
-            const canManagerAct = isManager && req.status === 'pending_manager' && !!onManagerApprove;
+            const canSupervisorAct =
+              (isMaintenanceSupervisor || isManager) &&
+              req.status === 'pending_supervisor' &&
+              !!onSupervisorReview;
+            const canManagerDirectApproveFromStage1 =
+              isManager && req.status === 'pending_supervisor' && !!onManagerApprove;
+            const canManagerAct =
+              (isAccountsSupervisor || isManager) &&
+              req.status === 'pending_manager' &&
+              !!onManagerApprove;
             const isBusy = busyId === req.id;
 
             return (
@@ -590,7 +612,7 @@ export const MaterialRequestsPanel: React.FC<Props> = ({
                             : 'text-slate-400 dark:text-slate-500'
                       }
                     >
-                      3. المدير
+                      3. مسؤول الحسابات (أو المدير)
                       {req.managerReviewedBy ? ` (${req.managerReviewedBy})` : ''}
                     </span>
                   </div>
@@ -604,13 +626,13 @@ export const MaterialRequestsPanel: React.FC<Props> = ({
 
                   {req.managerNote && (
                     <div className="text-[11px] text-emerald-800 dark:text-emerald-300 bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-500/25 px-3 py-1.5 rounded-lg">
-                      <span className="font-bold ml-1">ملاحظة المدير:</span>
+                      <span className="font-bold ml-1">ملاحظة الحسابات/المدير:</span>
                       <span>{req.managerNote}</span>
                     </div>
                   )}
                 </div>
 
-                {/* Action Footer for Maintenance Supervisor */}
+                {/* Action Footer for Stage 1 (Maintenance Supervisor or Manager override) */}
                 {canSupervisorAct && (
                   <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2">
                     <input
@@ -620,19 +642,41 @@ export const MaterialRequestsPanel: React.FC<Props> = ({
                       onChange={(e) =>
                         setNoteByRequestId((prev) => ({ ...prev, [req.id]: e.target.value }))
                       }
-                      placeholder="ملاحظة مسؤول الصيانات (اختياري)..."
+                      placeholder={
+                        isManager
+                          ? 'ملاحظة المدير (اختياري)...'
+                          : 'ملاحظة مسؤول الصيانات (اختياري)...'
+                      }
                       className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-500"
                     />
-                    <div className="flex items-center gap-2">
+                    {canManagerDirectApproveFromStage1 && stockInsufficient && (
+                      <p className="text-[11px] font-bold text-rose-600 dark:text-rose-400">
+                        الكمية بالمخزن غير كافية للمادة ({shortageNames.join('، ')}) — لا يمكن الصرف النهائي المباشر قبل زيادة الكمية بالمخزن.
+                      </p>
+                    )}
+                    <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
                         disabled={isBusy}
                         onClick={() => handleSupervisorAction(req, true)}
-                        className="flex-1 py-2 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm disabled:opacity-50 cursor-pointer"
+                        className="flex-1 min-w-[150px] py-2 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm disabled:opacity-50 cursor-pointer"
                       >
                         <ShieldCheck className="w-4 h-4 shrink-0" />
-                        <span>{isBusy ? 'جاري التنفيذ...' : 'موافقة وتحويل للمدير'}</span>
+                        <span>
+                          {isBusy ? 'جاري التنفيذ...' : 'موافقة وتحويل لمسؤول الحسابات'}
+                        </span>
                       </button>
+                      {canManagerDirectApproveFromStage1 && (
+                        <button
+                          type="button"
+                          disabled={isBusy || stockInsufficient}
+                          onClick={() => handleManagerAction(req, true)}
+                          className="flex-1 min-w-[150px] py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm disabled:opacity-50 cursor-pointer"
+                        >
+                          <Shield className="w-4 h-4 shrink-0" />
+                          <span>{isBusy ? 'جاري التسجيل...' : 'موافقة نهائية مباشرة'}</span>
+                        </button>
+                      )}
                       <button
                         type="button"
                         disabled={isBusy}
@@ -646,7 +690,7 @@ export const MaterialRequestsPanel: React.FC<Props> = ({
                   </div>
                 )}
 
-                {/* Action Footer for Manager */}
+                {/* Action Footer for Stage 2 (Accounts Supervisor or Manager override) */}
                 {canManagerAct && (
                   <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2">
                     <input
@@ -656,7 +700,11 @@ export const MaterialRequestsPanel: React.FC<Props> = ({
                       onChange={(e) =>
                         setNoteByRequestId((prev) => ({ ...prev, [req.id]: e.target.value }))
                       }
-                      placeholder="ملاحظة المدير (اختياري)..."
+                      placeholder={
+                        isManager
+                          ? 'ملاحظة المدير (اختياري)...'
+                          : 'ملاحظة مسؤول الحسابات (اختياري)...'
+                      }
                       className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-500"
                     />
                     {stockInsufficient && (
@@ -687,10 +735,17 @@ export const MaterialRequestsPanel: React.FC<Props> = ({
                   </div>
                 )}
 
-                {isManager && req.status === 'pending_supervisor' && (
+                {isAccountsSupervisor && req.status === 'pending_supervisor' && (
                   <div className="pt-2.5 border-t border-slate-200 dark:border-slate-800 text-[11px] text-amber-700 dark:text-amber-300 font-semibold flex items-center gap-1.5">
                     <Clock className="w-3.5 h-3.5 shrink-0" />
-                    <span>بانتظار موافقة مسؤول الصيانات أولاً قبل وصوله للموافقة النهائية.</span>
+                    <span>بانتظار موافقة مسؤول الصيانات أولاً قبل وصوله إليك.</span>
+                  </div>
+                )}
+
+                {isMaintenanceSupervisor && req.status === 'pending_manager' && (
+                  <div className="pt-2.5 border-t border-slate-200 dark:border-slate-800 text-[11px] text-indigo-700 dark:text-indigo-300 font-semibold flex items-center gap-1.5">
+                    <Clock className="w-3.5 h-3.5 shrink-0" />
+                    <span>تمت موافقة مسؤول الصيانات · بانتظار موافقة مسؤول الحسابات أو المدير.</span>
                   </div>
                 )}
 
@@ -758,7 +813,7 @@ export const MaterialRequestsPanel: React.FC<Props> = ({
                       : []),
                     ...(req.managerReviewedBy
                       ? [{
-                          label: req.status === 'rejected_manager' ? 'رفض المدير' : 'موافقة المدير',
+                          label: req.status === 'rejected_manager' ? 'رفض الحسابات/المدير' : 'موافقة الحسابات/المدير',
                           name: req.managerReviewedBy,
                           tone: req.status === 'rejected_manager' ? 'rose' as const : 'emerald' as const,
                         }]

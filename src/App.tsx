@@ -106,6 +106,7 @@ import {
   deleteWeeklyWinnerFromFirebase,
   subscribeToActivationSettings,
   saveActivationSettingsToFirebase,
+  resetActivationCollectedTotalsInFirebase,
   subscribeToActivations,
   addActivationToFirebase,
   markActivationWhatsAppSentInFirebase,
@@ -138,6 +139,7 @@ import {
   canAccessPage,
   getFirstAllowedPage,
   isUserLocationTracked,
+  getSupervisorType,
 } from './utils/permissions';
 import {
   evaluateAllTechnicians,
@@ -632,9 +634,22 @@ export default function App() {
               reqs.forEach((r) => {
                 const prevStatus = knownMaterialReqStatusRef.current.get(r.id);
                 if (prevStatus !== r.status) {
-                  if (activeUser?.role === 'supervisor' && r.status === 'pending_supervisor') {
+                  if (
+                    activeUser?.role === 'supervisor' &&
+                    getSupervisorType(activeUser) === 'maintenance' &&
+                    r.status === 'pending_supervisor'
+                  ) {
                     shouldAlert = true;
-                  } else if (activeUser?.role === 'manager' && r.status === 'pending_manager') {
+                  } else if (
+                    activeUser?.role === 'supervisor' &&
+                    getSupervisorType(activeUser) === 'accounts' &&
+                    r.status === 'pending_manager'
+                  ) {
+                    shouldAlert = true;
+                  } else if (
+                    activeUser?.role === 'manager' &&
+                    (r.status === 'pending_supervisor' || r.status === 'pending_manager')
+                  ) {
                     shouldAlert = true;
                   }
                 }
@@ -1788,7 +1803,9 @@ export default function App() {
     note?: string;
   }) => {
     const active = currentUserRef.current || currentUser;
-    if (!active || active.role !== 'supervisor') return;
+    const isMaintSup = active?.role === 'supervisor' && getSupervisorType(active) === 'maintenance';
+    const isMgr = active?.role === 'manager';
+    if (!active || (!isMaintSup && !isMgr)) return;
     await reviewMaterialRequestBySupervisorInFirebase({
       requestId: params.requestId,
       approve: params.approve,
@@ -1806,10 +1823,13 @@ export default function App() {
     note?: string;
   }) => {
     const active = currentUserRef.current || currentUser;
-    if (!active || active.role !== 'manager') return;
+    const isAccSup = active?.role === 'supervisor' && getSupervisorType(active) === 'accounts';
+    const isMgr = active?.role === 'manager';
+    if (!active || (!isAccSup && !isMgr)) return;
     await approveMaterialRequestByManagerTransaction({
       requestId: params.requestId,
       note: params.note,
+      allowFromPendingSupervisor: isMgr,
       manager: {
         id: active.id,
         fullName: active.fullName,
@@ -1856,7 +1876,9 @@ export default function App() {
     note?: string;
   }) => {
     const active = currentUserRef.current || currentUser;
-    if (!active || active.role !== 'manager') return;
+    const isAccSup = active?.role === 'supervisor' && getSupervisorType(active) === 'accounts';
+    const isMgr = active?.role === 'manager';
+    if (!active || (!isAccSup && !isMgr)) return;
     await rejectMaterialRequestByManagerInFirebase({
       requestId: params.requestId,
       note: params.note,
@@ -1961,11 +1983,15 @@ export default function App() {
 
   const firstAllowedPage = getFirstAllowedPage(currentUser);
   const actionableMaterialRequestsCount =
-    currentUser.role === 'supervisor'
+    currentUser.role === 'supervisor' && getSupervisorType(currentUser) === 'maintenance'
       ? materialRequests.filter((r) => r.status === 'pending_supervisor').length
-      : currentUser.role === 'manager'
+      : currentUser.role === 'supervisor' && getSupervisorType(currentUser) === 'accounts'
         ? materialRequests.filter((r) => r.status === 'pending_manager').length
-        : 0;
+        : currentUser.role === 'manager'
+          ? materialRequests.filter(
+              (r) => r.status === 'pending_supervisor' || r.status === 'pending_manager'
+            ).length
+          : 0;
 
   const techBroadcastCount =
     currentUser.role === 'technician'
@@ -2112,9 +2138,13 @@ export default function App() {
                 <div className="flex items-center gap-2 text-xs sm:text-sm font-bold text-amber-900 dark:text-amber-200">
                   <PackagePlus className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
                   <span>
-                    {currentUser.role === 'supervisor'
+                    {currentUser.role === 'supervisor' &&
+                    getSupervisorType(currentUser) === 'maintenance'
                       ? `يوجد (${actionableMaterialRequestsCount}) طلب غرض من المخزن بانتظار موافقة مسؤول الصيانات`
-                      : `يوجد (${actionableMaterialRequestsCount}) طلب غرض من المخزن وافق عليه مسؤول الصيانات وبانتظار موافقة المدير`}
+                      : currentUser.role === 'supervisor' &&
+                          getSupervisorType(currentUser) === 'accounts'
+                        ? `يوجد (${actionableMaterialRequestsCount}) طلب غرض من المخزن وافق عليه مسؤول الصيانات وبانتظار موافقة مسؤول الحسابات`
+                        : `يوجد (${actionableMaterialRequestsCount}) طلب غرض من المخزن بانتظار المراجعة أو الموافقة (بصلاحية المدير)`}
                   </span>
                 </div>
                 <button
@@ -2242,6 +2272,15 @@ export default function App() {
                     ...params,
                     settledBy: currentUser.fullName,
                   });
+                }}
+                onResetCollectedToday={async (params) => {
+                  await resetActivationCollectedTotalsInFirebase({
+                    ...params,
+                    resetById: currentUser.id,
+                    resetByName: currentUser.fullName,
+                    existingHistory: activationSettings.collectedResetHistory,
+                  });
+                  playSuccessSound();
                 }}
                 onOpenWhatsAppSettings={
                   effectivePerms.canEditWhatsAppTemplate

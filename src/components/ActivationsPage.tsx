@@ -53,6 +53,8 @@ import {
   UserCheck,
   Lock,
   X,
+  RotateCcw,
+  History,
 } from 'lucide-react';
 
 interface Props {
@@ -111,6 +113,14 @@ interface Props {
     collectedAt?: string;
     note?: string;
   }) => Promise<ActivationOutletSettlement & { syncedTasksCount?: number }>;
+  onResetCollectedToday?: (params: {
+    dateKey: string;
+    previousCollectedAmount: number;
+    previousCollectedCount: number;
+    shopAmount: number;
+    deliveryAmount: number;
+    settledOutletsAmount: number;
+  }) => Promise<void>;
   onOpenWhatsAppSettings?: () => void;
 }
 
@@ -125,6 +135,7 @@ export const ActivationsPage: React.FC<Props> = ({
   onMarkWhatsAppSent,
   onCollectOutletToTechnician,
   onSettleTechnicianOutletDebt,
+  onResetCollectedToday,
   onOpenWhatsAppSettings,
 }) => {
   // Form state
@@ -181,6 +192,11 @@ export const ActivationsPage: React.FC<Props> = ({
   }, []);
   const [channelFilter, setChannelFilter] = useState<'all' | ActivationChannel>('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const [showResetConfirmModal, setShowResetConfirmModal] = useState(false);
+  const [showResetHistoryModal, setShowResetHistoryModal] = useState(false);
+  const [isResettingCollected, setIsResettingCollected] = useState(false);
+  const [resetError, setResetError] = useState<string | null>(null);
+  const [resetSuccessMsg, setResetSuccessMsg] = useState<string | null>(null);
   const [editingRecord, setEditingRecord] = useState<ActivationRecord | null>(null);
   const [editName, setEditName] = useState('');
   const [editBg, setEditBg] = useState('');
@@ -451,11 +467,43 @@ export const ActivationsPage: React.FC<Props> = ({
     });
   }, [dateFilteredRecords, channelFilter, searchQuery]);
 
-  // KPIs for current view (date + search/channel)
-  const stats = useMemo(() => {
+  // Active shift reset boundary for the selected day (only applies when reset occurred on selectedDateKey)
+  const activeCollectedReset = useMemo(() => {
+    const rawAt = activationSettings.collectedResetAt;
+    if (!rawAt) return null;
+    if (activationSettings.collectedResetDateKey !== selectedDateKey) return null;
+    const ms = new Date(rawAt).getTime();
+    if (Number.isNaN(ms)) return null;
+    return {
+      atIso: rawAt,
+      atMs: ms,
+      byName: activationSettings.collectedResetByName || 'موظف',
+    };
+  }, [
+    activationSettings.collectedResetAt,
+    activationSettings.collectedResetDateKey,
+    activationSettings.collectedResetByName,
+    selectedDateKey,
+  ]);
+
+  const selectedDayResetHistory = useMemo(() => {
+    const list = Array.isArray(activationSettings.collectedResetHistory)
+      ? activationSettings.collectedResetHistory
+      : [];
+    return list
+      .filter((entry) => entry.dateKey === selectedDateKey)
+      .sort((a, b) => String(b.resetAt).localeCompare(String(a.resetAt)));
+  }, [activationSettings.collectedResetHistory, selectedDateKey]);
+
+  const computeCollectedStatsForRecords = (
+    records: ActivationRecord[],
+    resetCutoffMs: number | null
+  ) => {
     let totalAmount = 0;
     let collectedCount = 0;
     let collectedAmount = 0;
+    let fullDayCollectedCount = 0;
+    let fullDayCollectedAmount = 0;
     let uncollectedCount = 0;
     let uncollectedAmount = 0;
     let deliveryAmount = 0;
@@ -464,16 +512,27 @@ export const ActivationsPage: React.FC<Props> = ({
     let pendingOutletsAmount = 0;
     let withTechniciansAmount = 0;
 
-    filteredRecords.forEach((r) => {
+    const isAfterReset = (iso?: string | null) => {
+      if (resetCutoffMs === null) return true;
+      if (!iso) return false;
+      const ms = new Date(iso).getTime();
+      return !Number.isNaN(ms) && ms > resetCutoffMs;
+    };
+
+    records.forEach((r) => {
       const amt = Number(r.price) || 0;
       totalAmount += amt;
 
       if (r.channel === 'دلفري') {
         const deliveryStatus = getEffectiveOutletStatus(r);
         if (deliveryStatus === 'settled') {
-          collectedCount += 1;
-          collectedAmount += amt;
-          deliveryAmount += amt;
+          fullDayCollectedCount += 1;
+          fullDayCollectedAmount += amt;
+          if (isAfterReset(r.outletSettledAt || r.createdAt)) {
+            collectedCount += 1;
+            collectedAmount += amt;
+            deliveryAmount += amt;
+          }
         } else {
           uncollectedCount += 1;
           uncollectedAmount += amt;
@@ -483,17 +542,25 @@ export const ActivationsPage: React.FC<Props> = ({
       }
 
       if (r.channel === 'الشوب') {
-        collectedCount += 1;
-        collectedAmount += amt;
-        shopAmount += amt;
+        fullDayCollectedCount += 1;
+        fullDayCollectedAmount += amt;
+        if (isAfterReset(r.createdAt)) {
+          collectedCount += 1;
+          collectedAmount += amt;
+          shopAmount += amt;
+        }
         return;
       }
 
       const outletStatus = getEffectiveOutletStatus(r);
       if (outletStatus === 'settled') {
-        collectedCount += 1;
-        collectedAmount += amt;
-        settledOutletsAmount += amt;
+        fullDayCollectedCount += 1;
+        fullDayCollectedAmount += amt;
+        if (isAfterReset(r.outletSettledAt || r.createdAt)) {
+          collectedCount += 1;
+          collectedAmount += amt;
+          settledOutletsAmount += amt;
+        }
       } else if (outletStatus === 'with_technician') {
         uncollectedCount += 1;
         uncollectedAmount += amt;
@@ -506,10 +573,12 @@ export const ActivationsPage: React.FC<Props> = ({
     });
 
     return {
-      count: filteredRecords.length,
+      count: records.length,
       totalAmount,
       collectedCount,
       collectedAmount,
+      fullDayCollectedCount,
+      fullDayCollectedAmount,
       uncollectedCount,
       uncollectedAmount,
       deliveryAmount,
@@ -518,7 +587,46 @@ export const ActivationsPage: React.FC<Props> = ({
       pendingOutletsAmount,
       withTechniciansAmount,
     };
-  }, [filteredRecords]);
+  };
+
+  // KPIs for current view (date + search/channel, respecting shift collected reset)
+  const stats = useMemo(
+    () => computeCollectedStatsForRecords(filteredRecords, activeCollectedReset?.atMs ?? null),
+    [filteredRecords, activeCollectedReset]
+  );
+
+  // Full selected-day shift collected totals (ignores search/channel filters so reset snapshot is accurate)
+  const fullShiftStats = useMemo(
+    () => computeCollectedStatsForRecords(dateFilteredRecords, activeCollectedReset?.atMs ?? null),
+    [dateFilteredRecords, activeCollectedReset]
+  );
+
+  const handleConfirmResetCollected = async () => {
+    if (!onResetCollectedToday) return;
+    try {
+      setIsResettingCollected(true);
+      setResetError(null);
+      await onResetCollectedToday({
+        dateKey: selectedDateKey,
+        previousCollectedAmount: fullShiftStats.collectedAmount,
+        previousCollectedCount: fullShiftStats.collectedCount,
+        shopAmount: fullShiftStats.shopAmount,
+        deliveryAmount: fullShiftStats.deliveryAmount,
+        settledOutletsAmount: fullShiftStats.settledOutletsAmount,
+      });
+      setShowResetConfirmModal(false);
+      setResetSuccessMsg(
+        `تم تصفير المبالغ المحصلة (${fullShiftStats.collectedAmount}) بواسطة ${currentUser.fullName} — يبدأ الجمع الآن من الصفر للموظف التالي.`
+      );
+      window.setTimeout(() => setResetSuccessMsg(null), 5000);
+    } catch (err) {
+      setResetError(
+        err instanceof Error ? err.message : 'تعذر تصفير المبالغ المحصلة، يرجى المحاولة مرة أخرى.'
+      );
+    } finally {
+      setIsResettingCollected(false);
+    }
+  };
 
   // Per-technician delivery totals for the current filtered view
   const deliveryTechSummary = useMemo(() => {
@@ -1573,7 +1681,14 @@ export const ActivationsPage: React.FC<Props> = ({
           </div>
         </div>
 
-        {/* Daily KPI Strip (strictly for the selected day — no overall totals) */}
+        {resetSuccessMsg && (
+          <div className="px-3.5 py-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-500/15 border border-emerald-200 dark:border-emerald-500/30 text-xs font-bold text-emerald-800 dark:text-emerald-300 flex items-center gap-2 animate-in fade-in">
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            <span>{resetSuccessMsg}</span>
+          </div>
+        )}
+
+        {/* Daily KPI Strip (strictly for the selected day — collected supports shift reset) */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-3.5 shadow-sm dark:shadow-none">
             <div className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
@@ -1584,19 +1699,59 @@ export const ActivationsPage: React.FC<Props> = ({
             </div>
           </div>
 
-          <div className="bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-500/30 rounded-2xl p-3.5 shadow-sm dark:shadow-none">
-            <div className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400 flex items-center gap-1">
-              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-              <span>
-                المبالغ المحصله {selectedDateKey === todayKey ? 'اليوم' : selectedDateKey} ({stats.collectedCount})
-              </span>
+          <div className="bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-500/30 rounded-2xl p-3.5 shadow-sm dark:shadow-none space-y-1">
+            <div className="flex items-start justify-between gap-2">
+              <div className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400 flex items-center gap-1 min-w-0">
+                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">
+                  المبالغ المحصله {selectedDateKey === todayKey ? 'اليوم' : selectedDateKey} ({stats.collectedCount})
+                </span>
+              </div>
+              <div className="flex items-center gap-1 shrink-0">
+                {selectedDayResetHistory.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowResetHistoryModal(true)}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 text-[10px] font-bold transition-colors cursor-pointer"
+                    title="سجل التصفير لهذا اليوم"
+                  >
+                    <History className="w-3 h-3" />
+                    <span className="tabular-nums">{selectedDayResetHistory.length}</span>
+                  </button>
+                )}
+                {onResetCollectedToday && selectedDateKey === todayKey && (
+                  <button
+                    type="button"
+                    disabled={fullShiftStats.collectedAmount <= 0 && fullShiftStats.collectedCount <= 0}
+                    onClick={() => {
+                      setResetError(null);
+                      setShowResetConfirmModal(true);
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-200 dark:disabled:bg-slate-800 disabled:text-slate-400 dark:disabled:text-slate-500 text-white text-[10px] font-bold transition-colors cursor-pointer disabled:cursor-not-allowed"
+                    title="تصفير المبالغ المحصلة اليوم لبدء دوام موظف جديد من الصفر"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    <span>تصفير</span>
+                  </button>
+                )}
+              </div>
             </div>
-            <div className="text-2xl font-black text-emerald-700 dark:text-emerald-300 mt-0.5 tabular-nums">
+            <div className="text-2xl font-black text-emerald-700 dark:text-emerald-300 tabular-nums">
               {stats.collectedAmount}
             </div>
-            <div className="text-[10px] font-semibold text-slate-500 dark:text-slate-400 mt-1 tabular-nums truncate">
+            <div className="text-[10px] font-semibold text-slate-500 dark:text-slate-400 tabular-nums truncate">
               شوب: {stats.shopAmount} · دلفري مُصفّى: {stats.deliveryAmount} · منافذ مُصفّاة: {stats.settledOutletsAmount}
             </div>
+            {activeCollectedReset && (
+              <div className="pt-1 border-t border-emerald-100 dark:border-emerald-500/20 flex flex-wrap items-center justify-between gap-1 text-[10px] text-emerald-800 dark:text-emerald-300/90 tabular-nums">
+                <span className="truncate">
+                  آخر تصفير: {formatTimeOnlyArabic(activeCollectedReset.atIso)} — {activeCollectedReset.byName}
+                </span>
+                <span className="font-bold text-slate-500 dark:text-slate-400 shrink-0">
+                  إجمالي اليوم الكلي: {stats.fullDayCollectedAmount}
+                </span>
+              </div>
+            )}
           </div>
 
           <div className="bg-white dark:bg-slate-900 border border-amber-200 dark:border-amber-500/30 rounded-2xl p-3.5 shadow-sm dark:shadow-none">
@@ -1896,6 +2051,184 @@ export const ActivationsPage: React.FC<Props> = ({
           </div>
         );
       })()}
+
+      {/* Confirm Shift Reset Modal */}
+      {showResetConfirmModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-sm animate-in fade-in duration-150"
+          dir="rtl"
+          onClick={() => !isResettingCollected && setShowResetConfirmModal(false)}
+        >
+          <div
+            className="w-full max-w-md bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-500/40 rounded-2xl shadow-2xl overflow-hidden animate-in zoom-in-95 duration-150"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-4 bg-emerald-50/70 dark:bg-emerald-950/30 border-b border-emerald-200/80 dark:border-emerald-500/30 flex items-start justify-between gap-2">
+              <div className="flex items-start gap-2.5 min-w-0">
+                <div className="w-10 h-10 rounded-xl bg-emerald-100 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 flex items-center justify-center shrink-0">
+                  <RotateCcw className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-sm sm:text-base font-black text-slate-900 dark:text-white">
+                    تصفير المبالغ المحصلة اليوم
+                  </h3>
+                  <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5 leading-relaxed">
+                    عند التصفير يبدأ حساب المبالغ المحصلة من الصفر للموظف التالي عند تسجيل دخوله.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={isResettingCollected}
+                onClick={() => setShowResetConfirmModal(false)}
+                className="p-1.5 rounded-lg text-slate-500 hover:bg-emerald-100/70 dark:hover:bg-slate-800 cursor-pointer disabled:opacity-50"
+                title="إغلاق"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-3.5 text-xs">
+              <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-500 dark:text-slate-400 font-semibold">
+                    المبلغ المحصل الذي سيتم تصفيره:
+                  </span>
+                  <span className="text-xl font-black text-emerald-700 dark:text-emerald-300 tabular-nums">
+                    {fullShiftStats.collectedAmount}
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200 dark:border-slate-800 text-[11px] text-slate-600 dark:text-slate-400 tabular-nums">
+                  <span>عدد التفعيلات: {fullShiftStats.collectedCount}</span>
+                  <span>
+                    شوب: {fullShiftStats.shopAmount} · دلفري: {fullShiftStats.deliveryAmount} · منافذ: {fullShiftStats.settledOutletsAmount}
+                  </span>
+                </div>
+              </div>
+
+              <div className="p-2.5 rounded-xl bg-amber-50/80 dark:bg-amber-950/25 border border-amber-200 dark:border-amber-500/30 text-[11px] text-amber-900 dark:text-amber-200 leading-relaxed">
+                <strong>ملاحظة:</strong> لا يتم حذف أي سجل تفعيل؛ تبقى جميع السجلات محفوظة في القائمة وملف Excel، ويتم فقط تصفير عدّاد «المبالغ المحصله اليوم» وتسجيل عملية التصفير باسمك.
+              </div>
+
+              {resetError && (
+                <div className="p-2.5 rounded-xl bg-rose-50 dark:bg-rose-500/15 border border-rose-200 dark:border-rose-500/30 text-xs font-bold text-rose-700 dark:text-rose-300 flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 shrink-0" />
+                  <span>{resetError}</span>
+                </div>
+              )}
+
+              <ActionSignatureFooter
+                compact
+                items={[
+                  {
+                    label: 'سيُصفَّر بواسطة',
+                    name: currentUser.fullName,
+                    role: currentUser.role,
+                    tone: 'emerald',
+                  },
+                ]}
+              />
+            </div>
+
+            <div className="px-5 py-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                disabled={isResettingCollected}
+                onClick={() => setShowResetConfirmModal(false)}
+                className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-bold cursor-pointer disabled:opacity-50"
+              >
+                إلغاء
+              </button>
+              <button
+                type="button"
+                disabled={isResettingCollected}
+                onClick={handleConfirmResetCollected}
+                className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black shadow-sm disabled:opacity-60 cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>{isResettingCollected ? 'جاري التصفير...' : 'تأكيد التصفير الآن'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Shift Reset History Modal */}
+      {showResetHistoryModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-sm animate-in fade-in duration-150"
+          dir="rtl"
+          onClick={() => setShowResetHistoryModal(false)}
+        >
+          <div
+            className="w-full max-w-lg max-h-[85vh] flex flex-col bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <History className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                <h3 className="text-sm font-black text-slate-900 dark:text-white">
+                  سجل تصفير المبالغ المحصلة — {selectedDateKey}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowResetHistoryModal(false)}
+                className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                title="إغلاق"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-4 overflow-y-auto space-y-2.5 text-xs">
+              {selectedDayResetHistory.length === 0 ? (
+                <p className="text-center text-slate-500 dark:text-slate-400 py-6">
+                  لا توجد عمليات تصفير مسجلة لهذا اليوم.
+                </p>
+              ) : (
+                selectedDayResetHistory.map((item) => (
+                  <div
+                    key={item.id}
+                    className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-1.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-black text-emerald-700 dark:text-emerald-300 text-sm tabular-nums">
+                        {item.previousCollectedAmount}
+                        <span className="text-[10px] font-semibold text-slate-500 dark:text-slate-400 mr-1.5">
+                          ({item.previousCollectedCount} تفعيل)
+                        </span>
+                      </span>
+                      <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 tabular-nums">
+                        {formatTimeOnlyArabic(item.resetAt)}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-slate-600 dark:text-slate-400 tabular-nums">
+                      شوب: {item.shopAmount} · دلفري مُصفّى: {item.deliveryAmount} · منافذ مُصفّاة: {item.settledOutletsAmount}
+                    </div>
+                    <ActionSignatureFooter
+                      compact
+                      items={[
+                        { label: 'بواسطة', name: item.resetByName, tone: 'emerald' },
+                      ]}
+                    />
+                  </div>
+                ))
+              )}
+            </div>
+
+            <div className="px-5 py-3 border-t border-slate-200 dark:border-slate-800 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setShowResetHistoryModal(false)}
+                className="px-4 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 text-xs font-bold cursor-pointer"
+              >
+                إغلاق
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
