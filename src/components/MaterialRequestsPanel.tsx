@@ -46,7 +46,7 @@ interface Props {
   onConfirmReturnPendingRequest?: (params: {
     requestId: string;
     note?: string;
-  }) => Promise<void>;
+  }) => Promise<{ returnedItemsCount: number; totalReturnedQty: number; alreadyReturnedCount: number } | void>;
   standalone?: boolean;
 }
 
@@ -772,7 +772,7 @@ export const MaterialRequestsPanel: React.FC<Props> = ({
                       ))}
                     </div>
 
-                    {isManager && onConfirmReturnPendingRequest && (
+                    {(isManager || isAccountsSupervisor) && onConfirmReturnPendingRequest && (
                       <button
                         type="button"
                         disabled={isBusy}
@@ -781,12 +781,16 @@ export const MaterialRequestsPanel: React.FC<Props> = ({
                           setToast(null);
                           setBusyId(req.id);
                           try {
-                            await onConfirmReturnPendingRequest({
+                            const res = await onConfirmReturnPendingRequest({
                               requestId: req.id,
                               note: (noteByRequestId[req.id] || '').trim() || undefined,
                             });
                             setNoteByRequestId((prev) => ({ ...prev, [req.id]: '' }));
-                            setToast(`تم استلام المرتجع من الفني (${req.technicianName}) وإرجاعه للمخزن وتصفير الذمة.`);
+                            if (res && res.alreadyReturnedCount > 0 && res.totalReturnedQty === 0) {
+                              setToast(`تم تصفير طلب المرتجع للفني (${req.technicianName}) — المواد كانت مُرجعة للمخزن مسبقاً دون تكرار الإضافة.`);
+                            } else {
+                              setToast(`تم استلام المرتجع من الفني (${req.technicianName}) وإرجاعه للمخزن وتصفير الذمة.`);
+                            }
                           } catch (err) {
                             setError(err instanceof Error ? err.message : 'تعذر تأكيد استلام المرتجع.');
                           } finally {

@@ -1860,15 +1860,24 @@ export default function App() {
   const handleConfirmReturnPendingRequest = async (params: {
     requestId: string;
     note?: string;
-  }) => {
+  }): Promise<{ returnedItemsCount: number; totalReturnedQty: number; alreadyReturnedCount: number }> => {
     const active = currentUserRef.current || currentUser;
-    if (!active || active.role !== 'manager') return;
-    await confirmReturnPendingRequestTransaction({
+    const perms = active ? getEffectivePermissions(active) : null;
+    const canConfirm =
+      !!active &&
+      (active.role === 'manager' ||
+        (active.role === 'supervisor' && getSupervisorType(active) === 'accounts') ||
+        !!perms?.canSettleDebts);
+    if (!active || !canConfirm) {
+      throw new Error('ليست لديك صلاحية استلام المرتجعات وتصفير الذمة.');
+    }
+    const result = await confirmReturnPendingRequestTransaction({
       requestId: params.requestId,
       performedBy: active.fullName,
       note: params.note,
     });
     playSuccessSound();
+    return result;
   };
 
   const handleManagerRejectMaterialRequest = async (params: {

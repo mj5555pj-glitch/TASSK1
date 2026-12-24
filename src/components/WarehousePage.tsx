@@ -150,7 +150,7 @@ interface Props {
   onConfirmReturnPendingRequest?: (params: {
     requestId: string;
     note?: string;
-  }) => Promise<void>;
+  }) => Promise<{ returnedItemsCount: number; totalReturnedQty: number; alreadyReturnedCount: number } | void>;
   openRequestsSignal?: number;
 }
 
@@ -219,8 +219,20 @@ export const WarehousePage: React.FC<Props> = ({
     setError(null);
     try {
       setBusyKey(`ret_req_${req.id}`);
-      await onConfirmReturnPendingRequest({ requestId: req.id });
-      showSuccessToast(`تم استلام مرتجع المهمة ${req.taskNumber} من الفني ${req.technicianName} وإرجاعه للمخزن وتصفير الذمة.`);
+      const res = await onConfirmReturnPendingRequest({ requestId: req.id });
+      if (res && res.alreadyReturnedCount > 0 && res.totalReturnedQty === 0) {
+        showSuccessToast(
+          `تم تصفير طلب المرتجع للمهمة ${req.taskNumber} (${req.technicianName}) — المواد كانت مُرجعة للمخزن مسبقاً دون تكرار الإضافة.`
+        );
+      } else if (res && res.alreadyReturnedCount > 0) {
+        showSuccessToast(
+          `تم استلام الكمية المتبقية للمهمة ${req.taskNumber} من الفني ${req.technicianName} وإرجاعها للمخزن وتصفير الذمة.`
+        );
+      } else {
+        showSuccessToast(
+          `تم استلام مرتجع المهمة ${req.taskNumber} من الفني ${req.technicianName} وإرجاعه للمخزن وتصفير الذمة.`
+        );
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'تعذر استلام المرتجع وتصفير الذمة.');
     } finally {
@@ -261,6 +273,17 @@ export const WarehousePage: React.FC<Props> = ({
                         disbursementPrice: req.disbursementPrice,
                       },
                     ];
+            const linkedItems = itemsList.filter(
+              (it) => it.materialId && it.materialId !== 'custom_request'
+            );
+            const allAlreadyReturnedFromCustody =
+              linkedItems.length > 0 &&
+              linkedItems.every((it) => {
+                const stock = technicianStocks.find(
+                  (s) => s.technicianId === req.technicianId && s.materialId === it.materialId
+                );
+                return !stock || (Number(stock.quantity) || 0) <= 0;
+              });
             const isBusy = busyKey === `ret_req_${req.id}`;
             return (
               <div
@@ -277,7 +300,7 @@ export const WarehousePage: React.FC<Props> = ({
                     </div>
                   </div>
                   <span className="px-2 py-0.5 rounded-lg bg-amber-100 dark:bg-amber-500/20 text-amber-800 dark:text-amber-300 text-[10px] font-bold shrink-0">
-                    بانتظار الإرجاع
+                    {allAlreadyReturnedFromCustody ? 'مُرجعة مسبقاً' : 'بانتظار الإرجاع'}
                   </span>
                 </div>
                 <div className="space-y-1 text-xs">
@@ -295,6 +318,11 @@ export const WarehousePage: React.FC<Props> = ({
                     </div>
                   ))}
                 </div>
+                {allAlreadyReturnedFromCustody && (
+                  <p className="text-[11px] font-semibold text-teal-700 dark:text-teal-300 bg-teal-50/70 dark:bg-teal-950/30 border border-teal-200 dark:border-teal-500/30 rounded-lg px-2.5 py-1.5">
+                    تم إرجاع هذه المواد من بطاقة الفني مسبقاً — اضغط الزر لإغلاق الطلب وتصفيره دون تكرار الإضافة للمخزن.
+                  </p>
+                )}
                 {canSettleDebts && onConfirmReturnPendingRequest && (
                   <button
                     type="button"
@@ -303,7 +331,13 @@ export const WarehousePage: React.FC<Props> = ({
                     className="w-full py-2 px-3 rounded-xl bg-teal-600 hover:bg-teal-500 disabled:opacity-50 text-white text-xs font-black flex items-center justify-center gap-1.5 cursor-pointer"
                   >
                     <CheckCircle2 className="w-4 h-4 shrink-0" />
-                    <span>{isBusy ? 'جاري الاستلام والتصفير...' : 'استلام وإرجاع للمخزن وتصفير الذمة'}</span>
+                    <span>
+                      {isBusy
+                        ? 'جاري الاستلام والتصفير...'
+                        : allAlreadyReturnedFromCustody
+                          ? 'تصفير الطلب (مُرجعة مسبقاً)'
+                          : 'استلام وإرجاع للمخزن وتصفير الذمة'}
+                    </span>
                   </button>
                 )}
               </div>
@@ -1711,7 +1745,7 @@ export const WarehousePage: React.FC<Props> = ({
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {technicians.map((tech) => {
                   const techStocks = activeTechnicianStocks.filter(
-                    (s) => s.technicianId === tech.id && ((Number(s.quantity) || 0) > 0 || (Number(s.totalUsed) || 0) > 0)
+                    (s) => s.technicianId === tech.id && (Number(s.quantity) || 0) > 0
                   );
                   const activeQtyTotal = techStocks.reduce((sum, s) => sum + (Number(s.quantity) || 0), 0);
 
@@ -1747,7 +1781,7 @@ export const WarehousePage: React.FC<Props> = ({
 
                       {techStocks.length === 0 ? (
                         <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 text-center text-xs text-slate-500">
-                          لم يستلم هذا الفني أي مواد من المخزن بعد.
+                          لا توجد مواد بحوزة هذا الفني حالياً.
                         </div>
                       ) : (
                         <div className="space-y-2">
@@ -1767,18 +1801,9 @@ export const WarehousePage: React.FC<Props> = ({
                                 </div>
 
                                 <div className="text-left">
-                                  <span
-                                    className={`px-2.5 py-1 rounded-lg text-xs font-black inline-block ${
-                                      st.quantity > 0
-                                        ? 'bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-500/30'
-                                        : 'bg-slate-200 dark:bg-slate-800 text-slate-500'
-                                    }`}
-                                  >
-                                    متبقي: {formatQuantity(st.quantity)} {st.unit}
+                                  <span className="px-2.5 py-1 rounded-lg text-xs font-black inline-block bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-500/30">
+                                    بحوزته: {formatQuantity(st.quantity)} {st.unit}
                                   </span>
-                                  <div className="text-[10px] text-slate-500 mt-1">
-                                    استلم: {formatQuantity(st.totalReceived)} · صرف: {formatQuantity(st.totalUsed)}
-                                  </div>
                                 </div>
                               </div>
 

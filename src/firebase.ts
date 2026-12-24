@@ -3696,7 +3696,7 @@ export async function confirmReturnPendingRequestTransaction(params: {
   requestId: string;
   performedBy: string;
   note?: string;
-}): Promise<{ returnedItemsCount: number; totalReturnedQty: number }> {
+}): Promise<{ returnedItemsCount: number; totalReturnedQty: number; alreadyReturnedCount: number }> {
   const reqRef = doc(db, MATERIAL_REQUESTS_COLLECTION, params.requestId);
   const nowIso = new Date().toISOString();
   const cleanNote = (params.note || '').trim().slice(0, 300);
@@ -3736,29 +3736,49 @@ export async function confirmReturnPendingRequestTransaction(params: {
 
       const matById = new Map<string, (typeof matSnaps)[number]>();
       const stockById = new Map<string, (typeof stockSnaps)[number]>();
+      const remainingHeldByMatId = new Map<string, number>();
       linkedMatIds.forEach((mid, i) => {
         matById.set(mid, matSnaps[i]);
         stockById.set(mid, stockSnaps[i]);
+        const sSnap = stockSnaps[i];
+        const held = sSnap && sSnap.exists()
+          ? Number(Math.max(0, Number((sSnap.data() as TechnicianMaterialStock).quantity) || 0).toFixed(3))
+          : 0;
+        remainingHeldByMatId.set(mid, held);
       });
 
       const returnQtyByMatId = new Map<string, number>();
       let returnedItemsCount = 0;
+      let alreadyReturnedCount = 0;
       let totalReturnedQty = 0;
       const transfers: MaterialTransferRecord[] = [];
 
       itemsToReturn.forEach((it, idx) => {
-        const qty = Number(Math.max(0, Number(it.quantity) || 0).toFixed(3));
-        if (qty <= 0) return;
+        const reqQty = Number(Math.max(0, Number(it.quantity) || 0).toFixed(3));
+        if (reqQty <= 0) return;
 
-        if (it.materialId && it.materialId !== 'custom_request') {
-          returnQtyByMatId.set(
-            it.materialId,
-            Number(((returnQtyByMatId.get(it.materialId) || 0) + qty).toFixed(3))
-          );
+        const isLinked = !!it.materialId && it.materialId !== 'custom_request';
+        let actualQty = reqQty;
+
+        if (isLinked) {
+          const matId = it.materialId!;
+          const heldLeft = remainingHeldByMatId.get(matId) || 0;
+          actualQty = Number(Math.min(reqQty, heldLeft).toFixed(3));
+          remainingHeldByMatId.set(matId, Number(Math.max(0, heldLeft - actualQty).toFixed(3)));
+
+          if (actualQty > 0) {
+            returnQtyByMatId.set(
+              matId,
+              Number(((returnQtyByMatId.get(matId) || 0) + actualQty).toFixed(3))
+            );
+          } else {
+            alreadyReturnedCount += 1;
+            return;
+          }
         }
 
         returnedItemsCount += 1;
-        totalReturnedQty = Number((totalReturnedQty + qty).toFixed(3));
+        totalReturnedQty = Number((totalReturnedQty + actualQty).toFixed(3));
         const transferId = `tr_${Date.now()}_pr${idx}_${Math.random().toString(36).substring(2, 6)}`;
         transfers.push({
           id: transferId,
@@ -3768,7 +3788,7 @@ export async function confirmReturnPendingRequestTransaction(params: {
           materialId: it.materialId || 'custom_request',
           materialName: it.materialName,
           unit: it.unit,
-          quantity: qty,
+          quantity: actualQty,
           performedBy: params.performedBy.slice(0, 120),
           note: (
             cleanNote ||
@@ -3779,6 +3799,7 @@ export async function confirmReturnPendingRequestTransaction(params: {
       });
 
       returnQtyByMatId.forEach((qty, matId) => {
+        if (qty <= 0) return;
         const stockSnap = stockById.get(matId);
         if (stockSnap && stockSnap.exists()) {
           const prev = stockSnap.data() as TechnicianMaterialStock;
@@ -3802,18 +3823,23 @@ export async function confirmReturnPendingRequestTransaction(params: {
         transaction.set(doc(db, MATERIAL_TRANSFERS_COLLECTION, t.id), t);
       });
 
+      const defaultReconcileNote =
+        alreadyReturnedCount > 0 && returnedItemsCount === 0
+          ? `تم تصفير الطلب بواسطة ${params.performedBy} (المواد كانت مُرجعة للمخزن مسبقاً من عهدة الفني)`
+          : alreadyReturnedCount > 0
+            ? `تم استلام الكمية المتبقية وإرجاعها للمخزن وتصفير الذمة بواسطة ${params.performedBy}`
+            : `تم استلام المرتجع للمخزن وتصفير الذمة بواسطة ${params.performedBy}`;
+
       transaction.update(reqRef, {
         custodyStatus: 'reconciled',
         pendingReturnItems: deleteField(),
         custodyReconciledAt: nowIso,
         custodyReconciledBy: params.performedBy.slice(0, 120),
-        custodyReconciledNote: (
-          cleanNote || `تم استلام المرتجع للمخزن وتصفير الذمة بواسطة ${params.performedBy}`
-        ).slice(0, 400),
+        custodyReconciledNote: (cleanNote || defaultReconcileNote).slice(0, 400),
         updatedAt: nowIso,
       });
 
-      return { returnedItemsCount, totalReturnedQty };
+      return { returnedItemsCount, totalReturnedQty, alreadyReturnedCount };
     });
   } catch (error) {
     if (error instanceof Error && (
