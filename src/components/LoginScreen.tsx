@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { User } from '../types';
-import { Wifi, Lock, User as UserIcon, ArrowLeft, Clock, PhoneCall, Calendar, ShieldAlert } from 'lucide-react';
+import { Wifi, Lock, User as UserIcon, ArrowLeft, Clock, PhoneCall, Calendar, ShieldAlert, Ban } from 'lucide-react';
 import { DEFAULT_USERS } from '../utils/storage';
+import { isAccountActive } from '../utils/permissions';
 import { PWAInstallButton } from './PWAInstallButton';
 import { ThemeToggleButton } from './ThemeToggleButton';
 import { AppTheme } from '../utils/theme';
@@ -11,6 +12,8 @@ interface Props {
   onLogin: (user: User) => void;
   theme: AppTheme;
   onToggleTheme: () => void;
+  initialShowDisabled?: boolean;
+  onClearDisabledNotice?: () => void;
 }
 
 // Convert Eastern Arabic & Persian numerals (٠-٩) to standard ASCII (0-9)
@@ -19,10 +22,18 @@ function normalizeDigits(str: string): string {
             .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 1776));
 }
 
-export const LoginScreen: React.FC<Props> = ({ users, onLogin, theme, onToggleTheme }) => {
+export const LoginScreen: React.FC<Props> = ({
+  users,
+  onLogin,
+  theme,
+  onToggleTheme,
+  initialShowDisabled = false,
+  onClearDisabledNotice,
+}) => {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [disabledAccount, setDisabledAccount] = useState<User | null>(null);
 
   // Pool of all users: use Firestore users; only add DEFAULT_USERS fallback if no manager exists
   const pool = [...users];
@@ -83,7 +94,15 @@ export const LoginScreen: React.FC<Props> = ({ users, onLogin, theme, onToggleTh
       return;
     }
 
+    // Block login for accounts disabled by the manager and show the "غير مفعل" card
+    if (!isAccountActive(found)) {
+      setDisabledAccount(found);
+      setError(null);
+      return;
+    }
+
     // Log the user in
+    setDisabledAccount(null);
     onLogin(found);
   };
 
@@ -117,7 +136,28 @@ export const LoginScreen: React.FC<Props> = ({ users, onLogin, theme, onToggleTh
           </p>
         </div>
 
-        {/* Login Card */}
+        {/* Login Card / Disabled Account Card */}
+        {disabledAccount || initialShowDisabled ? (
+          <div className="bg-white/95 dark:bg-slate-900/95 border-2 border-rose-200 dark:border-rose-500/35 rounded-2xl p-6 sm:p-7 shadow-xl dark:shadow-2xl backdrop-blur-md text-center space-y-5 animate-in fade-in">
+            <div className="mx-auto w-16 h-16 rounded-2xl bg-rose-50 dark:bg-rose-500/15 border border-rose-200 dark:border-rose-500/30 flex items-center justify-center text-rose-600 dark:text-rose-400">
+              <Ban className="w-8 h-8" />
+            </div>
+            <h2 className="text-xl font-black text-rose-600 dark:text-rose-400">
+              الحساب غير مفعل
+            </h2>
+            <button
+              type="button"
+              onClick={() => {
+                setDisabledAccount(null);
+                setPassword('');
+                onClearDisabledNotice?.();
+              }}
+              className="w-full py-2.5 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-slate-800 dark:hover:bg-slate-700 text-white text-xs sm:text-sm font-bold transition-colors cursor-pointer"
+            >
+              العودة لتسجيل الدخول
+            </button>
+          </div>
+        ) : (
         <div className="bg-white/95 dark:bg-slate-900/90 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 sm:p-8 shadow-xl dark:shadow-2xl backdrop-blur-md">
           <form onSubmit={handleSubmit} className="space-y-4">
             {error && (
@@ -176,6 +216,7 @@ export const LoginScreen: React.FC<Props> = ({ users, onLogin, theme, onToggleTh
             </button>
           </form>
         </div>
+        )}
 
         {/* Feature Highlights - 3 columns on tablet/desktop, stacked or 3-box on mobile */}
         <div className="mt-5 grid grid-cols-1 sm:grid-cols-3 gap-2 text-center text-[11px] text-slate-600 dark:text-slate-400">

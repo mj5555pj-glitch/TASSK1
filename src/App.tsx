@@ -36,6 +36,7 @@ import {
   subscribeToFirestoreTasks, 
   subscribeToFirestoreUsers,
   saveUserToFirebase,
+  updateUserActiveStatusInFirebase,
   deleteUserFromFirebase,
   addTaskToFirebase, 
   dispatchReadyTaskFromBoardInFirebase,
@@ -139,6 +140,7 @@ import {
   canAccessPage,
   getFirstAllowedPage,
   isUserLocationTracked,
+  isAccountActive,
   getSupervisorType,
 } from './utils/permissions';
 import {
@@ -147,6 +149,7 @@ import {
   getEvaluationWeekId,
 } from './utils/evaluation';
 import { LoginScreen } from './components/LoginScreen';
+import { DisabledAccountCard } from './components/DisabledAccountCard';
 import { Navbar } from './components/Navbar';
 import { DispatchPage } from './components/DispatchPage';
 import { TaskBoardPage } from './components/TaskBoardPage';
@@ -192,6 +195,7 @@ export default function App() {
   const [showDeductionsModal, setShowDeductionsModal] = useState(false);
   const [showCardOrderModal, setShowCardOrderModal] = useState(false);
   const [showFirebaseUsageModal, setShowFirebaseUsageModal] = useState(false);
+  const [showDisabledNoticeAfterLogout, setShowDisabledNoticeAfterLogout] = useState(false);
   const [cardOrderSettings, setCardOrderSettings] = useState<CardOrderSettings>(DEFAULT_CARD_ORDER_SETTINGS);
   const [whatsappTemplate, setWhatsappTemplate] = useState<string>(DEFAULT_WHATSAPP_TEMPLATE);
   const [followUpWhatsAppTemplate, setFollowUpWhatsAppTemplate] = useState<string>(DEFAULT_FOLLOW_UP_WHATSAPP_TEMPLATE);
@@ -326,11 +330,18 @@ export default function App() {
 
     const saved = getCurrentUser();
     if (saved) {
-      setLoggedUser(saved);
-      currentUserRef.current = saved;
-      const firstPage = getFirstAllowedPage(saved);
-      if (firstPage) {
-        setCurrentPage(firstPage);
+      if (!isAccountActive(saved)) {
+        setCurrentUser(null);
+        currentUserRef.current = null;
+        setShowDisabledNoticeAfterLogout(true);
+        setIsLoaded(true);
+      } else {
+        setLoggedUser(saved);
+        currentUserRef.current = saved;
+        const firstPage = getFirstAllowedPage(saved);
+        if (firstPage) {
+          setCurrentPage(firstPage);
+        }
       }
     } else {
       setIsLoaded(true);
@@ -343,8 +354,27 @@ export default function App() {
       if (active) {
         const found = loadedUsers.find((u) => u.id === active.id);
         if (found) {
+          if (!isAccountActive(found)) {
+            loggedSessionUserIdRef.current = null;
+            lastTechPresenceAtRef.current = 0;
+            currentUserRef.current = null;
+            setCurrentUser(null);
+            setLoggedUser(null);
+            setTechSubPage('home');
+            setShowAccountsModal(false);
+            setShowManagerAccountModal(false);
+            setShowWhatsAppTemplateModal(false);
+            setShowDeductionsModal(false);
+            setShowCardOrderModal(false);
+            setShowFirebaseUsageModal(false);
+            setWhatsAppModalTask(null);
+            setShowDisabledNoticeAfterLogout(true);
+            setIsLoaded(true);
+            return;
+          }
           setLoggedUser(found);
           setCurrentUser(found);
+          currentUserRef.current = found;
         }
       }
     });
@@ -364,12 +394,13 @@ export default function App() {
   //    and scoping technician queries to only their own records.
   const activeUserId = currentUser?.id ?? null;
   const activeUserRole = currentUser?.role ?? null;
+  const activeUserEnabled = isAccountActive(currentUser);
   const activePermsKey = currentUser
     ? JSON.stringify(getEffectivePermissions(currentUser))
     : '';
 
   useEffect(() => {
-    if (!currentUser || !activeUserId || !activeUserRole) {
+    if (!currentUser || !activeUserId || !activeUserRole || !activeUserEnabled) {
       // Clear operational data cleanly on logout
       setTasks([]);
       setActivations([]);
@@ -389,6 +420,9 @@ export default function App() {
       knownTaskIdsRef.current.clear();
       knownBroadcastsRef.current.clear();
       knownMaterialReqStatusRef.current.clear();
+      if (currentUser && !activeUserEnabled) {
+        setIsLoaded(true);
+      }
       return;
     }
 
@@ -701,7 +735,7 @@ export default function App() {
     return () => {
       unsubs.forEach((fn) => fn());
     };
-  }, [activeUserId, activeUserRole, activePermsKey]);
+  }, [activeUserId, activeUserRole, activeUserEnabled, activePermsKey]);
 
   // Periodic tick to detect Sunday 00:00 week rollover even while the tab stays open
   useEffect(() => {
@@ -959,7 +993,7 @@ export default function App() {
   // Capture tracked employee locations automatically on entry/login, foreground return, and every 10 minutes
   useEffect(() => {
     const userId = currentUser?.id;
-    const isTracked = isTrackedUser(currentUser);
+    const isTracked = isAccountActive(currentUser) && isTrackedUser(currentUser);
     if (!userId || !isTracked) {
       return;
     }
@@ -996,9 +1030,14 @@ export default function App() {
       document.removeEventListener('visibilitychange', handleReturnToApp);
       window.removeEventListener('focus', handleReturnToApp);
     };
-  }, [currentUser?.id, currentUser?.role, currentUser?.locationTrackingEnabled]);
+  }, [currentUser?.id, currentUser?.role, currentUser?.locationTrackingEnabled, currentUser?.isActive]);
 
   const handleLogin = (user: User) => {
+    if (!isAccountActive(user)) {
+      setShowDisabledNoticeAfterLogout(true);
+      return;
+    }
+    setShowDisabledNoticeAfterLogout(false);
     loggedSessionUserIdRef.current = null;
     setLoggedUser(user);
     setCurrentUser(user);
@@ -1017,6 +1056,7 @@ export default function App() {
   const handleLogout = () => {
     loggedSessionUserIdRef.current = null;
     lastTechPresenceAtRef.current = 0;
+    currentUserRef.current = null;
     setTechSubPage('home');
     setLoggedUser(null);
     setCurrentUser(null);
@@ -1407,6 +1447,24 @@ export default function App() {
       setCurrentUser(updated);
       currentUserRef.current = updated;
     }
+    playSuccessSound();
+  };
+
+  const handleToggleUserActive = async (targetUser: User, nextActive: boolean) => {
+    const actor = currentUserRef.current || currentUser;
+    if (!actor || actor.role !== 'manager' || targetUser.id === actor.id) return;
+    await updateUserActiveStatusInFirebase(targetUser.id, nextActive, actor.fullName);
+    const disabledAt = nextActive ? null : new Date().toISOString();
+    const disabledBy = nextActive ? '' : actor.fullName || 'المدير';
+    setUsers((prev) => {
+      const next = prev.map((u) =>
+        u.id === targetUser.id
+          ? { ...u, isActive: nextActive, disabledAt, disabledBy }
+          : u
+      );
+      saveUsersCache(next);
+      return next;
+    });
     playSuccessSound();
   };
 
@@ -1935,7 +1993,7 @@ export default function App() {
   if (!isLoaded) {
     return (
       <LocationRequiredGate
-        enabled={!!currentUser && isTrackedUser(currentUser)}
+        enabled={!!currentUser && isAccountActive(currentUser) && isTrackedUser(currentUser)}
         onLocationVerified={handleLocationVerified}
       >
         <OfflineAlertCard />
@@ -1952,12 +2010,34 @@ export default function App() {
     return (
       <>
         <OfflineAlertCard />
-        <LoginScreen users={users} onLogin={handleLogin} theme={theme} onToggleTheme={handleToggleTheme} />
+        <LoginScreen
+          users={users}
+          onLogin={handleLogin}
+          theme={theme}
+          onToggleTheme={handleToggleTheme}
+          initialShowDisabled={showDisabledNoticeAfterLogout}
+          onClearDisabledNotice={() => setShowDisabledNoticeAfterLogout(false)}
+        />
+      </>
+    );
+  }
+
+  if (!isAccountActive(currentUser)) {
+    return (
+      <>
+        <OfflineAlertCard />
+        <DisabledAccountCard
+          user={currentUser}
+          onLogout={handleLogout}
+          theme={theme}
+          onToggleTheme={handleToggleTheme}
+        />
       </>
     );
   }
 
   const technicians = users.filter((u) => u.role === 'technician');
+  const activeTechnicians = technicians.filter((u) => isAccountActive(u));
   const supervisors = users.filter((u) => u.role === 'supervisor');
   const effectivePerms = getEffectivePermissions(currentUser);
   const followUpPendingCount = effectivePerms.canViewFollowUp ? getFollowUpPendingCount(tasks) : 0;
@@ -2169,7 +2249,7 @@ export default function App() {
             {currentPage === 'dispatch' && effectivePerms.canDispatchTasks && (
               <DispatchPage
                 manager={currentUser}
-                technicians={technicians}
+                technicians={activeTechnicians}
                 tasks={tasks}
                 onAddTask={handleAddTask}
                 onReopenTaskByBg={handleReopenTaskByBg}
@@ -2184,7 +2264,7 @@ export default function App() {
             {currentPage === 'task_board' && effectivePerms.canUseTaskBoard && (
               <TaskBoardPage
                 tasks={tasks}
-                technicians={technicians}
+                technicians={activeTechnicians}
                 allUsers={users}
                 whatsappTemplate={whatsappTemplate}
                 onOpenWhatsAppTemplate={
@@ -2478,6 +2558,9 @@ export default function App() {
             }
             onSaveUser={handleSaveAccount}
             onDeleteUser={handleDeleteAccount}
+            onToggleUserActive={
+              currentUser.role === 'manager' ? handleToggleUserActive : undefined
+            }
             onClose={() => setShowAccountsModal(false)}
           />
         )}

@@ -94,7 +94,10 @@
         "deductionBalance": { "type": "number" },
         "materialDebtBalance": { "type": "number" },
         "permissions": { "type": "object" },
-        "lastLocation": { "type": "object" }
+        "lastLocation": { "type": "object" },
+        "isActive": { "type": "boolean" },
+        "disabledAt": { "type": "string" },
+        "disabledBy": { "type": "string" }
       },
       "required": ["id", "username", "password", "fullName", "role"]
     },

@@ -34,6 +34,9 @@ export interface User {
   permissions?: SupervisorPermissions; // Granular manager-controlled permissions for supervisor accounts
   lastLocation?: GeoPointRecord | null; // Most recent captured GPS coordinate
   locationTrackingEnabled?: boolean; // Whether employee is included in GPS location tracking (defaults true for technician/supervisor)
+  isActive?: boolean; // Whether the account is active/enabled (defaults true)
+  disabledAt?: string | null; // ISO timestamp when account was disabled by manager
+  disabledBy?: string; // Full name of manager who disabled the account
 }
 
 // Allowed task types including Delivery (دلفري)

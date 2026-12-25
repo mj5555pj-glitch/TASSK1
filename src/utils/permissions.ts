@@ -283,6 +283,13 @@ export function isUserLocationTracked(
   return user.role === 'technician' || user.role === 'supervisor';
 }
 
+export function isAccountActive(
+  user: Pick<User, 'isActive'> | null | undefined
+): boolean {
+  if (!user) return false;
+  return user.isActive !== false;
+}
+
 export interface PermissionItemMeta {
   key: keyof SupervisorPermissions;
   label: string;

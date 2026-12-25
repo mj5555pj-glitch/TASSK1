@@ -539,6 +539,27 @@ export async function saveUserToFirebase(user: import('./types').User): Promise<
 }
 
 /**
+ * Enable or disable a user account in Firestore (manager action)
+ */
+export async function updateUserActiveStatusInFirebase(
+  userId: string,
+  isActive: boolean,
+  actorName?: string
+): Promise<void> {
+  if (!userId || userId === 'all' || userId === 'board') return;
+  try {
+    await updateDoc(doc(db, USERS_COLLECTION, userId), {
+      isActive,
+      disabledAt: isActive ? null : new Date().toISOString(),
+      disabledBy: isActive ? '' : actorName || 'المدير',
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `${USERS_COLLECTION}/${userId}`);
+    throw error;
+  }
+}
+
+/**
  * Delete a user / technician from Firestore
  */
 export async function deleteUserFromFirebase(userId: string): Promise<void> {

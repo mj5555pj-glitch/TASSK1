@@ -23,6 +23,7 @@ import {
   getAccountRoleLabel,
   getEffectivePermissions,
   getSupervisorType,
+  isAccountActive,
 } from '../utils/permissions';
 import { DEFAULT_DEDUCTION_SETTINGS, formatDeductionAmount } from '../utils/deductions';
 import { evaluateAllTechnicians } from '../utils/evaluation';
@@ -46,8 +47,11 @@ import {
   Square,
   Star,
   Trash2,
+  UserCheck,
   UserPlus,
   Users,
+  UserX,
+  Ban,
   Wallet,
   Wrench,
   X,
@@ -62,10 +66,12 @@ interface Props {
   onOpenDeductions?: () => void;
   onSaveUser: (user: User) => Promise<void>;
   onDeleteUser: (userId: string) => Promise<void>;
+  onToggleUserActive?: (user: User, nextActive: boolean) => Promise<void>;
   onClose: () => void;
 }
 
 type RoleFilter = 'all' | UserRole;
+type ActiveStatusFilter = 'all' | 'active' | 'inactive';
 
 const ROLE_ICON_MAP: Record<UserRole, React.ComponentType<{ className?: string }>> = {
   manager: Shield,
@@ -96,13 +102,16 @@ export const AccountsManagementModal: React.FC<Props> = ({
   onOpenDeductions,
   onSaveUser,
   onDeleteUser,
+  onToggleUserActive,
   onClose,
 }) => {
   const isManager = currentUser.role === 'manager';
 
   // Filters & search
   const [roleFilter, setRoleFilter] = useState<RoleFilter>(isManager ? 'all' : 'technician');
+  const [statusFilter, setStatusFilter] = useState<ActiveStatusFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const [togglingUserId, setTogglingUserId] = useState<string | null>(null);
 
   // Form state
   const [editingUser, setEditingUser] = useState<User | null>(null);
@@ -152,10 +161,22 @@ export const AccountsManagementModal: React.FC<Props> = ({
     return counts;
   }, [manageableUsers]);
 
+  const activeStatusCounts = useMemo(() => {
+    let active = 0;
+    let inactive = 0;
+    manageableUsers.forEach((u) => {
+      if (isAccountActive(u)) active += 1;
+      else inactive += 1;
+    });
+    return { active, inactive };
+  }, [manageableUsers]);
+
   const filteredUsers = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return manageableUsers.filter((u) => {
       if (roleFilter !== 'all' && u.role !== roleFilter) return false;
+      if (statusFilter === 'active' && !isAccountActive(u)) return false;
+      if (statusFilter === 'inactive' && isAccountActive(u)) return false;
       if (!q) return true;
       return (
         u.fullName.toLowerCase().includes(q) ||
@@ -164,7 +185,7 @@ export const AccountsManagementModal: React.FC<Props> = ({
         (u.specialty || '').toLowerCase().includes(q)
       );
     });
-  }, [manageableUsers, roleFilter, searchQuery]);
+  }, [manageableUsers, roleFilter, statusFilter, searchQuery]);
 
   const techniciansList = useMemo(
     () => users.filter((u) => u.role === 'technician'),
@@ -407,6 +428,27 @@ export const AccountsManagementModal: React.FC<Props> = ({
       setError('تعذر حذف الحساب، يرجى المحاولة مرة أخرى.');
     } finally {
       setIsSubmitting(false);
+    }
+  };
+
+  const handleToggleActive = async (account: User) => {
+    if (!isManager || !onToggleUserActive || account.id === currentUser.id) return;
+    const nextActive = !isAccountActive(account);
+    try {
+      setTogglingUserId(account.id);
+      setError(null);
+      await onToggleUserActive(account, nextActive);
+      setSuccessToast(
+        nextActive
+          ? `تم إعادة تفعيل حساب (${account.fullName}) بنجاح.`
+          : `تم إيقاف حساب (${account.fullName}) — سيظهر كـ «غير مفعل».`
+      );
+      setTimeout(() => setSuccessToast(null), 3500);
+    } catch (err) {
+      console.error(err);
+      setError('تعذر تحديث حالة تفعيل الحساب، يرجى المحاولة مرة أخرى.');
+    } finally {
+      setTogglingUserId(null);
     }
   };
 
@@ -968,6 +1010,47 @@ export const AccountsManagementModal: React.FC<Props> = ({
               </div>
             )}
 
+            {/* Active / Inactive Filter Pills (Manager only) */}
+            {isManager && (
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <button
+                  type="button"
+                  onClick={() => setStatusFilter('all')}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-all cursor-pointer tabular-nums ${
+                    statusFilter === 'all'
+                      ? 'bg-slate-800 dark:bg-slate-200 text-white dark:text-slate-900 border-slate-800 dark:border-slate-200'
+                      : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  كل الحالات ({manageableUsers.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setStatusFilter('active')}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-all cursor-pointer tabular-nums ${
+                    statusFilter === 'active'
+                      ? 'bg-emerald-600 text-white border-emerald-600'
+                      : 'bg-emerald-50/70 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-500/25 hover:bg-emerald-100 dark:hover:bg-emerald-500/20'
+                  }`}
+                >
+                  <UserCheck className="w-3 h-3" />
+                  <span>مفعّل ({activeStatusCounts.active})</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setStatusFilter('inactive')}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-all cursor-pointer tabular-nums ${
+                    statusFilter === 'inactive'
+                      ? 'bg-rose-600 text-white border-rose-600'
+                      : 'bg-rose-50/70 dark:bg-rose-500/10 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-500/25 hover:bg-rose-100 dark:hover:bg-rose-500/20'
+                  }`}
+                >
+                  <Ban className="w-3 h-3" />
+                  <span>غير مفعل ({activeStatusCounts.inactive})</span>
+                </button>
+              </div>
+            )}
+
             {/* Search & Action Row */}
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
               <div className="relative flex-1 max-w-md">
@@ -1030,18 +1113,36 @@ export const AccountsManagementModal: React.FC<Props> = ({
               );
               const evalData =
                 account.role === 'technician' ? evaluationByTechId.get(account.id) : undefined;
+              const isInactive = !isAccountActive(account);
+              const isToggling = togglingUserId === account.id;
 
               return (
                 <div
                   key={account.id}
-                  className="p-4 bg-slate-50 dark:bg-slate-950/80 hover:bg-slate-100/60 dark:hover:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-2xl space-y-3 transition-colors"
+                  className={`p-4 rounded-2xl space-y-3 transition-colors border ${
+                    isInactive
+                      ? 'bg-rose-50/50 dark:bg-rose-950/20 border-rose-300 dark:border-rose-500/40'
+                      : 'bg-slate-50 dark:bg-slate-950/80 hover:bg-slate-100/60 dark:hover:bg-slate-950 border-slate-200 dark:border-slate-800'
+                  }`}
                 >
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div className="space-y-1.5 min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
-                        <span className="font-bold text-sm text-slate-900 dark:text-white">
+                        <span
+                          className={`font-bold text-sm ${
+                            isInactive
+                              ? 'text-slate-600 dark:text-slate-300'
+                              : 'text-slate-900 dark:text-white'
+                          }`}
+                        >
                           {account.fullName}
                         </span>
+                        {isInactive && (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-[10px] font-black bg-rose-600 text-white shadow-xs">
+                            <Ban className="w-3 h-3" />
+                            <span>غير مفعل</span>
+                          </span>
+                        )}
                         <span
                           className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold border ${meta.badgeClass}`}
                         >
@@ -1182,7 +1283,7 @@ export const AccountsManagementModal: React.FC<Props> = ({
                     </div>
 
                     {/* Actions */}
-                    <div className="flex items-center gap-2 self-end sm:self-center shrink-0">
+                    <div className="flex items-center gap-2 self-end sm:self-center shrink-0 flex-wrap justify-end">
                       {isConfirmingDelete ? (
                         <>
                           <button
@@ -1203,6 +1304,31 @@ export const AccountsManagementModal: React.FC<Props> = ({
                         </>
                       ) : (
                         <>
+                          {isManager && !isSelf && onToggleUserActive && (
+                            <button
+                              type="button"
+                              disabled={isToggling || isSubmitting}
+                              onClick={() => handleToggleActive(account)}
+                              className={`flex items-center gap-1 px-3 py-1.5 rounded-lg border text-xs font-bold transition-colors cursor-pointer disabled:opacity-50 ${
+                                isInactive
+                                  ? 'bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-600 shadow-xs'
+                                  : 'bg-amber-50 hover:bg-amber-600 dark:bg-amber-500/15 dark:hover:bg-amber-600 text-amber-800 dark:text-amber-300 hover:text-white border-amber-200 dark:border-amber-500/30'
+                              }`}
+                            >
+                              {isInactive ? (
+                                <>
+                                  <UserCheck className="w-3.5 h-3.5" />
+                                  <span>{isToggling ? 'جاري التفعيل...' : 'إعادة تفعيل'}</span>
+                                </>
+                              ) : (
+                                <>
+                                  <UserX className="w-3.5 h-3.5" />
+                                  <span>{isToggling ? 'جاري الإيقاف...' : 'إيقاف الحساب'}</span>
+                                </>
+                              )}
+                            </button>
+                          )}
+
                           <button
                             type="button"
                             onClick={() => handleStartEdit(account)}
@@ -1226,6 +1352,28 @@ export const AccountsManagementModal: React.FC<Props> = ({
                       )}
                     </div>
                   </div>
+
+                  {isInactive && (account.disabledBy || account.disabledAt) && (
+                    <div className="px-3 py-2 rounded-xl bg-rose-100/70 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-500/30 text-[11px] font-semibold text-rose-800 dark:text-rose-200 flex items-center justify-between gap-2 flex-wrap">
+                      <span className="inline-flex items-center gap-1.5">
+                        <Ban className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400 shrink-0" />
+                        <span>
+                          الحساب غير مفعل{account.disabledBy ? ` — تم الإيقاف بواسطة ${account.disabledBy}` : ''}
+                        </span>
+                      </span>
+                      {account.disabledAt && (
+                        <span className="text-[10px] text-rose-700/80 dark:text-rose-300/80 tabular-nums">
+                          {new Date(account.disabledAt).toLocaleString('ar-IQ', {
+                            year: 'numeric',
+                            month: 'short',
+                            day: 'numeric',
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
+                        </span>
+                      )}
+                    </div>
+                  )}
 
                   {/* Permissions Summary */}
                   <div className="pt-2 border-t border-slate-200/70 dark:border-slate-800/80 flex items-center gap-1.5 flex-wrap">
