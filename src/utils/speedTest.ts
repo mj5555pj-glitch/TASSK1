@@ -10,8 +10,41 @@ export interface DownloadTestResult {
   serverLocation?: string;
 }
 
+export interface SpeedProgressMeta {
+  serverLocation?: string;
+  elapsedSec?: number;
+  totalSec?: number;
+}
+
+export const DOWNLOAD_TEST_DURATION_MS = 10_000;
+export const UPLOAD_TEST_DURATION_MS = 10_000;
+
+const DOWNLOAD_WARMUP_MS = 1_500;
+const DOWNLOAD_HARD_CAP_MS = 16_000;
+
+const UPLOAD_WARMUP_MS = 1_500;
+const UPLOAD_HARD_CAP_MS = 20_000;
+
+const SAMPLE_BUCKET_MS = 500;
+
 function round2(n: number): number {
   return Math.round(n * 100) / 100;
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
+}
+
+function computeTrimmedMean(samples: number[], lowFrac = 0.15, highFrac = 0.15): number | null {
+  const valid = samples.filter((v) => Number.isFinite(v) && v > 0);
+  if (valid.length === 0) return null;
+  const sorted = [...valid].sort((a, b) => a - b);
+  const lowIdx = Math.floor(sorted.length * lowFrac);
+  const highDrop = Math.floor(sorted.length * highFrac);
+  const highIdx = Math.max(lowIdx + 1, sorted.length - highDrop);
+  const trimmed = sorted.slice(lowIdx, highIdx);
+  if (trimmed.length === 0) return sorted[Math.floor(sorted.length / 2)];
+  return trimmed.reduce((acc, v) => acc + v, 0) / trimmed.length;
 }
 
 function createTimeoutController(ms: number, parentSignal?: AbortSignal) {
@@ -26,6 +59,7 @@ function createTimeoutController(ms: number, parentSignal?: AbortSignal) {
     }
   }
   return {
+    controller,
     signal: controller.signal,
     cleanup: () => {
       window.clearTimeout(timer);
@@ -136,15 +170,17 @@ export async function detectClientIsp(signal?: AbortSignal): Promise<IspDetectio
 }
 
 /**
- * Measures real download speed (Mbps) using Cloudflare's global edge CDN
- * with 4 parallel streaming connections and warm-up ramp trimming for accurate
- * sustained throughput on both slow lines and high-speed fiber connections.
+ * Measures sustained real download speed (Mbps) using Cloudflare's global edge CDN.
+ * Runs a warm-up probe (excluded from results), then continuously downloads across
+ * parallel streams for a full fixed duration (10 seconds), discards the initial TCP
+ * slow-start window, and computes the trimmed mean of 500ms steady throughput samples.
  */
 export async function measureDownloadSpeed(
-  onProgress?: (liveMbps: number, progressRatio: number, serverLocation?: string) => void,
+  onProgress?: (liveMbps: number, progressRatio: number, meta?: SpeedProgressMeta) => void,
   signal?: AbortSignal
 ): Promise<DownloadTestResult> {
   const cfBase = 'https://speed.cloudflare.com/__down';
+  const totalSecTarget = DOWNLOAD_TEST_DURATION_MS / 1000;
   let serverLocation: string | undefined;
 
   const readServerMeta = (res: Response) => {
@@ -156,115 +192,199 @@ export async function measureDownloadSpeed(
   };
 
   try {
-    // 1. Small warm-up probe (250 KB) to establish TLS/TCP and estimate line speed
-    let estimatedBps = 2_000_000;
+    // 1. Warm-up probe (500 KB) to establish TLS/TCP and estimate initial line speed.
+    // Excluded from final throughput calculation so slow-start does not skew results.
+    let estimatedBps = 1_500_000;
     {
-      const t = createTimeoutController(10000, signal);
+      const t = createTimeoutController(10_000, signal);
       try {
         const probeStart = performance.now();
         const res = await fetch(
-          `${cfBase}?bytes=250000&cb=${Date.now()}_${Math.random().toString(36).slice(2)}`,
+          `${cfBase}?bytes=500000&cb=${Date.now()}_${Math.random().toString(36).slice(2)}`,
           { cache: 'no-store', signal: t.signal }
         );
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         readServerMeta(res);
         const buf = await res.arrayBuffer();
         const probeSec = Math.max(0.05, (performance.now() - probeStart) / 1000);
-        estimatedBps = Math.max(125_000, buf.byteLength / probeSec);
-        onProgress?.(round2((buf.byteLength * 8) / (probeSec * 1_000_000)), 0.1, serverLocation);
+        estimatedBps = Math.max(100_000, buf.byteLength / probeSec);
+        onProgress?.(round2((buf.byteLength * 8) / (probeSec * 1_000_000)), 0.05, {
+          serverLocation,
+          elapsedSec: 0,
+          totalSec: totalSecTarget,
+        });
       } finally {
         t.cleanup();
       }
     }
 
-    // 2. Parallel multi-stream download (4 streams, adaptive chunk per stream)
-    const streams = estimatedBps < 400_000 ? 2 : 4;
-    const perStreamBytes = Math.min(
-      15_000_000,
-      Math.max(500_000, Math.round((estimatedBps * 4.5) / streams))
-    );
-    const totalExpectedBytes = perStreamBytes * streams;
-    const loadedPerStream = new Array<number>(streams).fill(0);
-    const throughputSamples: number[] = [];
+    if (signal?.aborted) {
+      throw new DOMException('Aborted', 'AbortError');
+    }
+
+    // 2. Time-boxed sustained multi-stream download loop (10 full seconds)
+    const streams = estimatedBps < 375_000 ? 2 : 4;
+    let totalBytes = 0;
+    let steadyStartMs: number | null = null;
+    let steadyStartBytes = 0;
+    let windowStartMs = 0;
+    let windowStartBytes = 0;
+    const steadySamples: number[] = [];
+    const recentSamples: number[] = [];
+
+    const phaseTimer = createTimeoutController(DOWNLOAD_HARD_CAP_MS, signal);
+    const stopTimer = window.setTimeout(() => {
+      phaseTimer.controller.abort();
+    }, DOWNLOAD_TEST_DURATION_MS);
 
     const startAll = performance.now();
-    let lastEmit = 0;
+    windowStartMs = startAll;
 
-    // Track interval-based sustained speed (trims TCP slow-start)
-    let windowStart = startAll;
-    let windowBytes = 0;
+    const getDynamicChunkBytes = () => {
+      const elapsedSec = Math.max(0.5, (performance.now() - startAll) / 1000);
+      const observedBps = totalBytes > 0 ? Math.max(estimatedBps, totalBytes / elapsedSec) : estimatedBps;
+      // Target ~1.5s per chunk per stream so workers stay saturated without huge tails
+      return clamp(Math.round((observedBps * 1.5) / streams), 250_000, 25_000_000);
+    };
 
-    const recordProgress = () => {
+    const emitSnapshot = (force = false) => {
       const now = performance.now();
-      if (now - lastEmit < 100) return;
-      lastEmit = now;
+      const elapsedMs = Math.max(0, now - startAll);
 
-      const totalLoaded = loadedPerStream.reduce((a, b) => a + b, 0);
-      const elapsedSec = Math.max(0.08, (now - startAll) / 1000);
-      const overallMbps = (totalLoaded * 8) / (elapsedSec * 1_000_000);
-
-      const winSec = (now - windowStart) / 1000;
-      const winDeltaBytes = totalLoaded - windowBytes;
-      if (winSec >= 0.4 && winDeltaBytes > 0) {
-        const instantMbps = (winDeltaBytes * 8) / (winSec * 1_000_000);
-        // Ignore the very first 350ms warm-up window
-        if (now - startAll >= 350) {
-          throughputSamples.push(instantMbps);
-        }
-        windowStart = now;
-        windowBytes = totalLoaded;
+      // Latch start of post-warmup steady phase
+      if (steadyStartMs === null && elapsedMs >= DOWNLOAD_WARMUP_MS) {
+        steadyStartMs = now;
+        steadyStartBytes = totalBytes;
       }
 
-      const ratio = 0.1 + Math.min(1, totalLoaded / totalExpectedBytes) * 0.9;
-      onProgress?.(round2(overallMbps), ratio, serverLocation);
-    };
-
-    const runStream = async (index: number) => {
-      const t = createTimeoutController(15000, signal);
-      try {
-        const url = `${cfBase}?bytes=${perStreamBytes}&cb=${Date.now()}_${index}_${Math.random().toString(36).slice(2)}`;
-        const res = await fetch(url, { cache: 'no-store', signal: t.signal });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        readServerMeta(res);
-
-        if (res.body && typeof res.body.getReader === 'function') {
-          const reader = res.body.getReader();
-          while (true) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            loadedPerStream[index] += value.byteLength;
-            recordProgress();
+      const winMs = now - windowStartMs;
+      if (winMs >= SAMPLE_BUCKET_MS || (force && winMs >= 200)) {
+        const winBytes = totalBytes - windowStartBytes;
+        if (winBytes > 0) {
+          const sampleMbps = (winBytes * 8) / ((winMs / 1000) * 1_000_000);
+          recentSamples.push(sampleMbps);
+          if (recentSamples.length > 4) recentSamples.shift();
+          if (elapsedMs >= DOWNLOAD_WARMUP_MS) {
+            steadySamples.push(sampleMbps);
           }
-        } else {
-          const buf = await res.arrayBuffer();
-          loadedPerStream[index] = buf.byteLength;
-          recordProgress();
         }
-      } finally {
-        t.cleanup();
+        windowStartMs = now;
+        windowStartBytes = totalBytes;
+      }
+
+      // Display rolling steady average for smooth accurate live readout
+      let liveMbps = 0;
+      if (recentSamples.length > 0) {
+        liveMbps = recentSamples.reduce((a, b) => a + b, 0) / recentSamples.length;
+      } else if (elapsedMs > 80 && totalBytes > 0) {
+        liveMbps = (totalBytes * 8) / ((elapsedMs / 1000) * 1_000_000);
+      }
+
+      const cappedElapsedSec = Math.min(totalSecTarget, elapsedMs / 1000);
+      const ratio = 0.05 + Math.min(1, elapsedMs / DOWNLOAD_TEST_DURATION_MS) * 0.95;
+      onProgress?.(round2(Math.max(0, liveMbps)), ratio, {
+        serverLocation,
+        elapsedSec: Math.round(cappedElapsedSec * 10) / 10,
+        totalSec: totalSecTarget,
+      });
+    };
+
+    const progressTicker = window.setInterval(() => emitSnapshot(false), 120);
+
+    const runWorker = async (workerIdx: number) => {
+      let round = 0;
+      while (!phaseTimer.signal.aborted && !signal?.aborted) {
+        round += 1;
+        const chunkBytes = getDynamicChunkBytes();
+        const url = `${cfBase}?bytes=${chunkBytes}&cb=${Date.now()}_${workerIdx}_${round}_${Math.random()
+          .toString(36)
+          .slice(2)}`;
+        try {
+          const res = await fetch(url, { cache: 'no-store', signal: phaseTimer.signal });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          readServerMeta(res);
+
+          if (res.body && typeof res.body.getReader === 'function') {
+            const reader = res.body.getReader();
+            try {
+              while (true) {
+                const { done, value } = await reader.read();
+                if (done) break;
+                totalBytes += value.byteLength;
+              }
+            } finally {
+              try {
+                await reader.cancel();
+              } catch {
+                // ignore cancel errors on aborted streams
+              }
+            }
+          } else {
+            const buf = await res.arrayBuffer();
+            totalBytes += buf.byteLength;
+          }
+        } catch (err) {
+          if (signal?.aborted) {
+            throw new DOMException('Aborted', 'AbortError');
+          }
+          if (phaseTimer.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
+            break;
+          }
+          // Retry briefly on transient chunk drop during sustained window
+          if (totalBytes === 0 && round >= 2) {
+            throw err;
+          }
+          await new Promise<void>((resolve) => {
+            const retryTimer = window.setTimeout(resolve, 150);
+            phaseTimer.signal.addEventListener(
+              'abort',
+              () => {
+                window.clearTimeout(retryTimer);
+                resolve();
+              },
+              { once: true }
+            );
+          });
+        }
       }
     };
 
-    await Promise.all(Array.from({ length: streams }, (_, i) => runStream(i)));
-
-    const totalLoaded = loadedPerStream.reduce((a, b) => a + b, 0);
-    const totalSec = Math.max(0.08, (performance.now() - startAll) / 1000);
-    const overallMbps = (totalLoaded * 8) / (totalSec * 1_000_000);
-
-    // Final sustained speed: blend 70th-percentile-ish trimmed mean of steady samples with overall
-    let finalMbps = overallMbps;
-    if (throughputSamples.length >= 3) {
-      const sorted = [...throughputSamples].sort((a, b) => a - b);
-      // Drop lowest 20% slow-start samples and top single spike
-      const lowIdx = Math.floor(sorted.length * 0.2);
-      const highIdx = Math.max(lowIdx + 1, sorted.length - 1);
-      const trimmed = sorted.slice(lowIdx, highIdx);
-      const trimmedAvg = trimmed.reduce((a, b) => a + b, 0) / trimmed.length;
-      finalMbps = Math.max(overallMbps, trimmedAvg * 0.8 + overallMbps * 0.2);
+    try {
+      await Promise.all(Array.from({ length: streams }, (_, i) => runWorker(i)));
+    } finally {
+      window.clearTimeout(stopTimer);
+      window.clearInterval(progressTicker);
+      phaseTimer.cleanup();
     }
 
+    if (signal?.aborted) {
+      throw new DOMException('Aborted', 'AbortError');
+    }
+
+    emitSnapshot(true);
+
+    if (totalBytes <= 0) {
+      throw new Error('No data received');
+    }
+
+    const endMs = performance.now();
+    const overallMbps = (totalBytes * 8) / (Math.max(0.1, (endMs - startAll) / 1000) * 1_000_000);
+    const steadyAvgMbps =
+      steadyStartMs !== null && endMs - steadyStartMs >= 500 && totalBytes > steadyStartBytes
+        ? ((totalBytes - steadyStartBytes) * 8) / (((endMs - steadyStartMs) / 1000) * 1_000_000)
+        : overallMbps;
+
+    const trimmedMbps =
+      steadySamples.length >= 4 ? computeTrimmedMean(steadySamples, 0.15, 0.15) : null;
+
+    const finalMbps = trimmedMbps ?? steadyAvgMbps;
     const rounded = round2(Math.max(0.05, finalMbps));
-    onProgress?.(rounded, 1, serverLocation);
+
+    onProgress?.(rounded, 1, {
+      serverLocation,
+      elapsedSec: totalSecTarget,
+      totalSec: totalSecTarget,
+    });
 
     return {
       mbps: rounded,
@@ -279,8 +399,12 @@ export async function measureDownloadSpeed(
   }
 }
 
-function buildUploadPayload(byteLength: number): Blob {
-  const chunk = new Uint8Array(Math.min(byteLength, 65536));
+let cachedRandomChunk: Uint8Array<ArrayBuffer> | null = null;
+
+function getRandomChunk(): Uint8Array<ArrayBuffer> {
+  if (cachedRandomChunk) return cachedRandomChunk;
+  const buffer = new ArrayBuffer(65_536);
+  const chunk = new Uint8Array(buffer);
   if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
     crypto.getRandomValues(chunk);
   } else {
@@ -288,6 +412,12 @@ function buildUploadPayload(byteLength: number): Blob {
       chunk[i] = (i * 37 + 13) & 0xff;
     }
   }
+  cachedRandomChunk = chunk;
+  return chunk;
+}
+
+function buildUploadPayload(byteLength: number): Blob {
+  const chunk = getRandomChunk();
   const parts: BlobPart[] = [];
   let remaining = byteLength;
   while (remaining > 0) {
@@ -298,166 +428,335 @@ function buildUploadPayload(byteLength: number): Blob {
   return new Blob(parts, { type: 'application/octet-stream' });
 }
 
+interface CompletedUploadChunk {
+  startMs: number;
+  endMs: number;
+  bytes: number;
+  rateMbps: number;
+}
+
 /**
- * Measures real upload speed (Mbps) using 3 parallel XHR POST streams to Cloudflare's
- * edge upload endpoint (`speed.cloudflare.com/__up`) with httpbin.org fallback.
+ * Integrates server-confirmed completed upload chunks into 500ms timeline buckets
+ * so parallel streams produce true aggregate throughput with zero OS send-buffer bias.
+ */
+function computeSustainedUploadMbps(
+  chunks: CompletedUploadChunk[],
+  warmupMs: number
+): number | null {
+  if (chunks.length === 0) return null;
+
+  const maxEndMs = chunks.reduce((max, c) => Math.max(max, c.endMs), 0);
+  const bucketCount = Math.ceil(maxEndMs / SAMPLE_BUCKET_MS);
+  if (bucketCount <= 0) return null;
+
+  const bucketSums = new Array<number>(bucketCount).fill(0);
+  const bucketActive = new Array<boolean>(bucketCount).fill(false);
+
+  for (const chunk of chunks) {
+    const firstBucket = Math.floor(chunk.startMs / SAMPLE_BUCKET_MS);
+    const lastBucket = Math.min(bucketCount - 1, Math.floor(chunk.endMs / SAMPLE_BUCKET_MS));
+
+    for (let b = firstBucket; b <= lastBucket; b++) {
+      const bStart = b * SAMPLE_BUCKET_MS;
+      const bEnd = bStart + SAMPLE_BUCKET_MS;
+      const overlap = Math.min(chunk.endMs, bEnd) - Math.max(chunk.startMs, bStart);
+      if (overlap > 0) {
+        bucketSums[b] += chunk.rateMbps * (overlap / SAMPLE_BUCKET_MS);
+        bucketActive[b] = true;
+      }
+    }
+  }
+
+  // Prefer full buckets after warm-up so TCP ramp-up, initial buffer fill, and partial tails are discarded
+  const steadyBuckets: number[] = [];
+  const allActiveBuckets: number[] = [];
+
+  for (let b = 0; b < bucketCount; b++) {
+    if (!bucketActive[b] || bucketSums[b] <= 0) continue;
+    const bStart = b * SAMPLE_BUCKET_MS;
+    const bEnd = bStart + SAMPLE_BUCKET_MS;
+    allActiveBuckets.push(bucketSums[b]);
+    if (bStart >= warmupMs && bEnd <= maxEndMs) {
+      steadyBuckets.push(bucketSums[b]);
+    }
+  }
+
+  if (steadyBuckets.length >= 4) {
+    return computeTrimmedMean(steadyBuckets, 0.15, 0.15);
+  }
+  if (steadyBuckets.length >= 1) {
+    return computeTrimmedMean(steadyBuckets, 0, 0);
+  }
+  if (allActiveBuckets.length >= 1) {
+    return computeTrimmedMean(allActiveBuckets, 0.1, 0.1);
+  }
+  return null;
+}
+
+/**
+ * Measures sustained real upload speed (Mbps) over a full 10-second window using
+ * parallel XHR POST worker loops to Cloudflare's edge upload endpoint (`__up`).
+ * Final speed is computed strictly from server-acknowledged (`200 OK`) chunk intervals
+ * to eliminate fake spikes from the browser/OS local socket send buffer.
  */
 export async function measureUploadSpeed(
   estimatedDownloadMbps: number,
-  onProgress?: (liveMbps: number, progressRatio: number) => void,
+  onProgress?: (liveMbps: number, progressRatio: number, meta?: SpeedProgressMeta) => void,
   signal?: AbortSignal
 ): Promise<number> {
-  const roughUploadBps = Math.max(80_000, ((estimatedDownloadMbps * 0.45) * 1_000_000) / 8);
-  const streams = roughUploadBps < 250_000 ? 1 : 3;
-  const perStreamBytes = Math.min(
-    4_000_000,
-    Math.max(256_000, Math.round((roughUploadBps * 3.5) / streams))
-  );
-  const totalExpectedBytes = perStreamBytes * streams;
+  const totalSecTarget = UPLOAD_TEST_DURATION_MS / 1000;
+  const roughUploadBps = Math.max(60_000, ((estimatedDownloadMbps * 0.4) * 1_000_000) / 8);
+  const streams = estimatedDownloadMbps >= 4 ? 3 : estimatedDownloadMbps >= 1.5 ? 2 : 1;
+  const initialChunkBytes = clamp(Math.round((roughUploadBps * 1.1) / streams), 128_000, 2_000_000);
 
-  const runParallelUpload = (urlBuilder: (idx: number) => string, blobSize: number, streamCount: number) =>
+  const runSustainedUpload = (
+    urlBuilder: (workerIdx: number, round: number) => string,
+    streamCount: number,
+    startChunkBytes: number,
+    maxChunkBytes: number
+  ) =>
     new Promise<number>((resolve, reject) => {
       if (signal?.aborted) {
         reject(new DOMException('Aborted', 'AbortError'));
         return;
       }
 
-      const payload = buildUploadPayload(blobSize);
-      const loadedPerStream = new Array<number>(streamCount).fill(0);
-      const throughputSamples: number[] = [];
-      const xhrs: XMLHttpRequest[] = [];
-
-      let completed = 0;
-      let failed = false;
-      let lastEmit = 0;
       const startAll = performance.now();
-      let windowStart = startAll;
-      let windowBytes = 0;
+      const activeXhrs = new Set<XMLHttpRequest>();
+      const inFlightBytes = new Map<XMLHttpRequest, number>();
+      const completedChunks: CompletedUploadChunk[] = [];
+      let ackedBytesTotal = 0;
+      let stopped = false;
+      let settled = false;
+      let firstError: Error | null = null;
+      let activeWorkers = streamCount;
+      let lastLiveMbps = 0;
 
-      const cleanup = () => {
-        window.clearTimeout(timer);
-        if (signal) signal.removeEventListener('abort', onAbort);
+      const payloadCache = new Map<number, Blob>();
+      const getPayload = (size: number): Blob => {
+        const roundedSize = Math.max(128_000, Math.round(size / 65_536) * 65_536);
+        let blob = payloadCache.get(roundedSize);
+        if (!blob) {
+          blob = buildUploadPayload(roundedSize);
+          if (payloadCache.size >= 6) payloadCache.clear();
+          payloadCache.set(roundedSize, blob);
+        }
+        return blob;
       };
 
-      const abortAll = () => {
-        for (const x of xhrs) {
+      const cleanup = () => {
+        window.clearTimeout(durationTimer);
+        window.clearTimeout(hardCapTimer);
+        window.clearInterval(progressTicker);
+        if (signal) signal.removeEventListener('abort', onParentAbort);
+      };
+
+      const abortAllXhrs = () => {
+        for (const xhr of Array.from(activeXhrs)) {
           try {
-            x.abort();
+            xhr.abort();
           } catch {
             // ignore
           }
         }
+        activeXhrs.clear();
+        inFlightBytes.clear();
       };
 
-      const onAbort = () => {
-        failed = true;
-        abortAll();
+      const finalize = () => {
+        if (settled) return;
+        settled = true;
+        stopped = true;
+        abortAllXhrs();
+        cleanup();
+
+        const serverMbps = computeSustainedUploadMbps(completedChunks, UPLOAD_WARMUP_MS);
+        if (serverMbps !== null && serverMbps > 0) {
+          const rounded = round2(Math.max(0.05, serverMbps));
+          onProgress?.(rounded, 1, { elapsedSec: totalSecTarget, totalSec: totalSecTarget });
+          resolve(rounded);
+          return;
+        }
+
+        reject(firstError || new Error('Upload produced no acknowledged data'));
+      };
+
+      const onParentAbort = () => {
+        if (settled) return;
+        settled = true;
+        stopped = true;
+        abortAllXhrs();
         cleanup();
         reject(new DOMException('Aborted', 'AbortError'));
       };
 
-      const timer = window.setTimeout(() => {
-        if (completed === streamCount || failed) return;
-        failed = true;
-        abortAll();
-        cleanup();
-        reject(new Error('Upload timeout'));
-      }, 20000);
-
-      if (signal) signal.addEventListener('abort', onAbort, { once: true });
-
-      const emit = () => {
+      const emitProgress = () => {
+        if (settled) return;
         const now = performance.now();
-        if (now - lastEmit < 100) return;
-        lastEmit = now;
+        const elapsedMs = Math.max(0, now - startAll);
+        const cappedElapsedSec = Math.min(totalSecTarget, elapsedMs / 1000);
+        const ratio = Math.min(1, elapsedMs / UPLOAD_TEST_DURATION_MS);
 
-        const totalLoaded = loadedPerStream.reduce((a, b) => a + b, 0);
-        const elapsedSec = Math.max(0.08, (now - startAll) / 1000);
-        const overallMbps = (totalLoaded * 8) / (elapsedSec * 1_000_000);
-
-        const winSec = (now - windowStart) / 1000;
-        const delta = totalLoaded - windowBytes;
-        if (winSec >= 0.35 && delta > 0) {
-          if (now - startAll >= 300) {
-            throughputSamples.push((delta * 8) / (winSec * 1_000_000));
+        // Compute live gauge from server-confirmed recent chunks when available;
+        // fallback gently to dampened in-flight progress before first ack arrives.
+        if (completedChunks.length > 0) {
+          const liveEstimate = computeSustainedUploadMbps(
+            completedChunks.slice(-Math.max(6, streamCount * 3)),
+            0
+          );
+          if (liveEstimate !== null && liveEstimate > 0) {
+            lastLiveMbps = lastLiveMbps > 0 ? lastLiveMbps * 0.4 + liveEstimate * 0.6 : liveEstimate;
           }
-          windowStart = now;
-          windowBytes = totalLoaded;
+        } else {
+          let pending = 0;
+          inFlightBytes.forEach((b) => {
+            pending += b;
+          });
+          const elapsedSec = Math.max(0.4, elapsedMs / 1000);
+          const rough = ((ackedBytesTotal + pending) * 8) / (elapsedSec * 1_000_000);
+          // Clamp early unconfirmed estimate to avoid fake socket-buffer spikes
+          lastLiveMbps = lastLiveMbps > 0 ? lastLiveMbps * 0.7 + rough * 0.3 : rough;
         }
 
-        const ratio = Math.min(1, totalLoaded / (blobSize * streamCount || totalExpectedBytes));
-        onProgress?.(round2(overallMbps), ratio);
+        onProgress?.(round2(Math.max(0, lastLiveMbps)), ratio, {
+          elapsedSec: Math.round(cappedElapsedSec * 10) / 10,
+          totalSec: totalSecTarget,
+        });
+      };
+
+      const durationTimer = window.setTimeout(() => {
+        stopped = true;
+        // If at least one server-acknowledged chunk finished, wrap up right at 10s.
+        // On ultra-slow links with 0 completions so far, wait until hard cap for 1 ack.
+        if (completedChunks.length > 0) {
+          finalize();
+        }
+      }, UPLOAD_TEST_DURATION_MS);
+
+      const hardCapTimer = window.setTimeout(() => {
+        finalize();
+      }, UPLOAD_HARD_CAP_MS);
+
+      const progressTicker = window.setInterval(emitProgress, 150);
+
+      if (signal) signal.addEventListener('abort', onParentAbort, { once: true });
+
+      const launchWorker = (workerIdx: number) => {
+        let round = 0;
+        let currentSize = startChunkBytes;
+
+        const runNext = () => {
+          if (settled || stopped || signal?.aborted) {
+            activeWorkers -= 1;
+            if (activeWorkers <= 0 && !settled) finalize();
+            return;
+          }
+
+          round += 1;
+          const payload = getPayload(currentSize);
+          const sentBytes = payload.size;
+          const xhr = new XMLHttpRequest();
+          activeXhrs.add(xhr);
+          inFlightBytes.set(xhr, 0);
+
+          const chunkStartMs = performance.now() - startAll;
+
+          xhr.open('POST', urlBuilder(workerIdx, round), true);
+          xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+
+          xhr.upload.onprogress = (ev) => {
+            if (settled || stopped) return;
+            if (ev.lengthComputable && ev.total > 0) {
+              inFlightBytes.set(xhr, Math.min(ev.loaded, sentBytes));
+            }
+          };
+
+          xhr.onload = () => {
+            activeXhrs.delete(xhr);
+            inFlightBytes.delete(xhr);
+            if (settled) return;
+
+            if (xhr.status >= 200 && xhr.status < 400) {
+              const chunkEndMs = performance.now() - startAll;
+              const durSec = Math.max(0.05, (chunkEndMs - chunkStartMs) / 1000);
+              const rateMbps = (sentBytes * 8) / (durSec * 1_000_000);
+
+              ackedBytesTotal += sentBytes;
+              completedChunks.push({
+                startMs: chunkStartMs,
+                endMs: chunkEndMs,
+                bytes: sentBytes,
+                rateMbps,
+              });
+
+              // Adapt chunk size so each POST takes roughly 0.8–1.8s
+              if (durSec < 0.45 && currentSize < maxChunkBytes) {
+                currentSize = Math.min(maxChunkBytes, currentSize * 2);
+              } else if (durSec > 2.5 && currentSize > 128_000) {
+                currentSize = Math.max(128_000, Math.round(currentSize * 0.5));
+              }
+
+              emitProgress();
+
+              if (stopped) {
+                finalize();
+                return;
+              }
+              runNext();
+            } else {
+              firstError = firstError || new Error(`Upload HTTP ${xhr.status}`);
+              activeWorkers -= 1;
+              if (activeWorkers <= 0) finalize();
+            }
+          };
+
+          xhr.onerror = () => {
+            activeXhrs.delete(xhr);
+            inFlightBytes.delete(xhr);
+            if (settled) return;
+            firstError = firstError || new Error('Upload network error');
+            activeWorkers -= 1;
+            if (activeWorkers <= 0) finalize();
+          };
+
+          xhr.onabort = () => {
+            activeXhrs.delete(xhr);
+            inFlightBytes.delete(xhr);
+          };
+
+          xhr.send(payload);
+        };
+
+        runNext();
       };
 
       for (let i = 0; i < streamCount; i++) {
-        const xhr = new XMLHttpRequest();
-        xhrs.push(xhr);
-        xhr.open('POST', urlBuilder(i), true);
-        xhr.setRequestHeader('Content-Type', 'application/octet-stream');
-
-        xhr.upload.onprogress = (ev) => {
-          if (failed) return;
-          if (ev.lengthComputable && ev.total > 0) {
-            loadedPerStream[i] = ev.loaded;
-            emit();
-          }
-        };
-
-        xhr.onload = () => {
-          if (failed) return;
-          if (xhr.status >= 200 && xhr.status < 400) {
-            loadedPerStream[i] = blobSize;
-            completed += 1;
-            emit();
-            if (completed === streamCount) {
-              cleanup();
-              const totalSec = Math.max(0.08, (performance.now() - startAll) / 1000);
-              const totalBytes = blobSize * streamCount;
-              const overallMbps = (totalBytes * 8) / (totalSec * 1_000_000);
-              let finalMbps = overallMbps;
-              if (throughputSamples.length >= 3) {
-                const sorted = [...throughputSamples].sort((a, b) => a - b);
-                const trimmed = sorted.slice(Math.floor(sorted.length * 0.2));
-                const trimmedAvg = trimmed.reduce((a, b) => a + b, 0) / trimmed.length;
-                finalMbps = Math.max(overallMbps, trimmedAvg * 0.7 + overallMbps * 0.3);
-              }
-              const rounded = round2(Math.max(0.05, finalMbps));
-              onProgress?.(rounded, 1);
-              resolve(rounded);
-            }
-          } else {
-            failed = true;
-            abortAll();
-            cleanup();
-            reject(new Error(`Upload HTTP ${xhr.status}`));
-          }
-        };
-
-        xhr.onerror = () => {
-          if (failed) return;
-          failed = true;
-          abortAll();
-          cleanup();
-          reject(new Error('Upload network error'));
-        };
-
-        xhr.send(payload);
+        launchWorker(i);
       }
     });
 
   try {
-    return await runParallelUpload(
-      (idx) => `https://speed.cloudflare.com/__up?cb=${Date.now()}_${idx}`,
-      perStreamBytes,
-      streams
+    return await runSustainedUpload(
+      (idx, round) =>
+        `https://speed.cloudflare.com/__up?cb=${Date.now()}_${idx}_${round}_${Math.random()
+          .toString(36)
+          .slice(2)}`,
+      streams,
+      initialChunkBytes,
+      5_000_000
     );
   } catch (err) {
     if (signal?.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
       throw new DOMException('Aborted', 'AbortError');
     }
-    // Single-stream fallback on httpbin.org
+    // Fallback to httpbin.org with sustained single-stream loop
     try {
-      return await runParallelUpload(() => 'https://httpbin.org/post', 512_000, 1);
+      return await runSustainedUpload(
+        () => 'https://httpbin.org/post',
+        1,
+        256_000,
+        1_000_000
+      );
     } catch (fallbackErr) {
       if (
         signal?.aborted ||

@@ -34,8 +34,8 @@ interface Props {
 const STAGE_LABELS: Record<TestStage, string> = {
   idle: 'جاهز لبدء الفحص التلقائي',
   isp: 'جاري جلب اسم الشركة المجهزة...',
-  download: 'جاري قياس سرعة التنزيل (متعدد المسارات)...',
-  upload: 'جاري قياس سرعة الرفع (متعدد المسارات)...',
+  download: 'جاري قياس سرعة التنزيل الحقيقية (10 ثوانٍ)...',
+  upload: 'جاري قياس سرعة الرفع الحقيقية (10 ثوانٍ)...',
   done: 'اكتمل الفحص بنجاح',
   error: 'حدث خطأ أثناء الفحص',
 };
@@ -56,6 +56,8 @@ export const TaskSpeedTestModal: React.FC<Props> = ({
 }) => {
   const [stage, setStage] = useState<TestStage>('idle');
   const [stageProgress, setStageProgress] = useState(0);
+  const [phaseElapsedSec, setPhaseElapsedSec] = useState(0);
+  const [phaseTotalSec, setPhaseTotalSec] = useState(10);
   const [liveGaugeMbps, setLiveGaugeMbps] = useState(0);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -111,6 +113,8 @@ export const TaskSpeedTestModal: React.FC<Props> = ({
     setUploadMbps(null);
     setLiveGaugeMbps(0);
     setStageProgress(0);
+    setPhaseElapsedSec(0);
+    setPhaseTotalSec(10);
     setTestedAt(null);
     setServerLocation(undefined);
 
@@ -126,15 +130,19 @@ export const TaskSpeedTestModal: React.FC<Props> = ({
       }
       setStageProgress(1);
 
-      // 2. Multi-stream Real Download Speed (Cloudflare Edge)
+      // 2. Sustained 10s Multi-stream Download Speed (Cloudflare Edge)
       setStage('download');
       setStageProgress(0);
+      setPhaseElapsedSec(0);
+      setPhaseTotalSec(10);
       const dlRes = await measureDownloadSpeed(
-        (liveMbps, ratio, loc) => {
+        (liveMbps, ratio, meta) => {
           setLiveGaugeMbps(liveMbps);
           setDownloadMbps(liveMbps);
           setStageProgress(ratio);
-          if (loc) setServerLocation(loc);
+          if (meta?.serverLocation) setServerLocation(meta.serverLocation);
+          if (typeof meta?.elapsedSec === 'number') setPhaseElapsedSec(meta.elapsedSec);
+          if (typeof meta?.totalSec === 'number') setPhaseTotalSec(meta.totalSec);
         },
         controller.signal
       );
@@ -144,15 +152,19 @@ export const TaskSpeedTestModal: React.FC<Props> = ({
       setLiveGaugeMbps(dlRes.mbps);
       setStageProgress(1);
 
-      // 3. Multi-stream Real Upload Speed (Cloudflare Edge)
+      // 3. Sustained 10s Multi-stream Upload Speed (Cloudflare Edge, server-confirmed)
       setStage('upload');
       setStageProgress(0);
+      setPhaseElapsedSec(0);
+      setPhaseTotalSec(10);
       const ulMbps = await measureUploadSpeed(
         dlRes.mbps,
-        (liveMbps, ratio) => {
+        (liveMbps, ratio, meta) => {
           setLiveGaugeMbps(liveMbps);
           setUploadMbps(liveMbps);
           setStageProgress(ratio);
+          if (typeof meta?.elapsedSec === 'number') setPhaseElapsedSec(meta.elapsedSec);
+          if (typeof meta?.totalSec === 'number') setPhaseTotalSec(meta.totalSec);
         },
         controller.signal
       );
@@ -305,7 +317,7 @@ export const TaskSpeedTestModal: React.FC<Props> = ({
           <div className="p-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-500/35 text-[11px] sm:text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2 font-medium">
             <ShieldAlert className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
             <span>
-              فحص حقيقي تلقائي بالكامل على سيرفرات <strong>Cloudflare Speed Edge</strong> متعددة المسارات — لا يمكن إتمام المهمة قبل اكتمال القياس.
+              فحص حقيقي مستمر لمدة <strong>~20 ثانية</strong> (10 ث للتنزيل + 10 ث للرفع) على سيرفرات <strong>Cloudflare Speed Edge</strong> مع استبعاد التذبذب الابتدائي لضمان أدق قراءة — لا يمكن إتمام المهمة قبل اكتمال القياس.
             </span>
           </div>
 
@@ -365,11 +377,25 @@ export const TaskSpeedTestModal: React.FC<Props> = ({
                 </div>
               )}
 
+              {(stage === 'download' || stage === 'upload') && (
+                <div className="text-[11px] font-bold text-slate-600 dark:text-slate-400 tabular-nums">
+                  {stage === 'download' ? 'التنزيل' : 'الرفع'}:{' '}
+                  <span className="text-slate-900 dark:text-white" dir="ltr">
+                    {phaseElapsedSec.toFixed(1)} / {phaseTotalSec}
+                  </span>{' '}
+                  ثانية
+                </div>
+              )}
+
               {(isRunning || stage === 'done') && (
                 <div className="w-full h-1.5 bg-slate-200 dark:bg-slate-800 rounded-full overflow-hidden">
                   <div
                     className={`h-full transition-all duration-150 ${
-                      stage === 'done' ? 'bg-emerald-500' : 'bg-sky-500'
+                      stage === 'done'
+                        ? 'bg-emerald-500'
+                        : stage === 'upload'
+                        ? 'bg-indigo-500'
+                        : 'bg-sky-500'
                     }`}
                     style={{ width: `${overallPercent}%` }}
                   />
