@@ -14,6 +14,8 @@ interface Props {
   onToggleTheme: () => void;
   initialShowDisabled?: boolean;
   onClearDisabledNotice?: () => void;
+  credentialsChangedNotice?: boolean;
+  onClearCredentialsNotice?: () => void;
 }
 
 // Convert Eastern Arabic & Persian numerals (٠-٩) to standard ASCII (0-9)
@@ -29,6 +31,8 @@ export const LoginScreen: React.FC<Props> = ({
   onToggleTheme,
   initialShowDisabled = false,
   onClearDisabledNotice,
+  credentialsChangedNotice = false,
+  onClearCredentialsNotice,
 }) => {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -71,10 +75,16 @@ export const LoginScreen: React.FC<Props> = ({
       found = pool.find((u) => u.fullName.toLowerCase() === rawUser);
     }
 
-    // 4. Manager aliases
+    // 4. Manager aliases (only when manager account still uses default alias username)
     if (!found) {
       if (['admin', 'مدير', 'المدير', 'manager', 'احمد', 'أحمد', 'المهندس'].some(a => rawUser.includes(a))) {
-        found = pool.find((u) => u.role === 'manager' || u.username === 'admin');
+        const mgr = pool.find((u) => u.role === 'manager' || u.username === 'admin');
+        if (mgr) {
+          const mgrUsername = mgr.username.trim().toLowerCase();
+          if (['admin', 'manager'].includes(mgrUsername) || mgrUsername === rawUser) {
+            found = mgr;
+          }
+        }
       }
     }
 
@@ -88,8 +98,8 @@ export const LoginScreen: React.FC<Props> = ({
       return;
     }
 
-    // Check password if set
-    if (found.password && cleanPassword && found.password !== cleanPassword) {
+    // Strictly verify password if configured on the account
+    if (found.password && found.password.trim() !== cleanPassword) {
       setError('كلمة المرور غير صحيحة. يرجى التأكد من كتابة كلمة المرور الصحيحة.');
       return;
     }
@@ -103,6 +113,7 @@ export const LoginScreen: React.FC<Props> = ({
 
     // Log the user in
     setDisabledAccount(null);
+    onClearCredentialsNotice?.();
     onLogin(found);
   };
 
@@ -160,6 +171,13 @@ export const LoginScreen: React.FC<Props> = ({
         ) : (
         <div className="bg-white/95 dark:bg-slate-900/90 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 sm:p-8 shadow-xl dark:shadow-2xl backdrop-blur-md">
           <form onSubmit={handleSubmit} className="space-y-4">
+            {credentialsChangedNotice && !error && (
+              <div className="p-3 bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/25 rounded-xl text-xs text-amber-800 dark:text-amber-300 font-semibold flex items-start gap-2">
+                <Lock className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400 mt-0.5" />
+                <span>تم تغيير اسم المستخدم أو كلمة المرور — يرجى تسجيل الدخول بالبيانات الجديدة.</span>
+              </div>
+            )}
+
             {error && (
               <div className="p-3 bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/20 rounded-xl text-xs text-rose-700 dark:text-rose-300 font-medium flex items-start gap-2">
                 <ShieldAlert className="w-4 h-4 shrink-0 text-rose-600 dark:text-rose-400 mt-0.5" />

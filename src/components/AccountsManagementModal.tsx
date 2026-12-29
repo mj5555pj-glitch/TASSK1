@@ -388,9 +388,20 @@ export const AccountsManagementModal: React.FC<Props> = ({
       permissions: finalPermissions,
     };
 
+    const isEditingSelf = Boolean(editingUser && editingUser.id === currentUser.id);
+    const selfCredentialsChanged = Boolean(
+      isEditingSelf &&
+        editingUser &&
+        (editingUser.username.trim().toLowerCase() !== cleanUsername ||
+          (editingUser.password ?? '').trim() !== password.trim())
+    );
+
     try {
       setIsSubmitting(true);
       await onSaveUser(userToSave);
+      if (selfCredentialsChanged) {
+        return;
+      }
       setSuccessToast(
         editingUser
           ? `تم تحديث حساب وصلاحيات (${userToSave.fullName}) بنجاح.`

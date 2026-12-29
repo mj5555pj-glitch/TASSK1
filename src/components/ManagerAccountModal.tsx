@@ -148,9 +148,16 @@ export const ManagerAccountModal: React.FC<Props> = ({
       specialty: specialty.trim() || 'إدارة العمليات وتوجيه الفنيين',
     };
 
+    const credentialsChanged =
+      manager.username.trim().toLowerCase() !== cleanUser ||
+      (manager.password ?? '').trim() !== cleanPass;
+
     try {
       setIsSubmitting(true);
       await onSave(updatedUser);
+      if (credentialsChanged) {
+        return;
+      }
       setSuccessToast('تم حفظ وتحديث بيانات حساب المدير بنجاح في فايبر بيس!');
       setTimeout(() => {
         setSuccessToast(null);

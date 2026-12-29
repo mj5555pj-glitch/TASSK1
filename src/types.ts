@@ -37,6 +37,7 @@ export interface User {
   isActive?: boolean; // Whether the account is active/enabled (defaults true)
   disabledAt?: string | null; // ISO timestamp when account was disabled by manager
   disabledBy?: string; // Full name of manager who disabled the account
+  credentialsUpdatedAt?: string; // ISO timestamp when username or password was last changed
 }
 
 // Allowed task types including Delivery (دلفري)

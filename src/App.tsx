@@ -196,6 +196,7 @@ export default function App() {
   const [showCardOrderModal, setShowCardOrderModal] = useState(false);
   const [showFirebaseUsageModal, setShowFirebaseUsageModal] = useState(false);
   const [showDisabledNoticeAfterLogout, setShowDisabledNoticeAfterLogout] = useState(false);
+  const [showCredentialsChangedNotice, setShowCredentialsChangedNotice] = useState(false);
   const [cardOrderSettings, setCardOrderSettings] = useState<CardOrderSettings>(DEFAULT_CARD_ORDER_SETTINGS);
   const [whatsappTemplate, setWhatsappTemplate] = useState<string>(DEFAULT_WHATSAPP_TEMPLATE);
   const [followUpWhatsAppTemplate, setFollowUpWhatsAppTemplate] = useState<string>(DEFAULT_FOLLOW_UP_WHATSAPP_TEMPLATE);
@@ -322,6 +323,30 @@ export default function App() {
     return await captureCurrentGeolocation(meta, forceFresh);
   };
 
+  const forceLogoutSession = (reason: 'disabled' | 'credentials_changed') => {
+    loggedSessionUserIdRef.current = null;
+    lastTechPresenceAtRef.current = 0;
+    currentUserRef.current = null;
+    setCurrentUser(null);
+    setLoggedUser(null);
+    setTechSubPage('home');
+    setShowAccountsModal(false);
+    setShowManagerAccountModal(false);
+    setShowWhatsAppTemplateModal(false);
+    setShowDeductionsModal(false);
+    setShowCardOrderModal(false);
+    setShowFirebaseUsageModal(false);
+    setWhatsAppModalTask(null);
+    if (reason === 'disabled') {
+      setShowDisabledNoticeAfterLogout(true);
+      setShowCredentialsChangedNotice(false);
+    } else {
+      setShowCredentialsChangedNotice(true);
+      setShowDisabledNoticeAfterLogout(false);
+    }
+    setIsLoaded(true);
+  };
+
   // 1) Minimal bootstrap: restore local session + subscribe only to users & cached card order.
   //    All operational collections wait until the user logs in and are gated by role/permissions.
   useEffect(() => {
@@ -334,6 +359,7 @@ export default function App() {
         setCurrentUser(null);
         currentUserRef.current = null;
         setShowDisabledNoticeAfterLogout(true);
+        setShowCredentialsChangedNotice(false);
         setIsLoaded(true);
       } else {
         setLoggedUser(saved);
@@ -355,21 +381,18 @@ export default function App() {
         const found = loadedUsers.find((u) => u.id === active.id);
         if (found) {
           if (!isAccountActive(found)) {
-            loggedSessionUserIdRef.current = null;
-            lastTechPresenceAtRef.current = 0;
-            currentUserRef.current = null;
-            setCurrentUser(null);
-            setLoggedUser(null);
-            setTechSubPage('home');
-            setShowAccountsModal(false);
-            setShowManagerAccountModal(false);
-            setShowWhatsAppTemplateModal(false);
-            setShowDeductionsModal(false);
-            setShowCardOrderModal(false);
-            setShowFirebaseUsageModal(false);
-            setWhatsAppModalTask(null);
-            setShowDisabledNoticeAfterLogout(true);
-            setIsLoaded(true);
+            forceLogoutSession('disabled');
+            return;
+          }
+          const usernameChanged =
+            found.username.trim().toLowerCase() !== active.username.trim().toLowerCase();
+          const passwordChanged =
+            (found.password ?? '').trim() !== (active.password ?? '').trim();
+          const credTimestampChanged =
+            Boolean(found.credentialsUpdatedAt) &&
+            found.credentialsUpdatedAt !== active.credentialsUpdatedAt;
+          if (usernameChanged || passwordChanged || credTimestampChanged) {
+            forceLogoutSession('credentials_changed');
             return;
           }
           setLoggedUser(found);
@@ -1035,9 +1058,11 @@ export default function App() {
   const handleLogin = (user: User) => {
     if (!isAccountActive(user)) {
       setShowDisabledNoticeAfterLogout(true);
+      setShowCredentialsChangedNotice(false);
       return;
     }
     setShowDisabledNoticeAfterLogout(false);
+    setShowCredentialsChangedNotice(false);
     loggedSessionUserIdRef.current = null;
     setLoggedUser(user);
     setCurrentUser(user);
@@ -1057,6 +1082,7 @@ export default function App() {
     loggedSessionUserIdRef.current = null;
     lastTechPresenceAtRef.current = 0;
     currentUserRef.current = null;
+    setShowCredentialsChangedNotice(false);
     setTechSubPage('home');
     setLoggedUser(null);
     setCurrentUser(null);
@@ -1387,21 +1413,58 @@ export default function App() {
     return await purgeExpiredTasksFromFirebase(tasks);
   };
 
+  const prepareAccountForCredentialTracking = (account: User) => {
+    const normalizedUsername = account.username.trim().toLowerCase();
+    const normalizedPassword = (account.password ?? '').trim();
+    const isSelf = currentUserRef.current?.id === account.id;
+    const prevAccount =
+      users.find((u) => u.id === account.id) ??
+      (isSelf ? currentUserRef.current ?? undefined : undefined);
+
+    const credentialsChanged = Boolean(
+      prevAccount &&
+        (prevAccount.username.trim().toLowerCase() !== normalizedUsername ||
+          (prevAccount.password ?? '').trim() !== normalizedPassword)
+    );
+
+    const userToSave: User = credentialsChanged
+      ? {
+          ...account,
+          username: normalizedUsername,
+          password: normalizedPassword,
+          credentialsUpdatedAt: new Date().toISOString(),
+        }
+      : {
+          ...account,
+          username: normalizedUsername,
+          password: normalizedPassword,
+        };
+
+    return { userToSave, credentialsChanged, isSelf };
+  };
+
   // Unified Account Management (all roles & permissions)
   const handleSaveAccount = async (account: User) => {
-    await saveUserToFirebase(account);
-    if (currentUserRef.current?.id === account.id) {
-      setLoggedUser(account);
-      setCurrentUser(account);
-      currentUserRef.current = account;
-    }
+    const { userToSave, credentialsChanged, isSelf } = prepareAccountForCredentialTracking(account);
+    await saveUserToFirebase(userToSave);
     setUsers((prev) => {
-      const next = prev.some((u) => u.id === account.id)
-        ? prev.map((u) => (u.id === account.id ? account : u))
-        : [...prev, account];
+      const next = prev.some((u) => u.id === userToSave.id)
+        ? prev.map((u) => (u.id === userToSave.id ? userToSave : u))
+        : [...prev, userToSave];
       saveUsersCache(next);
       return next;
     });
+    if (isSelf) {
+      if (credentialsChanged) {
+        forceLogoutSession('credentials_changed');
+        return;
+      }
+      if (currentUserRef.current?.id === userToSave.id) {
+        setLoggedUser(userToSave);
+        setCurrentUser(userToSave);
+        currentUserRef.current = userToSave;
+      }
+    }
     playSuccessSound();
   };
 
@@ -1418,17 +1481,23 @@ export default function App() {
 
   // Manager Self Account Update
   const handleSaveManager = async (updatedManager: User) => {
-    await saveUserToFirebase(updatedManager);
-    setLoggedUser(updatedManager);
-    setCurrentUser(updatedManager);
-    currentUserRef.current = updatedManager;
+    const { userToSave, credentialsChanged, isSelf } =
+      prepareAccountForCredentialTracking(updatedManager);
+    await saveUserToFirebase(userToSave);
     setUsers((prev) => {
-      const next = prev.some((u) => u.id === updatedManager.id)
-        ? prev.map((u) => (u.id === updatedManager.id ? updatedManager : u))
-        : [updatedManager, ...prev];
+      const next = prev.some((u) => u.id === userToSave.id)
+        ? prev.map((u) => (u.id === userToSave.id ? userToSave : u))
+        : [userToSave, ...prev];
       saveUsersCache(next);
       return next;
     });
+    if (isSelf && credentialsChanged) {
+      forceLogoutSession('credentials_changed');
+      return;
+    }
+    setLoggedUser(userToSave);
+    setCurrentUser(userToSave);
+    currentUserRef.current = userToSave;
     playSuccessSound();
   };
 
@@ -2017,6 +2086,8 @@ export default function App() {
           onToggleTheme={handleToggleTheme}
           initialShowDisabled={showDisabledNoticeAfterLogout}
           onClearDisabledNotice={() => setShowDisabledNoticeAfterLogout(false)}
+          credentialsChangedNotice={showCredentialsChangedNotice}
+          onClearCredentialsNotice={() => setShowCredentialsChangedNotice(false)}
         />
       </>
     );
