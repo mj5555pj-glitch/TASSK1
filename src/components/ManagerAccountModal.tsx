@@ -26,6 +26,7 @@ import {
   Info,
   Building2,
   CalendarClock,
+  AtSign,
 } from 'lucide-react';
 
 interface Props {
@@ -36,6 +37,7 @@ interface Props {
   deductionSettings: DeductionSettings;
   onSave: (updatedManager: User) => Promise<void>;
   onSaveCompanyName?: (companyName: string) => Promise<void>;
+  onSaveUsernameExample?: (usernameExample: string) => Promise<void>;
   onSaveDeductionSettings: (settings: DeductionSettings) => Promise<void>;
   onOpenDeductionBalances?: () => void;
   onClose: () => void;
@@ -51,6 +53,7 @@ export const ManagerAccountModal: React.FC<Props> = ({
   deductionSettings,
   onSave,
   onSaveCompanyName,
+  onSaveUsernameExample,
   onSaveDeductionSettings,
   onOpenDeductionBalances,
   onClose,
@@ -59,6 +62,7 @@ export const ManagerAccountModal: React.FC<Props> = ({
 
   // Account & company fields
   const [companyName, setCompanyName] = useState(company?.name || manager.companyName || '');
+  const [usernameExample, setUsernameExample] = useState(company?.usernameExample || '');
   const [fullName, setFullName] = useState(manager.fullName || '');
   const [username, setUsername] = useState(manager.username || '');
   const [password, setPassword] = useState(manager.password || '');
@@ -178,6 +182,13 @@ export const ManagerAccountModal: React.FC<Props> = ({
         cleanCompanyName !== (company?.name || manager.companyName || '').trim()
       ) {
         await onSaveCompanyName(cleanCompanyName);
+      }
+      const cleanUsernameExample = usernameExample.trim().slice(0, 120);
+      if (
+        onSaveUsernameExample &&
+        cleanUsernameExample !== (company?.usernameExample || '').trim()
+      ) {
+        await onSaveUsernameExample(cleanUsernameExample);
       }
       await onSave(updatedUser);
       if (credentialsChanged) {
@@ -377,6 +388,32 @@ export const ManagerAccountModal: React.FC<Props> = ({
                     required
                   />
                 </div>
+              </div>
+            )}
+
+            {/* Username Example for Smart Auto-Paste */}
+            {company && (
+              <div>
+                <label className="block text-xs font-semibold text-sky-800 dark:text-sky-300 mb-1">
+                  مثال اليوزر (لتحديد الصيغة التي يتم قصها تلقائياً عند اللصق)
+                </label>
+                <div className="relative">
+                  <div className="absolute inset-y-0 right-0 pr-3 flex items-center pointer-events-none text-sky-500 dark:text-sky-400">
+                    <AtSign className="w-4 h-4" />
+                  </div>
+                  <input
+                    type="text"
+                    value={usernameExample}
+                    onChange={(e) => setUsernameExample(e.target.value)}
+                    placeholder="اكتب مثالاً لليوزر مثل: user-11-22@isp"
+                    dir="ltr"
+                    maxLength={120}
+                    className="w-full pr-9 pl-3 py-2 bg-sky-50/40 dark:bg-sky-950/20 border border-sky-300 dark:border-sky-500/40 rounded-xl text-xs sm:text-sm text-slate-900 dark:text-slate-100 text-right font-mono placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-sky-500"
+                  />
+                </div>
+                <span className="text-[10px] text-slate-500 dark:text-slate-400 mt-1 block">
+                  عند لصق رسالة في «إرسال المهام» أو «التفعيلات»، سيتم قص اليوزر المطابق لنفس شكل هذا المثال ووضعه في خانة اليوزر تلقائياً. (اتركه فارغاً للاعتماد على التعرف التلقائي الافتراضي)
+                </span>
               </div>
             )}
 

@@ -5727,6 +5727,25 @@ export async function updateCompanyDisabledPagesInFirebase(params: {
   }
 }
 
+export async function updateCompanyUsernameExampleInFirebase(params: {
+  companyId: string;
+  usernameExample: string;
+}): Promise<string> {
+  const cleanId = params.companyId.trim();
+  const cleanExample = params.usernameExample.trim().slice(0, 120);
+  if (!cleanId) return '';
+  try {
+    await updateDoc(doc(db, COMPANIES_COLLECTION, cleanId), {
+      usernameExample: cleanExample,
+      updatedAt: new Date().toISOString(),
+    });
+    return cleanExample;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `${COMPANIES_COLLECTION}/${cleanId}`);
+    throw error;
+  }
+}
+
 export async function updateCompanySubscriptionInFirebase(params: {
   company: CompanyRecord;
   plan: SubscriptionPlanId;

@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { User, AllowedTaskType, MaintenanceTask, TASK_TYPES } from '../types';
 import { formatIQD } from '../utils/warehouse';
 import { parsePastedTaskNotes } from '../utils/taskPasteParser';
+import { mightContainUsername } from '../utils/usernamePattern';
 import { findPreviousTasksByBg } from '../utils/activations';
 import { getAccountRoleLabel } from '../utils/permissions';
 import { ActionSignatureFooter } from './ActionSignatureFooter';
@@ -57,6 +58,7 @@ interface Props {
     data: DispatchSubmitPayload & { bg: string }
   ) => Promise<void>;
   onOpenWhatsAppTemplate?: () => void;
+  usernameExample?: string;
 }
 
 export const DispatchPage: React.FC<Props> = ({
@@ -65,6 +67,7 @@ export const DispatchPage: React.FC<Props> = ({
   tasks = [],
   onAddTask,
   onReopenTaskByBg,
+  usernameExample,
 }) => {
   const [selectedTaskType, setSelectedTaskType] = useState<AllowedTaskType>('صيانة');
   const [subscriberName, setSubscriberName] = useState('');
@@ -107,15 +110,10 @@ export const DispatchPage: React.FC<Props> = ({
     };
   }, []);
 
-  const handleNotesPaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
-    const pastedText = e.clipboardData?.getData('text') || '';
-    if (!pastedText.trim()) return;
-
-    const parsed = parsePastedTaskNotes(pastedText);
-    if (!parsed.didExtractAny) return;
-
-    e.preventDefault();
-
+  const applyParsedPaste = (
+    parsed: ReturnType<typeof parsePastedTaskNotes>,
+    nextNotes: string
+  ) => {
     const extractedItems: string[] = [];
 
     if (parsed.bg) {
@@ -135,6 +133,26 @@ export const DispatchPage: React.FC<Props> = ({
       extractedItems.push(parsed.detectedTaskType);
     }
 
+    setNotes(nextNotes);
+    setError(null);
+
+    if (extractedItems.length > 0) {
+      setPasteFeedback(`تم قص وتوزيع: ${extractedItems.join(' • ')}`);
+      if (pasteTimerRef.current) window.clearTimeout(pasteTimerRef.current);
+      pasteTimerRef.current = window.setTimeout(() => setPasteFeedback(null), 4000);
+    }
+  };
+
+  const handleNotesPaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const pastedText =
+      e.clipboardData?.getData('text/plain') || e.clipboardData?.getData('text') || '';
+    if (!pastedText.trim()) return;
+
+    const parsed = parsePastedTaskNotes(pastedText, usernameExample);
+    if (!parsed.didExtractAny) return;
+
+    e.preventDefault();
+
     const target = e.currentTarget;
     const start = target.selectionStart ?? notes.length;
     const end = target.selectionEnd ?? notes.length;
@@ -151,21 +169,31 @@ export const DispatchPage: React.FC<Props> = ({
       nextNotes = `${before}${leftNeedsBreak ? '\n' : ''}${insertion}${rightNeedsBreak ? '\n' : ''}${after}`.trim();
     }
 
-    setNotes(nextNotes);
-    setError(null);
+    applyParsedPaste(parsed, nextNotes);
+  };
 
-    if (extractedItems.length > 0) {
-      setPasteFeedback(`تم قص وتوزيع: ${extractedItems.join(' • ')}`);
-      if (pasteTimerRef.current) window.clearTimeout(pasteTimerRef.current);
-      pasteTimerRef.current = window.setTimeout(() => setPasteFeedback(null), 4000);
+  const handleNotesChange = (value: string) => {
+    // Support mobile keyboards / clipboard chips / autofill that insert text without firing onPaste
+    const delta = value.length - notes.length;
+    if (
+      delta >= 10 &&
+      (mightContainUsername(value, usernameExample) || /[0-9٠-٩۰-۹]{8,}/.test(value))
+    ) {
+      const parsed = parsePastedTaskNotes(value, usernameExample);
+      if (parsed.didExtractAny && (parsed.bg || parsed.phone || parsed.subscriberName)) {
+        applyParsedPaste(parsed, parsed.remainingNotes);
+        return;
+      }
     }
+    setNotes(value);
   };
 
   const handleBgPaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
-    const pastedText = e.clipboardData?.getData('text') || '';
+    const pastedText =
+      e.clipboardData?.getData('text/plain') || e.clipboardData?.getData('text') || '';
     if (!pastedText.trim()) return;
     if (/\s/.test(pastedText.trim()) || pastedText.includes('\n')) {
-      const parsed = parsePastedTaskNotes(pastedText);
+      const parsed = parsePastedTaskNotes(pastedText, usernameExample);
       if (parsed.bg) {
         e.preventDefault();
         setBg(parsed.bg);
@@ -696,7 +724,7 @@ export const DispatchPage: React.FC<Props> = ({
               </div>
               <textarea
                 value={notes}
-                onChange={(e) => setNotes(e.target.value)}
+                onChange={(e) => handleNotesChange(e.target.value)}
                 onPaste={handleNotesPaste}
                 rows={3}
                 placeholder="الصق تفاصيل المهمة هنا أو اكتب تفاصيل العطل والعنوان الدقيق..."

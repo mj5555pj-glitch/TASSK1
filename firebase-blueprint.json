@@ -16,6 +16,7 @@
         "maxEmployees": { "type": "number" },
         "isTrial": { "type": "boolean" },
         "disabledPages": { "type": "array", "items": { "type": "string" }, "maxItems": 30 },
+        "usernameExample": { "type": "string", "maxLength": 120 },
         "createdAt": { "type": "string", "maxLength": 50 },
         "updatedAt": { "type": "string", "maxLength": 50 },
         "createdBy": { "type": "string", "maxLength": 120 },

@@ -127,6 +127,7 @@ import {
   updateCompanyNameInFirebase,
   updateCompanyMaxEmployeesInFirebase,
   updateCompanyDisabledPagesInFirebase,
+  updateCompanyUsernameExampleInFirebase,
   updateCompanySubscriptionInFirebase,
   updateCompanyActiveStatusInFirebase,
   deleteCompanyAndUsersInFirebase,
@@ -210,7 +211,6 @@ import { TechnicianLocationsPage } from './components/TechnicianLocationsPage';
 import { MaterialRequestsPanel } from './components/MaterialRequestsPanel';
 import { FollowUpPage } from './components/FollowUpPage';
 import { CardOrderModal } from './components/CardOrderModal';
-import { FirebaseUsageModal } from './components/FirebaseUsageModal';
 import { DEFAULT_CARD_ORDER_SETTINGS } from './utils/cardOrder';
 import { AppTheme, getStoredTheme, applyThemeToDocument } from './utils/theme';
 import { ShieldAlert, PackagePlus } from 'lucide-react';
@@ -233,7 +233,6 @@ export default function App() {
   const [whatsAppTemplateInitialTab, setWhatsAppTemplateInitialTab] = useState<'technician' | 'follow_up' | 'activations'>('technician');
   const [showDeductionsModal, setShowDeductionsModal] = useState(false);
   const [showCardOrderModal, setShowCardOrderModal] = useState(false);
-  const [showFirebaseUsageModal, setShowFirebaseUsageModal] = useState(false);
   const [showDisabledNoticeAfterLogout, setShowDisabledNoticeAfterLogout] = useState(false);
   const [showCredentialsChangedNotice, setShowCredentialsChangedNotice] = useState(false);
   const [showSessionRevokedNotice, setShowSessionRevokedNotice] = useState(false);
@@ -396,7 +395,6 @@ export default function App() {
     setShowWhatsAppTemplateModal(false);
     setShowDeductionsModal(false);
     setShowCardOrderModal(false);
-    setShowFirebaseUsageModal(false);
     setWhatsAppModalTask(null);
     if (reason === 'disabled') {
       setShowDisabledNoticeAfterLogout(true);
@@ -1948,6 +1946,17 @@ export default function App() {
     playSuccessSound();
   };
 
+  const handleSaveUsernameExample = async (usernameExample: string) => {
+    const actor = currentUserRef.current || currentUser;
+    if (!actor || !actor.companyId) return;
+    const saved = await updateCompanyUsernameExampleInFirebase({
+      companyId: actor.companyId,
+      usernameExample,
+    });
+    setActiveCompany((prev) => (prev ? { ...prev, usernameExample: saved } : prev));
+    playSuccessSound();
+  };
+
   const handleRegisterTrial = async (params: {
     companyName: string;
     fullName: string;
@@ -2868,11 +2877,6 @@ export default function App() {
             ? () => setShowCardOrderModal(true)
             : undefined
         }
-        onOpenFirebaseUsage={
-          currentUser.role === 'manager'
-            ? () => setShowFirebaseUsageModal(true)
-            : undefined
-        }
         companyName={activeCompany?.name || currentUser.companyName}
         subscriptionRemainingDays={
           currentUser.role === 'manager' && activeCompany
@@ -2957,6 +2961,7 @@ export default function App() {
                 tasks={tasks}
                 onAddTask={handleAddTask}
                 onReopenTaskByBg={handleReopenTaskByBg}
+                usernameExample={activeCompany?.usernameExample}
                 onOpenWhatsAppTemplate={
                   effectivePerms.canEditWhatsAppTemplate
                     ? () => setShowWhatsAppTemplateModal(true)
@@ -3038,6 +3043,7 @@ export default function App() {
                 activations={activations}
                 outletSettlements={outletSettlements}
                 activationSettings={activationSettings}
+                usernameExample={activeCompany?.usernameExample}
                 onAddActivation={async (params) => {
                   return await addActivationToFirebase({
                     ...params,
@@ -3285,6 +3291,7 @@ export default function App() {
           deductionSettings={deductionSettings}
           onSave={handleSaveManager}
           onSaveCompanyName={handleSaveCompanyName}
+          onSaveUsernameExample={handleSaveUsernameExample}
           onSaveDeductionSettings={handleSaveDeductionSettings}
           onOpenDeductionBalances={() => setShowDeductionsModal(true)}
           onClose={() => setShowManagerAccountModal(false)}
@@ -3342,11 +3349,6 @@ export default function App() {
           }}
           onClose={() => setShowCardOrderModal(false)}
         />
-      )}
-
-      {/* Firebase Usage & Spark Free-Tier Monitor Modal (Manager Only) */}
-      {showFirebaseUsageModal && currentUser.role === 'manager' && (
-        <FirebaseUsageModal onClose={() => setShowFirebaseUsageModal(false)} />
       )}
 
       {/* Footer */}

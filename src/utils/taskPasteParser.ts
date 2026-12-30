@@ -1,4 +1,5 @@
 import { AllowedTaskType } from '../types';
+import { extractUsernameFromText } from './usernamePattern';
 
 export interface ParsedTaskPasteResult {
   subscriberName: string | null;
@@ -65,6 +66,10 @@ function normalizePhoneDigits(rawPhone: string): string {
     return '0' + digits;
   }
   return digits;
+}
+
+function isDigitChar(ch: string | undefined): boolean {
+  return Boolean(ch && /[0-9٠-٩۰-۹]/.test(ch));
 }
 
 const NON_NAME_KEYWORDS = new Set([
@@ -209,19 +214,16 @@ function isLikelyPersonName(raw: string, allowSingleWord = false): boolean {
   if (!cleaned || cleaned.length < 2 || cleaned.length > 75) return false;
   if (cleaned.includes('@') || /https?:\/\/|www\./i.test(cleaned)) return false;
   if (/[0-9٠-٩۰-۹]/.test(cleaned)) return false;
-  // Must contain Arabic or Latin letters
   if (!/[\u0621-\u064aA-Za-z]/.test(cleaned)) return false;
 
   const words = cleaned.split(/\s+/).filter(Boolean);
   const minWords = allowSingleWord ? 1 : 2;
   if (words.length < minWords || words.length > 6) return false;
 
-  // Reject if any word is a known technical/domain/status keyword
   for (const w of words) {
     const normWord = normalizeArabicForMatch(w).replace(/[^\u0621-\u064aa-z]/g, '');
     if (!normWord) continue;
     if (NON_NAME_KEYWORDS.has(normWord)) return false;
-    // Also check without leading "ال"
     if (normWord.startsWith('ال') && normWord.length > 3 && NON_NAME_KEYWORDS.has(normWord.slice(2))) {
       return false;
     }
@@ -236,9 +238,8 @@ function cleanupNotesText(text: string): string {
     .map((line) =>
       line
         .replace(BIDI_CHARS_RE, '')
-        // Remove dangling empty labels left after cutting phone or name
         .replace(
-          /^\s*(?:bg|user(?:name)?|اليوزر|اسم\s+المستخدم|الحساب|رقم\s+الهاتف|رقم\s+الموبايل|رقم\s+الجوال|رقم\s+التلفون|الهاتف|الموبايل|موبايل|التلفون|تلفون|تليفون|جوال|هاتف|الرقم|رقم|اسم\s+المشترك|اسم\s+العميل|اسم\s+الزبون|المشترك|العميل|الزبون|الاسم|اسم|phone|tel|mobile|name)\s*[:：\-–—]*\s*$/i,
+          /^\s*(?:bg|البي\s*جي|بي\s*جي|user(?:\s*name)?|account|id|اليوزر|يوزر|اسم\s+المستخدم|الحساب|رقم\s+الهاتف|رقم\s+الموبايل|رقم\s+الجوال|رقم\s+التلفون|الهاتف|الموبايل|موبايل|التلفون|تلفون|تليفون|جوال|هاتف|الرقم|رقم|اسم\s+المشترك|اسم\s+العميل|اسم\s+الزبون|المشترك|العميل|الزبون|الاسم|اسم|phone|tel|mobile|name)\s*[:：\-–—]*\s*$/i,
           ''
         )
         .replace(/\b(?:null|undefined)\b/gi, ' ')
@@ -253,14 +254,73 @@ function cleanupNotesText(text: string): string {
 }
 
 /**
+ * Finds the first Iraqi mobile phone (or explicitly labeled phone) without lookbehinds
+ * so it stays compatible with older mobile Safari / WebView engines.
+ */
+function findPhoneInText(text: string): { fullStart: number; fullEnd: number; normalized: string } | null {
+  const phoneLabelPart =
+    '(?:(?:رقم\\s+الهاتف|رقم\\s+الموبايل|رقم\\s+الجوال|رقم\\s+التلفون|الهاتف|الموبايل|موبايل|التلفون|تلفون|تليفون|جوال|هاتف|الرقم|رقم|اتصال|تواصل|phone|tel|mobile)\\s*[:：\\-–—]*\\s*)';
+  const d = '[0-9٠-٩۰-۹]';
+  const sep = '[\\s\\-./()]*';
+  const iraqiPhoneCore = `(?:(?:\\+|00|٠٠|۰۰)?(?:964|٩٦٤|۹۶۴)${sep}[0٠۰]?|[0٠۰])?[7٧۷][3-9٣-٩۳-۹](?:${sep}${d}){8}`;
+
+  const iraqiRe = new RegExp(`(${phoneLabelPart}?)(${iraqiPhoneCore})`, 'gi');
+  let m: RegExpExecArray | null;
+  while ((m = iraqiRe.exec(text)) !== null) {
+    const labelPart = m[1] || '';
+    const phonePart = m[2] || '';
+    const phoneStart = m.index + labelPart.length;
+    const phoneEnd = phoneStart + phonePart.length;
+    if (isDigitChar(text[phoneStart - 1]) || isDigitChar(text[phoneEnd])) {
+      continue;
+    }
+    const normalized = normalizePhoneDigits(phonePart);
+    if (normalized.length >= 10 && normalized.length <= 15) {
+      return {
+        fullStart: m.index,
+        fullEnd: m.index + m[0].length,
+        normalized,
+      };
+    }
+  }
+
+  const labeledGenericRe = new RegExp(
+    `(${phoneLabelPart})(\\+?${d}(?:${sep}${d}){8,13})`,
+    'gi'
+  );
+  while ((m = labeledGenericRe.exec(text)) !== null) {
+    const labelPart = m[1] || '';
+    const phonePart = m[2] || '';
+    const phoneStart = m.index + labelPart.length;
+    const phoneEnd = phoneStart + phonePart.length;
+    if (isDigitChar(text[phoneStart - 1]) || isDigitChar(text[phoneEnd])) {
+      continue;
+    }
+    const normalized = normalizePhoneDigits(phonePart);
+    if (normalized.length >= 10 && normalized.length <= 15) {
+      return {
+        fullStart: m.index,
+        fullEnd: m.index + m[0].length,
+        normalized,
+      };
+    }
+  }
+
+  return null;
+}
+
+/**
  * Parses text pasted into the Notes field on the Dispatch page:
- * - Cuts BG username (e.g. bg-11-11-11@hr) -> returns bg
+ * - Cuts username (using optional company-configured example + labels + @ patterns) -> returns bg
  * - Cuts phone number -> returns normalized phone
  * - Cuts subscriber name -> returns subscriberName
  * - Detects 'ضعف', 'تنصيب' or 'دلفري' -> returns detectedTaskType
- * - Returns cleaned remainingNotes with BG, phone & name removed
+ * - Returns cleaned remainingNotes with username, phone & name removed
  */
-export function parsePastedTaskNotes(rawText: string): ParsedTaskPasteResult {
+export function parsePastedTaskNotes(
+  rawText: string,
+  usernameExample?: string | null
+): ParsedTaskPasteResult {
   const cleanedInput = rawText.replace(BIDI_CHARS_RE, '');
   if (!cleanedInput.trim()) {
     return {
@@ -282,76 +342,49 @@ export function parsePastedTaskNotes(rawText: string): ParsedTaskPasteResult {
   let inlineBeforePhone = '';
   let inlineAfterPhone = '';
 
-  // 0. Extract & cut BG (e.g. bg-11-11-11@hr, BG_12_34@hr, labeled BG: xxx)
-  const bgLabelPart =
-    '(?:(?:اسم\\s+المستخدم|اليوزر|يوزر|الحساب|user(?:name)?|bg\\s*code|البي\\s*جي|بي\\s*جي|bg)\\s*[:：\\-–—]*\\s*)?';
-  const bgPriorityRe = new RegExp(
-    `(${bgLabelPart})(bg[-_a-z0-9.]+@[a-z0-9._-]+)`,
-    'i'
-  );
-  const bgSpacedRe = new RegExp(
-    `(${bgLabelPart})(bg\\s*[-_]?\\s*[0-9٠-٩۰-۹]+(?:\\s*[-_.]\\s*[0-9٠-٩۰-۹]+)+\\s*@\\s*[a-z0-9._-]+)`,
-    'i'
-  );
-  const genericAccountRe = new RegExp(
-    `(${bgLabelPart})([a-z][a-z0-9._-]{2,}@[a-z0-9.-]+)`,
-    'i'
-  );
-  const labeledBgOnlyRe =
-    /((?:bg|البي\s*جي|بي\s*جي)\s*[:：\-–—]+\s*)([a-z0-9._@-]+)/i;
+  const cleanExample = (usernameExample || '').trim();
+  const exampleIsNumericOnly = /^[0-9٠-٩۰-۹]+$/.test(cleanExample);
 
-  const bgMatch =
-    working.match(bgPriorityRe) ||
-    working.match(bgSpacedRe) ||
-    working.match(genericAccountRe) ||
-    working.match(labeledBgOnlyRe);
-
-  if (bgMatch && typeof bgMatch.index === 'number') {
-    const fullMatch = bgMatch[0];
-    const candidateBg = toAsciiDigits(bgMatch[2]).replace(/\s+/g, '').trim();
-    if (candidateBg.length >= 3) {
-      extractedBg = candidateBg;
-      working =
-        working.slice(0, bgMatch.index) +
-        ' ' +
-        working.slice(bgMatch.index + fullMatch.length);
+  // 0. If the company example contains "@" or non-numeric chars, extract username before phone
+  // (numeric-only examples run AFTER phone extraction so Iraqi phone numbers are never mistaken for IDs).
+  if (!exampleIsNumericOnly) {
+    const bgMatch = extractUsernameFromText(working, cleanExample, {
+      allowNumericFallback: false,
+    });
+    if (bgMatch) {
+      extractedBg = bgMatch.value;
+      working = working.slice(0, bgMatch.fullStart) + ' ' + working.slice(bgMatch.fullEnd);
     }
   }
 
   // 1. Extract & cut phone number
-  // Match optional label + Iraqi mobile (or labeled generic phone) with ASCII/Arabic/Persian digits
-  const phoneLabelPart =
-    '(?:(?:رقم\\s+الهاتف|رقم\\s+الموبايل|رقم\\s+الجوال|رقم\\s+التلفون|الهاتف|الموبايل|موبايل|التلفون|تلفون|تليفون|جوال|هاتف|الرقم|رقم|اتصال|تواصل|phone|tel|mobile)\\s*[:：\\-–—]*\\s*)?';
-  const d = '[0-9٠-٩۰-۹]';
-  const sep = '[\\s\\-./()]*';
-  const iraqiPhoneCore = `(?:(?:\\+|00|٠٠|۰۰)?(?:964|٩٦٤|۹۶۴)${sep}[0٠۰]?|[0٠۰])?[7٧۷][3-9٣-٩۳-۹]${d}${sep}${d}{3}${sep}${d}{4}`;
+  const phoneMatch = findPhoneInText(working);
+  if (phoneMatch) {
+    extractedPhone = phoneMatch.normalized;
+    const beforeAll = working.slice(0, phoneMatch.fullStart);
+    const afterAll = working.slice(phoneMatch.fullEnd);
+    const beforeLines = beforeAll.split(/\r?\n/);
+    phoneCutLineIndex = beforeLines.length - 1;
+    inlineBeforePhone = beforeLines[beforeLines.length - 1] || '';
+    inlineAfterPhone = afterAll.split(/\r?\n/)[0] || '';
+    working = beforeAll + ' ' + afterAll;
+  }
 
-  const iraqiPhoneRe = new RegExp(
-    `(${phoneLabelPart})((?<![0-9٠-٩۰-۹])${iraqiPhoneCore}(?![0-9٠-٩۰-۹]))`,
-    'i'
-  );
-  const labeledGenericPhoneRe = new RegExp(
-    `((?:رقم\\s+الهاتف|رقم\\s+الموبايل|الهاتف|الموبايل|موبايل|تلفون|جوال|هاتف|الرقم|phone|tel|mobile)\\s*[:：\\-–—]*\\s*)(\\+?${d}(?:${sep}${d}){8,13})`,
-    'i'
-  );
-
-  const phoneMatch = working.match(iraqiPhoneRe) || working.match(labeledGenericPhoneRe);
-  if (phoneMatch && typeof phoneMatch.index === 'number') {
-    const fullMatch = phoneMatch[0];
-    const phonePart = phoneMatch[2];
-    const normalized = normalizePhoneDigits(phonePart);
-
-    if (normalized.length >= 10 && normalized.length <= 15) {
-      extractedPhone = normalized;
-
-      // Remember the line context around the phone for inline name fallback
-      const beforeAll = working.slice(0, phoneMatch.index);
-      const afterAll = working.slice(phoneMatch.index + fullMatch.length);
-      const beforeLines = beforeAll.split(/\r?\n/);
-      phoneCutLineIndex = beforeLines.length - 1;
-      inlineBeforePhone = beforeLines[beforeLines.length - 1] || '';
-      inlineAfterPhone = afterAll.split(/\r?\n/)[0] || '';
-
+  // 1b. Second username pass (handles numeric-only manager examples safely after phone is cut)
+  if (!extractedBg) {
+    const bgMatchAfter = extractUsernameFromText(working, cleanExample, {
+      allowNumericFallback: true,
+    });
+    if (bgMatchAfter) {
+      extractedBg = bgMatchAfter.value;
+      const beforeAll = working.slice(0, bgMatchAfter.fullStart);
+      const afterAll = working.slice(bgMatchAfter.fullEnd);
+      if (phoneCutLineIndex < 0) {
+        const beforeLines = beforeAll.split(/\r?\n/);
+        phoneCutLineIndex = beforeLines.length - 1;
+        inlineBeforePhone = beforeLines[beforeLines.length - 1] || '';
+        inlineAfterPhone = afterAll.split(/\r?\n/)[0] || '';
+      }
       working = beforeAll + ' ' + afterAll;
     }
   }

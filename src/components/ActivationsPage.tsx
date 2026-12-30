@@ -12,6 +12,7 @@ import { OutletCollectionsPanel } from './OutletCollectionsPanel';
 import { ActionSignatureFooter } from './ActionSignatureFooter';
 import { getAccountRoleLabel } from '../utils/permissions';
 import { parsePastedActivationNotes } from '../utils/activationParser';
+import { mightContainUsername } from '../utils/usernamePattern';
 import {
   buildActivationWhatsAppMessage,
   copyTextToClipboard,
@@ -124,6 +125,7 @@ interface Props {
     settledOutletsAmount: number;
   }) => Promise<void>;
   onOpenWhatsAppSettings?: () => void;
+  usernameExample?: string;
 }
 
 export const ActivationsPage: React.FC<Props> = ({
@@ -140,6 +142,7 @@ export const ActivationsPage: React.FC<Props> = ({
   onSettleTechnicianOutletDebt,
   onResetCollectedToday,
   onOpenWhatsAppSettings,
+  usernameExample,
 }) => {
   // Form state
   const [subscriberName, setSubscriberName] = useState('');
@@ -224,7 +227,7 @@ export const ActivationsPage: React.FC<Props> = ({
   const openWhatsAppLink = (url: string) => openWhatsAppExternalUrl(url);
 
   const applySmartPaste = (pastedText: string, replaceWholeNotes: boolean) => {
-    const parsed = parsePastedActivationNotes(pastedText);
+    const parsed = parsePastedActivationNotes(pastedText, usernameExample);
     if (!parsed.didExtractAny) return false;
 
     const prevSnapshot = {
@@ -259,10 +262,11 @@ export const ActivationsPage: React.FC<Props> = ({
   };
 
   const handleNotesPaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
-    const pastedText = e.clipboardData.getData('text');
+    const pastedText =
+      e.clipboardData?.getData('text/plain') || e.clipboardData?.getData('text') || '';
     if (!pastedText || !pastedText.trim()) return;
 
-    const parsed = parsePastedActivationNotes(pastedText);
+    const parsed = parsePastedActivationNotes(pastedText, usernameExample);
     if (!parsed.didExtractAny) return;
 
     e.preventDefault();
@@ -301,7 +305,7 @@ export const ActivationsPage: React.FC<Props> = ({
   const handleNotesChange = (value: string) => {
     // Support mobile/keyboard autofill or paste managers that bypass onPaste
     const delta = value.length - notes.length;
-    if (delta >= 12 && (/bg[-_\s]*[0-9]/i.test(value) || value.includes('@'))) {
+    if (delta >= 10 && mightContainUsername(value, usernameExample)) {
       if (applySmartPaste(value, true)) return;
     }
     setNotes(value);

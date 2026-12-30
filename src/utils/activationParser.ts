@@ -1,3 +1,5 @@
+import { extractUsernameFromText } from './usernamePattern';
+
 export interface ParsedActivationPasteResult {
   subscriberName: string | null;
   bg: string | null;
@@ -115,7 +117,7 @@ function cleanupNotesText(text: string): string {
       line
         .replace(BIDI_CHARS_RE, '')
         .replace(
-          /^\s*(?:bg|user(?:name)?|اليوزر|اسم\s+المستخدم|الحساب|اسم\s+المشترك|اسم\s+العميل|اسم\s+الزبون|المشترك|العميل|الزبون|الاسم|اسم|name)\s*[:：\-–—]*\s*$/i,
+          /^\s*(?:bg|البي\s*جي|بي\s*جي|user(?:\s*name)?|account|id|اليوزر|يوزر|اسم\s+المستخدم|الحساب|اسم\s+المشترك|اسم\s+العميل|اسم\s+الزبون|المشترك|العميل|الزبون|الاسم|اسم|name)\s*[:：\-–—]*\s*$/i,
           ''
         )
         .replace(/\b(?:null|undefined)\b/gi, ' ')
@@ -131,11 +133,14 @@ function cleanupNotesText(text: string): string {
 
 /**
  * Parses text pasted into the Notes field on the Activations page:
- * - Cuts BG username (e.g. bg-11-11-11@hr) -> returns bg
+ * - Cuts username (using optional company-configured example + labels + @ patterns) -> returns bg
  * - Cuts subscriber name -> returns subscriberName
- * - Returns cleaned remainingNotes with BG & name removed
+ * - Returns cleaned remainingNotes with username & name removed
  */
-export function parsePastedActivationNotes(rawText: string): ParsedActivationPasteResult {
+export function parsePastedActivationNotes(
+  rawText: string,
+  usernameExample?: string | null
+): ParsedActivationPasteResult {
   const cleanedInput = rawText.replace(BIDI_CHARS_RE, '');
   if (!cleanedInput.trim()) {
     return {
@@ -153,44 +158,20 @@ export function parsePastedActivationNotes(rawText: string): ParsedActivationPas
   let inlineBeforeBg = '';
   let inlineAfterBg = '';
 
-  // 1. Extract & cut BG (e.g., bg-11-11-11@hr, BG_12_34@hr, labeled BG: xxx)
-  const bgLabelPart = '(?:(?:اسم\\s+المستخدم|اليوزر|يوزر|الحساب|user(?:name)?|id|bg\\s*code|البي\\s*جي|بي\\s*جي)\\s*[:：\\-–—]*\\s*)?';
-  const bgPriorityRe = new RegExp(
-    `(${bgLabelPart})(bg[-_a-z0-9.]+@[a-z0-9._-]+)`,
-    'i'
-  );
-  const bgSpacedRe = new RegExp(
-    `(${bgLabelPart})(bg\\s*[-_]?\\s*[0-9٠-٩۰-۹]+(?:\\s*[-_.]\\s*[0-9٠-٩۰-۹]+)+\\s*@\\s*[a-z0-9._-]+)`,
-    'i'
-  );
-  const genericAccountRe = new RegExp(
-    `(${bgLabelPart})([a-z][a-z0-9._-]{2,}@[a-z0-9.-]+)`,
-    'i'
-  );
-  const labeledBgOnlyRe =
-    /((?:bg|البي\s*جي|بي\s*جي)\s*[:：\-–—]+\s*)([a-z0-9._@-]+)/i;
+  // 1. Extract & cut username (manager example -> explicit label -> @ fallback)
+  const bgMatch = extractUsernameFromText(working, usernameExample, {
+    allowNumericFallback: true,
+  });
 
-  const bgMatch =
-    working.match(bgPriorityRe) ||
-    working.match(bgSpacedRe) ||
-    working.match(genericAccountRe) ||
-    working.match(labeledBgOnlyRe);
-
-  if (bgMatch && typeof bgMatch.index === 'number') {
-    const fullMatch = bgMatch[0];
-    const candidateBg = toAsciiDigits(bgMatch[2]).replace(/\s+/g, '').trim();
-    if (candidateBg.length >= 3) {
-      extractedBg = candidateBg;
-
-      const beforeAll = working.slice(0, bgMatch.index);
-      const afterAll = working.slice(bgMatch.index + fullMatch.length);
-      const beforeLines = beforeAll.split(/\r?\n/);
-      bgCutLineIndex = beforeLines.length - 1;
-      inlineBeforeBg = beforeLines[beforeLines.length - 1] || '';
-      inlineAfterBg = afterAll.split(/\r?\n/)[0] || '';
-
-      working = beforeAll + ' ' + afterAll;
-    }
+  if (bgMatch) {
+    extractedBg = bgMatch.value;
+    const beforeAll = working.slice(0, bgMatch.fullStart);
+    const afterAll = working.slice(bgMatch.fullEnd);
+    const beforeLines = beforeAll.split(/\r?\n/);
+    bgCutLineIndex = beforeLines.length - 1;
+    inlineBeforeBg = beforeLines[beforeLines.length - 1] || '';
+    inlineAfterBg = afterAll.split(/\r?\n/)[0] || '';
+    working = beforeAll + ' ' + afterAll;
   }
 
   // 2. Extract & cut subscriber name

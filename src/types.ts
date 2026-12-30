@@ -14,6 +14,7 @@ export interface CompanyRecord {
   maxEmployees?: number | null; // Optional max employee limit set by owner (0 or null = unlimited)
   isTrial?: boolean; // True when created via public 1-week trial signup
   disabledPages?: PageView[]; // Pages/cards hidden for this company by the platform owner
+  usernameExample?: string; // Manager-configured example username used for auto-cutting on paste
   createdAt: string;
   updatedAt: string;
   createdBy?: string;
