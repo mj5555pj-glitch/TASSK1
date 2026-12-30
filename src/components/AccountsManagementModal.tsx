@@ -9,8 +9,8 @@ import {
 } from '../types';
 import {
   ACCOUNT_ROLE_META,
-  ACCOUNT_ROLE_ORDER,
   ACCOUNTS_SUPERVISOR_PERMISSIONS,
+  COMPANY_EMPLOYEE_ROLE_ORDER,
   DEFAULT_FOLLOW_UP_PERMISSIONS,
   DEFAULT_SUPERVISOR_PERMISSIONS,
   EMPTY_PERMISSIONS,
@@ -60,6 +60,7 @@ import {
 interface Props {
   currentUser: User;
   users: User[];
+  allUsersForUniqueness?: User[];
   tasks?: MaintenanceTask[];
   deductionSettings?: DeductionSettings;
   deductionUnitLabel?: string;
@@ -74,6 +75,7 @@ type RoleFilter = 'all' | UserRole;
 type ActiveStatusFilter = 'all' | 'active' | 'inactive';
 
 const ROLE_ICON_MAP: Record<UserRole, React.ComponentType<{ className?: string }>> = {
+  owner: Shield,
   manager: Shield,
   supervisor: ShieldCheck,
   follow_up: ClipboardCheck,
@@ -87,6 +89,7 @@ const TECH_STATUS_OPTIONS: { value: User['status']; label: string }[] = [
 ];
 
 const ROLE_SORT_PRIORITY: Record<UserRole, number> = {
+  owner: -1,
   manager: 0,
   supervisor: 1,
   follow_up: 2,
@@ -96,6 +99,7 @@ const ROLE_SORT_PRIORITY: Record<UserRole, number> = {
 export const AccountsManagementModal: React.FC<Props> = ({
   currentUser,
   users,
+  allUsersForUniqueness,
   tasks = [],
   deductionSettings = DEFAULT_DEDUCTION_SETTINGS,
   deductionUnitLabel = 'د.ع',
@@ -106,6 +110,7 @@ export const AccountsManagementModal: React.FC<Props> = ({
   onClose,
 }) => {
   const isManager = currentUser.role === 'manager';
+  const selectableRoles: UserRole[] = COMPANY_EMPLOYEE_ROLE_ORDER;
 
   // Filters & search
   const [roleFilter, setRoleFilter] = useState<RoleFilter>(isManager ? 'all' : 'technician');
@@ -150,6 +155,7 @@ export const AccountsManagementModal: React.FC<Props> = ({
   const roleCounts = useMemo(() => {
     const counts: Record<RoleFilter, number> = {
       all: manageableUsers.length,
+      owner: 0,
       manager: 0,
       supervisor: 0,
       follow_up: 0,
@@ -214,9 +220,11 @@ export const AccountsManagementModal: React.FC<Props> = ({
   };
 
   const handleStartCreate = (initialRole?: UserRole) => {
-    const targetRole: UserRole = isManager
-      ? initialRole ?? (roleFilter === 'all' ? 'supervisor' : roleFilter)
-      : 'technician';
+    const fallbackRole: UserRole =
+      roleFilter === 'supervisor' || roleFilter === 'follow_up' || roleFilter === 'technician'
+        ? roleFilter
+        : 'supervisor';
+    const targetRole: UserRole = isManager ? initialRole ?? fallbackRole : 'technician';
     const meta = ACCOUNT_ROLE_META[targetRole];
     setIsCreating(true);
     setEditingUser(null);
@@ -344,12 +352,16 @@ export const AccountsManagementModal: React.FC<Props> = ({
     }
 
     const cleanUsername = username.trim().toLowerCase();
-    const duplicate = users.find(
+    const uniquenessPool = allUsersForUniqueness ?? users;
+    const duplicate = uniquenessPool.find(
       (u) => u.username.trim().toLowerCase() === cleanUsername && u.id !== editingUser?.id
     );
     if (duplicate) {
+      const sameCompany = !currentUser.companyId || duplicate.companyId === currentUser.companyId;
       setError(
-        `اسم المستخدم "${cleanUsername}" مسجل مسبقاً لحساب (${duplicate.fullName}). يرجى اختيار اسم مستخدم آخر.`
+        sameCompany
+          ? `اسم المستخدم "${cleanUsername}" مسجل مسبقاً لحساب (${duplicate.fullName}). يرجى اختيار اسم مستخدم آخر.`
+          : `اسم المستخدم "${cleanUsername}" مستخدم بالفعل في المنصة. يرجى اختيار اسم مستخدم آخر.`
       );
       return;
     }
@@ -382,6 +394,8 @@ export const AccountsManagementModal: React.FC<Props> = ({
       specialty: specialty.trim() || defaultSpecialty,
       role: effectiveRole,
       ...(effectiveRole === 'supervisor' ? { supervisorType } : {}),
+      ...(currentUser.companyId ? { companyId: currentUser.companyId } : {}),
+      ...(currentUser.companyName ? { companyName: currentUser.companyName } : {}),
       status: editingUser ? status : 'available',
       deductionBalance: editingUser ? editingUser.deductionBalance || 0 : 0,
       materialDebtBalance: editingUser ? editingUser.materialDebtBalance || 0 : 0,
@@ -557,8 +571,8 @@ export const AccountsManagementModal: React.FC<Props> = ({
                     )}
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-                    {ACCOUNT_ROLE_ORDER.map((r) => {
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    {(isEditingSelf && role === 'manager' ? (['manager'] as UserRole[]) : selectableRoles).map((r) => {
                       const meta = ACCOUNT_ROLE_META[r];
                       const Icon = ROLE_ICON_MAP[r];
                       const selected = role === r;
@@ -996,7 +1010,7 @@ export const AccountsManagementModal: React.FC<Props> = ({
                 >
                   الكل ({roleCounts.all})
                 </button>
-                {ACCOUNT_ROLE_ORDER.map((r) => {
+                {(['manager', ...selectableRoles] as UserRole[]).map((r) => {
                   const meta = ACCOUNT_ROLE_META[r];
                   const Icon = ROLE_ICON_MAP[r];
                   const active = roleFilter === r;

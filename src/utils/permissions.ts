@@ -132,13 +132,34 @@ export const ACCOUNT_ROLE_ORDER: UserRole[] = [
   'technician',
 ];
 
+export const COMPANY_EMPLOYEE_ROLE_ORDER: UserRole[] = [
+  'supervisor',
+  'follow_up',
+  'technician',
+];
+
 export const ACCOUNT_ROLE_META: Record<UserRole, AccountRoleMeta> = {
+  owner: {
+    role: 'owner',
+    label: 'مالك',
+    pluralLabel: 'الملاك',
+    description: 'مالك منصة SnapTask المسؤول عن إضافة الشركات والمدراء وتحديد مدة الاشتراك',
+    defaultSpecialty: 'مالك منصة SnapTask',
+    idPrefix: 'own',
+    defaultPermissions: FULL_MANAGER_PERMISSIONS,
+    badgeClass:
+      'bg-purple-50 dark:bg-purple-500/15 text-purple-800 dark:text-purple-300 border-purple-200 dark:border-purple-500/30',
+    cardActiveClass:
+      'bg-purple-50 dark:bg-purple-500/15 border-purple-400 dark:border-purple-500/50 text-purple-900 dark:text-purple-200',
+    iconBgClass:
+      'bg-purple-100 dark:bg-purple-500/20 text-purple-700 dark:text-purple-300 border-purple-200 dark:border-purple-500/30',
+  },
   manager: {
     role: 'manager',
     label: 'مدير',
     pluralLabel: 'المدراء',
-    description: 'صلاحيات كاملة تلقائياً على جميع الصفحات والإعدادات والحسابات والذمم',
-    defaultSpecialty: 'مدير النظام',
+    description: 'صلاحيات كاملة داخل شركته فقط وإدارة موظفيه واسم الشركة',
+    defaultSpecialty: 'مدير الشركة',
     idPrefix: 'mgr',
     defaultPermissions: FULL_MANAGER_PERMISSIONS,
     badgeClass:
@@ -260,6 +281,8 @@ export function getAccountRoleLabel(
   user?: Pick<User, 'supervisorType' | 'specialty'> | null
 ): string {
   switch (role) {
+    case 'owner':
+      return 'المالك';
     case 'manager':
       return 'المدير';
     case 'supervisor':
@@ -397,7 +420,7 @@ export function getEffectivePermissions(user: User | null | undefined): Supervis
     };
   }
 
-  if (user.role === 'manager') {
+  if (user.role === 'owner' || user.role === 'manager') {
     return { ...FULL_MANAGER_PERMISSIONS };
   }
 

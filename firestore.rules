@@ -1,6 +1,15 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
+    // Companies collection managed by platform owner (SnapTask multi-tenant subscriptions)
+    match /companies/{companyId} {
+      allow read: if true;
+      allow create, update: if isValidRequestId(companyId)
+        && isValidCompany(request.resource.data)
+        && request.resource.data.id == companyId;
+      allow delete: if isValidRequestId(companyId);
+    }
+
     // Tasks collection for ISP maintenance dispatch
     match /tasks/{taskId} {
       allow read, write: if true;
@@ -50,13 +59,44 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isValidCompany(data) {
+      return data.keys().hasAll([
+          'id', 'name', 'managerId', 'managerName',
+          'subscriptionPlan', 'subscriptionStartedAt', 'subscriptionExpiresAt',
+          'isActive', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'name', 'managerId', 'managerName',
+          'subscriptionPlan', 'subscriptionStartedAt', 'subscriptionExpiresAt',
+          'isActive', 'createdAt', 'updatedAt', 'createdBy', 'disabledAt', 'disabledBy'
+        ])
+        && data.id is string && data.id.size() >= 1 && data.id.size() <= 128
+        && data.name is string && data.name.size() <= 120
+        && data.managerId is string && data.managerId.size() >= 1 && data.managerId.size() <= 128
+        && data.managerName is string && data.managerName.size() >= 1 && data.managerName.size() <= 120
+        && data.subscriptionPlan in ['1m', '6m', '1y', '3y']
+        && data.subscriptionStartedAt is string && data.subscriptionStartedAt.size() <= 50
+        && data.subscriptionExpiresAt is string && data.subscriptionExpiresAt.size() <= 50
+        && data.isActive is bool
+        && data.createdAt is string && data.createdAt.size() <= 50
+        && data.updatedAt is string && data.updatedAt.size() <= 50
+        && (!('createdBy' in data) || (data.createdBy is string && data.createdBy.size() <= 120))
+        && (!('disabledAt' in data) || data.disabledAt == null || (data.disabledAt is string && data.disabledAt.size() <= 50))
+        && (!('disabledBy' in data) || (data.disabledBy is string && data.disabledBy.size() <= 120));
+    }
+
+    function isOptionalValidCompanyId(data) {
+      return !('companyId' in data)
+        || (data.companyId is string && data.companyId.size() >= 1 && data.companyId.size() <= 128 && data.companyId.matches('^[a-zA-Z0-9_\\-]+$'));
+    }
+
     function isValidMaterialRequest(data) {
       return data.keys().hasAll([
           'id', 'taskId', 'taskNumber', 'subscriberName', 'technicianId', 'technicianName',
           'materialName', 'unit', 'quantity', 'disbursementPrice', 'status', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'id', 'taskId', 'taskNumber', 'subscriberName', 'technicianId', 'technicianName',
+          'id', 'companyId', 'taskId', 'taskNumber', 'subscriberName', 'technicianId', 'technicianName',
           'materialId', 'materialName', 'unit', 'quantity', 'disbursementPrice', 'items', 'note',
           'status', 'createdAt', 'updatedAt',
           'supervisorReviewedById', 'supervisorReviewedBy', 'supervisorReviewedAt', 'supervisorNote',
@@ -64,6 +104,7 @@ service cloud.firestore {
           'usageRecordId', 'transferRecordId',
           'custodyStatus', 'pendingReturnItems', 'custodyReconciledAt', 'custodyReconciledBy', 'custodyReconciledNote'
         ])
+        && isOptionalValidCompanyId(data)
         && data.id is string && data.id.size() <= 128
         && data.taskId is string && data.taskId.size() <= 128
         && data.taskNumber is string && data.taskNumber.size() <= 50
@@ -127,10 +168,11 @@ service cloud.firestore {
           'percentage', 'durationSeconds', 'completedAt'
         ])
         && data.keys().hasOnly([
-          'id', 'technicianId', 'technicianName', 'category', 'categoryLabel',
+          'id', 'companyId', 'technicianId', 'technicianName', 'category', 'categoryLabel',
           'totalQuestions', 'correctCount', 'wrongCount', 'points', 'maxPoints',
           'percentage', 'durationSeconds', 'completedAt'
         ])
+        && isOptionalValidCompanyId(data)
         && data.id is string && data.id.size() >= 1 && data.id.size() <= 128
         && data.technicianId is string && data.technicianId.size() >= 1 && data.technicianId.size() <= 128
         && data.technicianName is string && data.technicianName.size() >= 1 && data.technicianName.size() <= 120
@@ -163,10 +205,11 @@ service cloud.firestore {
           'completedCount', 'avgCompletionFormatted', 'recordedAt'
         ])
         && data.keys().hasOnly([
-          'id', 'weekStartIso', 'weekEndIso', 'weekLabel',
+          'id', 'companyId', 'weekStartIso', 'weekEndIso', 'weekLabel',
           'technicianId', 'technicianName', 'totalScore', 'stars',
           'completedCount', 'avgCompletionFormatted', 'recordedAt'
         ])
+        && isOptionalValidCompanyId(data)
         && data.id is string && data.id.size() >= 1 && data.id.size() <= 64
         && data.weekStartIso is string && data.weekStartIso.size() >= 1 && data.weekStartIso.size() <= 50
         && data.weekEndIso is string && data.weekEndIso.size() >= 1 && data.weekEndIso.size() <= 50
@@ -196,13 +239,14 @@ service cloud.firestore {
           'dateKey', 'createdAt', 'createdById', 'createdByName'
         ])
         && data.keys().hasOnly([
-          'id', 'subscriberName', 'bg', 'price', 'channel',
+          'id', 'companyId', 'subscriberName', 'bg', 'price', 'channel',
           'receiptNumber', 'deliveryTechnicianId', 'deliveryTechnicianName',
           'notes', 'dateKey', 'createdAt', 'createdById', 'createdByName', 'whatsappSentAt',
           'outletCollectionStatus', 'outletCollectorTechId', 'outletCollectorTechName',
           'outletCollectedAt', 'outletCollectedBy', 'outletCollectionBatchId', 'outletCollectionTaskId',
           'outletSettledAt', 'outletSettledBy', 'outletSettlementId'
         ])
+        && isOptionalValidCompanyId(data)
         && data.id is string && data.id.size() >= 1 && data.id.size() <= 128
         && data.subscriberName is string && data.subscriberName.size() >= 1 && data.subscriberName.size() <= 120
         && data.bg is string && data.bg.size() >= 1 && data.bg.size() <= 120
@@ -249,10 +293,11 @@ service cloud.firestore {
           'totalAmount', 'recordsCount', 'activationIds', 'settledAt', 'settledBy'
         ])
         && data.keys().hasOnly([
-          'id', 'technicianId', 'technicianName', 'outlets',
+          'id', 'companyId', 'technicianId', 'technicianName', 'outlets',
           'totalAmount', 'recordsCount', 'activationIds',
           'collectedAt', 'settledAt', 'settledBy', 'note'
         ])
+        && isOptionalValidCompanyId(data)
         && data.id is string && data.id.size() >= 1 && data.id.size() <= 128
         && data.technicianId is string && data.technicianId.size() >= 1 && data.technicianId.size() <= 128
         && data.technicianName is string && data.technicianName.size() >= 1 && data.technicianName.size() <= 120
@@ -288,10 +333,11 @@ service cloud.firestore {
           'amount', 'settledAt', 'settledBy'
         ])
         && data.keys().hasOnly([
-          'id', 'taskId', 'taskNumber', 'taskType', 'category',
+          'id', 'companyId', 'taskId', 'taskNumber', 'taskType', 'category',
           'subscriberName', 'technicianId', 'technicianName',
           'amount', 'settledAt', 'settledBy', 'note'
         ])
+        && isOptionalValidCompanyId(data)
         && data.id is string && data.id.size() >= 1 && data.id.size() <= 128
         && data.taskId is string && data.taskId.size() >= 1 && data.taskId.size() <= 128
         && data.taskNumber is string && data.taskNumber.size() >= 1 && data.taskNumber.size() <= 50
@@ -326,8 +372,9 @@ service cloud.firestore {
           'id', 'category', 'totalAmount', 'recordsCount', 'resetAt', 'resetBy'
         ])
         && data.keys().hasOnly([
-          'id', 'category', 'totalAmount', 'recordsCount', 'periodStartAt', 'resetAt', 'resetBy', 'note'
+          'id', 'companyId', 'category', 'totalAmount', 'recordsCount', 'periodStartAt', 'resetAt', 'resetBy', 'note'
         ])
+        && isOptionalValidCompanyId(data)
         && data.id is string && data.id.size() >= 1 && data.id.size() <= 128
         && data.category in ['installation', 'delivery', 'other']
         && data.totalAmount is number && data.totalAmount >= 0 && data.totalAmount <= 1000000000

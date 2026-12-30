@@ -1,4 +1,22 @@
-export type UserRole = 'manager' | 'supervisor' | 'follow_up' | 'technician';
+export type UserRole = 'owner' | 'manager' | 'supervisor' | 'follow_up' | 'technician';
+
+export type SubscriptionPlanId = '1m' | '6m' | '1y' | '3y';
+
+export interface CompanyRecord {
+  id: string;
+  name: string;
+  managerId: string;
+  managerName: string;
+  subscriptionPlan: SubscriptionPlanId;
+  subscriptionStartedAt: string;
+  subscriptionExpiresAt: string;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+  createdBy?: string;
+  disabledAt?: string | null;
+  disabledBy?: string;
+}
 
 export type SupervisorType = 'maintenance' | 'accounts';
 
@@ -38,6 +56,8 @@ export interface User {
   disabledAt?: string | null; // ISO timestamp when account was disabled by manager
   disabledBy?: string; // Full name of manager who disabled the account
   credentialsUpdatedAt?: string; // ISO timestamp when username or password was last changed
+  companyId?: string; // Tenant company ID (undefined for owner)
+  companyName?: string; // Display name of the user's company
 }
 
 // Allowed task types including Delivery (دلفري)
@@ -55,6 +75,7 @@ export type TaskStatus = 'ready' | 'pending' | 'in_progress' | 'paused' | 'suspe
 
 export interface MaintenanceTask {
   id: string;
+  companyId?: string;
   taskNumber: string;
   taskType: AllowedTaskType;
   subscriberName: string;
@@ -188,6 +209,7 @@ export interface GeoPointRecord {
 
 export interface TechnicianLocationLog {
   id: string;
+  companyId?: string;
   eventType: LocationEventType;
   lat: number;
   lng: number;
@@ -251,6 +273,7 @@ export type DeductionReason = 'accept_delay' | 'completion_delay';
 
 export interface DeductionRecord {
   id: string;
+  companyId?: string;
   userId: string;
   userName: string;
   taskId: string;
@@ -266,6 +289,7 @@ export interface DeductionRecord {
 
 export interface MaterialItem {
   id: string;
+  companyId?: string;
   name: string;
   unit: string;
   stockQuantity: number;
@@ -277,6 +301,7 @@ export interface MaterialItem {
 
 export interface TechnicianMaterialStock {
   id: string;
+  companyId?: string;
   technicianId: string;
   technicianName: string;
   materialId: string;
@@ -293,6 +318,7 @@ export type MaterialBillingType = 'free' | 'paid';
 
 export interface MaterialUsageRecord {
   id: string;
+  companyId?: string;
   taskId: string;
   taskNumber: string;
   subscriberName: string;
@@ -318,6 +344,7 @@ export type MaterialTransferType = 'issue_to_tech' | 'return_to_warehouse' | 'de
 
 export interface MaterialTransferRecord {
   id: string;
+  companyId?: string;
   type: MaterialTransferType;
   technicianId: string;
   technicianName: string;
@@ -348,6 +375,7 @@ export interface MaterialRequestItem {
 
 export interface WarehouseMaterialRequest {
   id: string;
+  companyId?: string;
   taskId: string;
   taskNumber: string;
   subscriberName: string;
@@ -402,6 +430,7 @@ export interface QuizQuestion {
 
 export interface QuizAttempt {
   id: string;
+  companyId?: string;
   technicianId: string;
   technicianName: string;
   category: QuizCategoryId;
@@ -417,7 +446,8 @@ export interface QuizAttempt {
 }
 
 export interface WeeklyWinnerRecord {
-  id: string; // Deterministic: week_YYYY-MM-DD (Sunday start)
+  id: string;
+  companyId?: string; // Deterministic: week_YYYY-MM-DD (Sunday start)
   weekStartIso: string;
   weekEndIso: string;
   weekLabel: string;
@@ -486,6 +516,7 @@ export interface ActivationSettings {
 
 export interface ActivationRecord {
   id: string;
+  companyId?: string;
   subscriberName: string;
   bg: string;
   price: number;
@@ -514,6 +545,7 @@ export interface ActivationRecord {
 
 export interface ActivationOutletSettlement {
   id: string;
+  companyId?: string;
   technicianId: string;
   technicianName: string;
   outlets: string[];
@@ -541,6 +573,7 @@ export type CollectionCategory = 'installation' | 'delivery' | 'other';
 
 export interface CollectionRecord {
   id: string;
+  companyId?: string;
   taskId: string;
   taskNumber: string;
   taskType: AllowedTaskType;
@@ -566,6 +599,7 @@ export interface CollectionCycleSettings {
 
 export interface CollectionCycleResetRecord {
   id: string;
+  companyId?: string;
   category: CollectionCategory;
   totalAmount: number;
   recordsCount: number;

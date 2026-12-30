@@ -28,6 +28,8 @@ import {
   Zap,
   LayoutGrid,
   Database,
+  Building2,
+  CalendarClock,
 } from 'lucide-react';
 import { PWAInstallButton } from './PWAInstallButton';
 import { ThemeToggleButton } from './ThemeToggleButton';
@@ -59,6 +61,8 @@ interface Props {
   navOrder?: NavOrderKey[];
   onOpenCardOrder?: () => void;
   onOpenFirebaseUsage?: () => void;
+  companyName?: string;
+  subscriptionRemainingDays?: number | null;
 }
 
 const MOBILE_GRID_COLS: Record<number, string> = {
@@ -100,6 +104,8 @@ export const Navbar: React.FC<Props> = ({
   navOrder,
   onOpenCardOrder,
   onOpenFirebaseUsage,
+  companyName,
+  subscriptionRemainingDays,
 }) => {
   const isManager = currentUser.role === 'manager';
   const isSupervisor = currentUser.role === 'supervisor';
@@ -708,13 +714,21 @@ export const Navbar: React.FC<Props> = ({
             <div className="flex items-center justify-center w-7 h-7 rounded-lg bg-gradient-to-tr from-blue-600 to-indigo-600 text-white shadow-xs shrink-0">
               <Wifi className="w-3.5 h-3.5" />
             </div>
-            <span
-              className={`text-[12px] font-extrabold tracking-tight text-slate-900 dark:text-white truncate max-w-[140px] sm:max-w-[180px] lg:max-w-[155px] 2xl:max-w-none ${
-                isTechnician ? 'hidden sm:inline' : ''
-              }`}
-            >
-              متابعه التاسكات (هشام)
-            </span>
+            <div className="flex flex-col min-w-0">
+              <span
+                className={`text-[12px] sm:text-[13px] font-black tracking-tight text-slate-900 dark:text-white truncate leading-tight max-w-[140px] sm:max-w-[180px] lg:max-w-[155px] 2xl:max-w-none ${
+                  isTechnician ? 'hidden sm:inline' : ''
+                }`}
+              >
+                SnapTask
+              </span>
+              {companyName?.trim() && (
+                <span className="hidden sm:inline-flex items-center gap-1 text-[10px] font-bold text-indigo-600 dark:text-indigo-400 truncate max-w-[150px] leading-tight">
+                  <Building2 className="w-2.5 h-2.5 shrink-0" />
+                  <span className="truncate">{companyName.trim()}</span>
+                </span>
+              )}
+            </div>
           </div>
 
           {/* Inline Navigation for Computer Screens (lg: 1024px+) */}
@@ -832,23 +846,43 @@ export const Navbar: React.FC<Props> = ({
           {/* Compact Utility Cluster */}
           <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
             {isManager ? (
-              <button
-                type="button"
-                onClick={() => {
-                  setSettingsOpen(false);
-                  onOpenManagerAccount?.();
-                }}
-                className="flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 dark:bg-amber-500/15 dark:hover:bg-amber-500/25 border border-amber-300 dark:border-amber-500/30 text-[12px] text-amber-900 dark:text-amber-200 transition-all cursor-pointer group leading-tight"
-                title={`حساب المدير: ${currentUser.fullName}`}
-              >
-                <Shield className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
-                <span className="text-slate-900 dark:text-white font-bold hidden 2xl:inline max-w-[110px] truncate">
-                  {currentUser.fullName}
-                </span>
-                <span className="text-amber-800 dark:text-amber-200 font-bold shrink-0">
-                  حسابي
-                </span>
-              </button>
+              <div className="flex items-center gap-1">
+                {typeof subscriptionRemainingDays === 'number' && subscriptionRemainingDays <= 14 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSettingsOpen(false);
+                      onOpenManagerAccount?.();
+                    }}
+                    className="hidden md:flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-100 dark:bg-amber-500/20 border border-amber-300 dark:border-amber-500/35 text-[11px] font-bold text-amber-800 dark:text-amber-200 whitespace-nowrap cursor-pointer"
+                    title="المدة المتبقية من اشتراك الشركة"
+                  >
+                    <CalendarClock className="w-3 h-3 shrink-0" />
+                    <span className="tabular-nums">
+                      {subscriptionRemainingDays <= 0
+                        ? 'ينتهي اليوم'
+                        : `متبقي ${subscriptionRemainingDays} يوم`}
+                    </span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSettingsOpen(false);
+                    onOpenManagerAccount?.();
+                  }}
+                  className="flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 dark:bg-amber-500/15 dark:hover:bg-amber-500/25 border border-amber-300 dark:border-amber-500/30 text-[12px] text-amber-900 dark:text-amber-200 transition-all cursor-pointer group leading-tight"
+                  title={`حساب المدير: ${currentUser.fullName}`}
+                >
+                  <Shield className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
+                  <span className="text-slate-900 dark:text-white font-bold hidden 2xl:inline max-w-[110px] truncate">
+                    {currentUser.fullName}
+                  </span>
+                  <span className="text-amber-800 dark:text-amber-200 font-bold shrink-0">
+                    حسابي
+                  </span>
+                </button>
+              </div>
             ) : isSupervisor ? (
               <div
                 className="flex items-center gap-1 px-2 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-500/15 border border-indigo-200 dark:border-indigo-500/30 text-[12px] leading-tight"

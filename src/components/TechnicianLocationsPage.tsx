@@ -376,6 +376,7 @@ export const TechnicianLocationsPage: React.FC<Props> = ({
           supervisor: 1,
           follow_up: 2,
           manager: 3,
+          owner: 4,
         };
         if (roleOrder[a.role] !== roleOrder[b.role]) {
           return roleOrder[a.role] - roleOrder[b.role];

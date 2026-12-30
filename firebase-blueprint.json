@@ -1,11 +1,33 @@
 {
   "entities": {
+    "Company": {
+      "title": "Company",
+      "description": "Tenant company subscribed to SnapTask platform and managed by the platform owner",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 120 },
+        "managerId": { "type": "string", "maxLength": 128 },
+        "managerName": { "type": "string", "maxLength": 120 },
+        "subscriptionPlan": { "type": "string", "enum": ["1m", "6m", "1y", "3y"] },
+        "subscriptionStartedAt": { "type": "string", "maxLength": 50 },
+        "subscriptionExpiresAt": { "type": "string", "maxLength": 50 },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "maxLength": 50 },
+        "updatedAt": { "type": "string", "maxLength": 50 },
+        "createdBy": { "type": "string", "maxLength": 120 },
+        "disabledAt": { "type": "string", "maxLength": 50 },
+        "disabledBy": { "type": "string", "maxLength": 120 }
+      },
+      "required": ["id", "name", "managerId", "managerName", "subscriptionPlan", "subscriptionStartedAt", "subscriptionExpiresAt", "isActive", "createdAt", "updatedAt"]
+    },
     "Task": {
       "title": "MaintenanceTask",
       "description": "An internet maintenance task dispatched to a field technician",
       "type": "object",
       "properties": {
         "id": { "type": "string" },
+        "companyId": { "type": "string", "maxLength": 128 },
         "taskNumber": { "type": "string" },
         "taskType": {
           "type": "string",
@@ -87,7 +109,7 @@
         "username": { "type": "string" },
         "password": { "type": "string" },
         "fullName": { "type": "string" },
-        "role": { "type": "string", "enum": ["manager", "supervisor", "technician"] },
+        "role": { "type": "string", "enum": ["owner", "manager", "supervisor", "follow_up", "technician"] },
         "phone": { "type": "string" },
         "specialty": { "type": "string" },
         "status": { "type": "string" },
@@ -97,7 +119,10 @@
         "lastLocation": { "type": "object" },
         "isActive": { "type": "boolean" },
         "disabledAt": { "type": "string" },
-        "disabledBy": { "type": "string" }
+        "disabledBy": { "type": "string" },
+        "credentialsUpdatedAt": { "type": "string" },
+        "companyId": { "type": "string", "maxLength": 128 },
+        "companyName": { "type": "string", "maxLength": 120 }
       },
       "required": ["id", "username", "password", "fullName", "role"]
     },
@@ -454,6 +479,10 @@
     }
   },
   "firestore": {
+    "/companies/{companyId}": {
+      "schema": "Company",
+      "description": "Collection of subscribed tenant companies and their subscription durations"
+    },
     "/tasks/{taskId}": {
       "schema": "Task",
       "description": "Collection of dispatched ISP maintenance tasks"

@@ -1,12 +1,14 @@
 import React, { useState, useEffect } from 'react';
 import {
   AllowedTaskType,
+  CompanyRecord,
   DeductionSettings,
   TASK_TYPES,
   TaskTypeDeductionRule,
   User,
 } from '../types';
 import { normalizeDeductionSettings } from '../utils/deductions';
+import { formatCompanyDate, getPlanMeta, getRemainingDays } from '../utils/company';
 import { PerTaskDeductionRulesEditor } from './PerTaskDeductionRulesEditor';
 import { ActionSignatureFooter } from './ActionSignatureFooter';
 import {
@@ -21,14 +23,18 @@ import {
   EyeOff,
   AlertCircle,
   Wallet,
-  Info
+  Info,
+  Building2,
+  CalendarClock,
 } from 'lucide-react';
 
 interface Props {
   manager: User;
   allUsers: User[];
+  company?: CompanyRecord | null;
   deductionSettings: DeductionSettings;
   onSave: (updatedManager: User) => Promise<void>;
+  onSaveCompanyName?: (companyName: string) => Promise<void>;
   onSaveDeductionSettings: (settings: DeductionSettings) => Promise<void>;
   onOpenDeductionBalances?: () => void;
   onClose: () => void;
@@ -39,15 +45,18 @@ const PRESET_UNITS = ['د.ع', '%', 'نقطة', '$'];
 export const ManagerAccountModal: React.FC<Props> = ({
   manager,
   allUsers,
+  company,
   deductionSettings,
   onSave,
+  onSaveCompanyName,
   onSaveDeductionSettings,
   onOpenDeductionBalances,
   onClose,
 }) => {
   const [activeTab, setActiveTab] = useState<'account' | 'deductions'>('account');
 
-  // Account fields
+  // Account & company fields
+  const [companyName, setCompanyName] = useState(company?.name || manager.companyName || '');
   const [fullName, setFullName] = useState(manager.fullName || '');
   const [username, setUsername] = useState(manager.username || '');
   const [password, setPassword] = useState(manager.password || '');
@@ -139,6 +148,12 @@ export const ManagerAccountModal: React.FC<Props> = ({
       return;
     }
 
+    const cleanCompanyName = companyName.trim();
+    if (company && !cleanCompanyName) {
+      setError('يرجى إدخال اسم الشركة');
+      return;
+    }
+
     const updatedUser: User = {
       ...manager,
       fullName: cleanName,
@@ -146,6 +161,7 @@ export const ManagerAccountModal: React.FC<Props> = ({
       password: cleanPass,
       phone: cleanPhone,
       specialty: specialty.trim() || 'إدارة العمليات وتوجيه الفنيين',
+      ...(cleanCompanyName ? { companyName: cleanCompanyName } : {}),
     };
 
     const credentialsChanged =
@@ -154,11 +170,18 @@ export const ManagerAccountModal: React.FC<Props> = ({
 
     try {
       setIsSubmitting(true);
+      if (
+        onSaveCompanyName &&
+        cleanCompanyName &&
+        cleanCompanyName !== (company?.name || manager.companyName || '').trim()
+      ) {
+        await onSaveCompanyName(cleanCompanyName);
+      }
       await onSave(updatedUser);
       if (credentialsChanged) {
         return;
       }
-      setSuccessToast('تم حفظ وتحديث بيانات حساب المدير بنجاح في فايبر بيس!');
+      setSuccessToast('تم حفظ وتحديث بيانات الحساب واسم الشركة بنجاح!');
       setTimeout(() => {
         setSuccessToast(null);
         onClose();
@@ -301,6 +324,52 @@ export const ManagerAccountModal: React.FC<Props> = ({
         {activeTab === 'account' ? (
           /* Edit Account Form */
           <form onSubmit={handleSubmit} className="space-y-3.5 sm:space-y-4">
+            {/* Subscription Summary (Read-Only for Manager) */}
+            {company && (
+              <div className="p-3.5 rounded-2xl bg-indigo-50/80 dark:bg-indigo-500/10 border border-indigo-200 dark:border-indigo-500/30 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex items-center gap-2 text-indigo-900 dark:text-indigo-200 font-bold">
+                  <CalendarClock className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                  <span>باقة الشركة: {getPlanMeta(company.subscriptionPlan).label}</span>
+                </div>
+                <div className="flex items-center gap-2 flex-wrap text-[11px] font-semibold">
+                  <span className="text-slate-600 dark:text-slate-300">
+                    ينتهي في: {formatCompanyDate(company.subscriptionExpiresAt)}
+                  </span>
+                  <span
+                    className={`px-2 py-0.5 rounded-md font-bold tabular-nums ${
+                      getRemainingDays(company.subscriptionExpiresAt) <= 7
+                        ? 'bg-rose-100 text-rose-700 dark:bg-rose-500/20 dark:text-rose-300'
+                        : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
+                    }`}
+                  >
+                    متبقي {getRemainingDays(company.subscriptionExpiresAt)} يوم
+                  </span>
+                </div>
+              </div>
+            )}
+
+            {/* Company Name */}
+            {company && (
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  اسم الشركة <span className="text-red-500 dark:text-red-400">*</span>
+                </label>
+                <div className="relative">
+                  <div className="absolute inset-y-0 right-0 pr-3 flex items-center pointer-events-none text-slate-400 dark:text-slate-500">
+                    <Building2 className="w-4 h-4" />
+                  </div>
+                  <input
+                    type="text"
+                    value={companyName}
+                    onChange={(e) => setCompanyName(e.target.value)}
+                    placeholder="أدخل اسم الشركة"
+                    className="w-full pr-9 pl-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl text-xs sm:text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-amber-500"
+                    required
+                  />
+                </div>
+              </div>
+            )}
+
             {/* Full Name */}
             <div>
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">

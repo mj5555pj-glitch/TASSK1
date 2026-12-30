@@ -39,10 +39,12 @@ export const LoginScreen: React.FC<Props> = ({
   const [error, setError] = useState<string | null>(null);
   const [disabledAccount, setDisabledAccount] = useState<User | null>(null);
 
-  // Pool of all users: use Firestore users; only add DEFAULT_USERS fallback if no manager exists
+  // Pool of all users: use Firestore users; only add DEFAULT_USERS fallback if no owner or manager exists
   const pool = [...users];
-  const hasManagerInUsers = pool.some((u) => u.role === 'manager' || u.id === 'user_admin');
-  if (!hasManagerInUsers) {
+  const hasAdminInUsers = pool.some(
+    (u) => u.role === 'owner' || u.role === 'manager' || u.id === 'user_admin'
+  );
+  if (!hasAdminInUsers) {
     DEFAULT_USERS.forEach((def) => {
       if (!pool.some((u) => u.id === def.id || u.username.toLowerCase() === def.username.toLowerCase())) {
         pool.push(def);
@@ -75,14 +77,16 @@ export const LoginScreen: React.FC<Props> = ({
       found = pool.find((u) => u.fullName.toLowerCase() === rawUser);
     }
 
-    // 4. Manager aliases (only when manager account still uses default alias username)
+    // 4. Owner/legacy admin aliases (only when account still uses default alias username)
     if (!found) {
-      if (['admin', 'مدير', 'المدير', 'manager', 'احمد', 'أحمد', 'المهندس'].some(a => rawUser.includes(a))) {
-        const mgr = pool.find((u) => u.role === 'manager' || u.username === 'admin');
-        if (mgr) {
-          const mgrUsername = mgr.username.trim().toLowerCase();
-          if (['admin', 'manager'].includes(mgrUsername) || mgrUsername === rawUser) {
-            found = mgr;
+      if (['admin', 'owner', 'مالك', 'المالك', 'مدير', 'المدير', 'manager'].some((a) => rawUser.includes(a))) {
+        const ownerOrAdmin = pool.find(
+          (u) => u.role === 'owner' || u.id === 'user_admin' || u.username.toLowerCase() === 'admin'
+        );
+        if (ownerOrAdmin) {
+          const accUsername = ownerOrAdmin.username.trim().toLowerCase();
+          if (['admin', 'manager', 'owner'].includes(accUsername) || accUsername === rawUser) {
+            found = ownerOrAdmin;
           }
         }
       }
@@ -140,10 +144,10 @@ export const LoginScreen: React.FC<Props> = ({
             <Wifi className="w-8 h-8" />
           </div>
           <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-slate-900 dark:text-white mb-2">
-            متابعه التاسكات (هشام)
+            SnapTask
           </h1>
           <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400">
-            بوابة تسجيل الدخول الموحدة للمديرين وقسم المتابعة وفنيي الصيانة الميدانيين
+            بوابة تسجيل الدخول الموحدة لإدارة الشركات، المهام الميدانية، المتابعة والمخزن
           </p>
         </div>
 

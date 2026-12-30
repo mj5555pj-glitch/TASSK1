@@ -11,23 +11,23 @@ export const DEMO_TECHNICIAN_USERNAMES = new Set(['tech1', 'tech2', 'tech3']);
 export const DEMO_TECHNICIAN_NAMES = new Set(['عمر الصالح', 'يوسف النجار', 'كمال حسن']);
 
 export function isDemoTechnicianUser(user: Partial<User> | null | undefined): boolean {
-  if (!user || user.role === 'manager' || user.role === 'supervisor' || user.role === 'follow_up') return false;
+  if (!user || user.role === 'owner' || user.role === 'manager' || user.role === 'supervisor' || user.role === 'follow_up') return false;
   if (user.id && DEMO_TECHNICIAN_IDS.has(user.id)) return true;
   if (user.username && DEMO_TECHNICIAN_USERNAMES.has(user.username.trim().toLowerCase())) return true;
   if (user.fullName && DEMO_TECHNICIAN_NAMES.has(user.fullName.trim())) return true;
   return false;
 }
 
-// Seed default users (Manager bootstrap account only — no demo technicians)
+// Seed default users (Platform Owner bootstrap account only — no demo technicians)
 export const DEFAULT_USERS: User[] = [
   {
     id: 'user_admin',
     username: 'admin',
     password: '123',
-    fullName: 'المهندس أحمد العلي',
-    role: 'manager',
+    fullName: 'مالك النظام',
+    role: 'owner',
     phone: '07701234567',
-    specialty: 'إدارة العمليات وتوجيه الفنيين',
+    specialty: 'مالك منصة SnapTask',
     status: 'available',
   },
 ];

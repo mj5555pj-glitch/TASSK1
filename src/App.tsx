@@ -30,6 +30,8 @@ import {
   CollectionCycleSettings,
   CollectionCycleResetRecord,
   TaskSpeedTestRecord,
+  CompanyRecord,
+  SubscriptionPlanId,
 } from './types';
 import { getUsers, getCurrentUser, setCurrentUser, saveUsersCache } from './utils/storage';
 import { 
@@ -52,8 +54,6 @@ import {
   deleteTaskFromFirebase, 
   purgeExpiredTasksFromFirebase,
   reassignTaskToAllInFirebase,
-  purgeAllDemoTasks,
-  purgeAllDemoTechnicians,
   subscribeToWhatsAppTemplate,
   saveWhatsAppTemplateToFirebase,
   subscribeToFollowUpWhatsAppTemplate,
@@ -117,7 +117,22 @@ import {
   settleTechnicianOutletDebtBatch,
   subscribeToCardOrderSettings,
   saveCardOrderSettingsToFirebase,
+  subscribeToCompanies,
+  subscribeToCompany,
+  promoteUserToOwnerInFirebase,
+  createCompanyWithManagerInFirebase,
+  updateCompanyNameInFirebase,
+  updateCompanySubscriptionInFirebase,
+  updateCompanyActiveStatusInFirebase,
+  deleteCompanyAndUsersInFirebase,
+  assignLegacyDataToCompanyInFirebase,
 } from './firebase';
+import {
+  setActiveCompanyId,
+  isCompanyExpired,
+  getRemainingDays,
+  normalizeLegacyOwnerUsers,
+} from './utils/company';
 import {
   inferTaskDispatchedFromBoard,
   resolveLocationActorUser,
@@ -150,6 +165,8 @@ import {
 } from './utils/evaluation';
 import { LoginScreen } from './components/LoginScreen';
 import { DisabledAccountCard } from './components/DisabledAccountCard';
+import { SubscriptionExpiredCard } from './components/SubscriptionExpiredCard';
+import { OwnerDashboard } from './components/OwnerDashboard';
 import { Navbar } from './components/Navbar';
 import { DispatchPage } from './components/DispatchPage';
 import { TaskBoardPage } from './components/TaskBoardPage';
@@ -181,7 +198,10 @@ import { ShieldAlert, PackagePlus } from 'lucide-react';
 
 export default function App() {
   const [theme, setTheme] = useState<AppTheme>(() => getStoredTheme());
-  const [users, setUsers] = useState<User[]>([]);
+  const [allUsers, setAllUsers] = useState<User[]>([]);
+  const [companies, setCompanies] = useState<CompanyRecord[]>([]);
+  const [activeCompany, setActiveCompany] = useState<CompanyRecord | null>(null);
+  const [activeCompanyLoaded, setActiveCompanyLoaded] = useState(false);
   const [currentUser, setLoggedUser] = useState<User | null>(null);
   const [tasks, setTasks] = useState<MaintenanceTask[]>([]);
   const [currentPage, setCurrentPage] = useState<PageView>('dispatch');
@@ -235,6 +255,15 @@ export default function App() {
   const presenceSyncInFlightRef = useRef<boolean>(false);
   const backfilledTaskIdsRef = useRef<Set<string>>(new Set());
   const recordedWeekIdsRef = useRef<Set<string>>(new Set());
+  const promotedOwnerRef = useRef<Set<string>>(new Set());
+
+  // Strictly scope visible/operational users to the current user's company (owner never runs company views)
+  const users: User[] =
+    currentUser?.role === 'owner'
+      ? allUsers
+      : currentUser?.companyId
+        ? allUsers.filter((u) => (u.companyId ?? '').trim() === currentUser.companyId?.trim())
+        : [];
 
   // Keep ref synced for async callback
   useEffect(() => {
@@ -327,6 +356,10 @@ export default function App() {
     loggedSessionUserIdRef.current = null;
     lastTechPresenceAtRef.current = 0;
     currentUserRef.current = null;
+    setActiveCompanyId(null);
+    setActiveCompany(null);
+    setActiveCompanyLoaded(false);
+    setCompanies([]);
     setCurrentUser(null);
     setLoggedUser(null);
     setTechSubPage('home');
@@ -347,38 +380,48 @@ export default function App() {
     setIsLoaded(true);
   };
 
-  // 1) Minimal bootstrap: restore local session + subscribe only to users & cached card order.
-  //    All operational collections wait until the user logs in and are gated by role/permissions.
+  // 1) Minimal bootstrap: restore local session + subscribe only to users collection.
+  //    Operational collections wait until login AND active company subscription check.
   useEffect(() => {
-    const localUsers = getUsers();
-    setUsers(localUsers);
+    const localUsers = normalizeLegacyOwnerUsers(getUsers());
+    setAllUsers(localUsers);
 
     const saved = getCurrentUser();
     if (saved) {
       if (!isAccountActive(saved)) {
+        setActiveCompanyId(null);
         setCurrentUser(null);
         currentUserRef.current = null;
         setShowDisabledNoticeAfterLogout(true);
         setShowCredentialsChangedNotice(false);
         setIsLoaded(true);
       } else {
-        setLoggedUser(saved);
-        currentUserRef.current = saved;
-        const firstPage = getFirstAllowedPage(saved);
-        if (firstPage) {
-          setCurrentPage(firstPage);
+        const normalizedSaved =
+          localUsers.find((u) => u.id === saved.id) ?? saved;
+        setActiveCompanyId(
+          normalizedSaved.role === 'owner' ? null : normalizedSaved.companyId ?? null
+        );
+        setLoggedUser(normalizedSaved);
+        currentUserRef.current = normalizedSaved;
+        if (normalizedSaved.role !== 'owner') {
+          const firstPage = getFirstAllowedPage(normalizedSaved);
+          if (firstPage) {
+            setCurrentPage(firstPage);
+          }
         }
       }
     } else {
+      setActiveCompanyId(null);
       setIsLoaded(true);
     }
 
-    // Subscribe to Firestore users collection for login verification & account management
+    // Subscribe to Firestore users collection for login verification, owner dashboard & account management
     const unsubUsers = subscribeToFirestoreUsers((loadedUsers) => {
-      setUsers(loadedUsers);
+      const normalizedUsers = normalizeLegacyOwnerUsers(loadedUsers);
+      setAllUsers(normalizedUsers);
       const active = currentUserRef.current;
       if (active) {
-        const found = loadedUsers.find((u) => u.id === active.id);
+        const found = normalizedUsers.find((u) => u.id === active.id);
         if (found) {
           if (!isAccountActive(found)) {
             forceLogoutSession('disabled');
@@ -395,6 +438,7 @@ export default function App() {
             forceLogoutSession('credentials_changed');
             return;
           }
+          setActiveCompanyId(found.role === 'owner' ? null : found.companyId ?? null);
           setLoggedUser(found);
           setCurrentUser(found);
           currentUserRef.current = found;
@@ -402,29 +446,89 @@ export default function App() {
       }
     });
 
-    const unsubCardOrder = subscribeToCardOrderSettings((cfg) => {
-      setCardOrderSettings(cfg);
-    });
-
     return () => {
       unsubUsers();
-      unsubCardOrder();
     };
   }, []);
 
-  // 2) Role & permission-gated Firestore subscriptions: drastically cuts reads by
-  //    never subscribing unauthenticated screens, technicians, or follow-up users to unused collections,
-  //    and scoping technician queries to only their own records.
   const activeUserId = currentUser?.id ?? null;
   const activeUserRole = currentUser?.role ?? null;
+  const activeUserCompanyId =
+    currentUser && currentUser.role !== 'owner' ? (currentUser.companyId ?? '').trim() : '';
   const activeUserEnabled = isAccountActive(currentUser);
   const activePermsKey = currentUser
     ? JSON.stringify(getEffectivePermissions(currentUser))
     : '';
 
+  // 1b) Persist legacy manager -> owner promotion once and subscribe to companies/company doc
   useEffect(() => {
-    if (!currentUser || !activeUserId || !activeUserRole || !activeUserEnabled) {
-      // Clear operational data cleanly on logout
+    if (!currentUser || !activeUserId || !activeUserEnabled) {
+      setCompanies([]);
+      setActiveCompany(null);
+      setActiveCompanyLoaded(false);
+      setActiveCompanyId(null);
+      return;
+    }
+
+    if (activeUserRole === 'owner') {
+      setActiveCompanyId(null);
+      setActiveCompany(null);
+      setActiveCompanyLoaded(true);
+      setIsLoaded(true);
+      if (!promotedOwnerRef.current.has(activeUserId)) {
+        promotedOwnerRef.current.add(activeUserId);
+        void promoteUserToOwnerInFirebase(activeUserId);
+      }
+      const unsubCompanies = subscribeToCompanies((list) => {
+        setCompanies(list);
+      });
+      return () => unsubCompanies();
+    }
+
+    // Company user (manager / supervisor / follow_up / technician)
+    setCompanies([]);
+    if (!activeUserCompanyId) {
+      setActiveCompanyId(null);
+      setActiveCompany(null);
+      setActiveCompanyLoaded(true);
+      setIsLoaded(true);
+      return;
+    }
+
+    setActiveCompanyId(activeUserCompanyId);
+    setActiveCompanyLoaded(false);
+    const unsubCompany = subscribeToCompany(activeUserCompanyId, (comp) => {
+      setActiveCompany(comp);
+      setActiveCompanyLoaded(true);
+      if (comp && comp.isActive === false) {
+        forceLogoutSession('disabled');
+      }
+    });
+
+    return () => unsubCompany();
+  }, [activeUserId, activeUserRole, activeUserCompanyId, activeUserEnabled]);
+
+  const companyDisabled = Boolean(activeCompany && activeCompany.isActive === false);
+  const companyExpired = Boolean(
+    currentUser && currentUser.role !== 'owner' && activeCompany && isCompanyExpired(activeCompany)
+  );
+  const companySubscriptionAllowed =
+    activeUserRole !== 'owner' &&
+    Boolean(activeUserCompanyId) &&
+    activeCompanyLoaded &&
+    !companyDisabled &&
+    !companyExpired;
+
+  // 2) Role, company & permission-gated Firestore subscriptions
+  useEffect(() => {
+    if (
+      !currentUser ||
+      !activeUserId ||
+      !activeUserRole ||
+      !activeUserEnabled ||
+      !companySubscriptionAllowed
+    ) {
+      // Clear operational data cleanly on logout, owner view, or expired/disabled company
       setTasks([]);
       setActivations([]);
       setOutletSettlements([]);
@@ -443,33 +547,26 @@ export default function App() {
       knownTaskIdsRef.current.clear();
       knownBroadcastsRef.current.clear();
       knownMaterialReqStatusRef.current.clear();
-      if (currentUser && !activeUserEnabled) {
+      if (currentUser && (!activeUserEnabled || activeUserRole === 'owner' || activeCompanyLoaded)) {
         setIsLoaded(true);
       }
       return;
     }
 
+    setActiveCompanyId(activeUserCompanyId);
     const perms = getEffectivePermissions(currentUser);
     const isTech = activeUserRole === 'technician';
     const isManager = activeUserRole === 'manager';
     const isSupervisor = activeUserRole === 'supervisor';
     const isStaff = isManager || isSupervisor;
 
-    // One-time demo purge only for manager accounts (eliminates 2 full-collection scans per boot)
-    if (isManager) {
-      try {
-        const purgeFlagKey = 'isp_demo_purge_done_v1';
-        if (localStorage.getItem(purgeFlagKey) !== '1') {
-          localStorage.setItem(purgeFlagKey, '1');
-          void purgeAllDemoTasks().catch(() => {});
-          void purgeAllDemoTechnicians().catch(() => {});
-        }
-      } catch {
-        // Ignore storage errors
-      }
-    }
-
     const unsubs: Array<() => void> = [];
+
+    unsubs.push(
+      subscribeToCardOrderSettings((cfg) => {
+        setCardOrderSettings(cfg);
+      }, activeUserCompanyId)
+    );
 
     // Tasks: technicians only subscribe to their own + broadcast tasks (no composite index needed)
     const needsTasks =
@@ -758,7 +855,15 @@ export default function App() {
     return () => {
       unsubs.forEach((fn) => fn());
     };
-  }, [activeUserId, activeUserRole, activeUserEnabled, activePermsKey]);
+  }, [
+    activeUserId,
+    activeUserRole,
+    activeUserCompanyId,
+    activeUserEnabled,
+    activePermsKey,
+    companySubscriptionAllowed,
+    activeCompanyLoaded,
+  ]);
 
   // Periodic tick to detect Sunday 00:00 week rollover even while the tab stays open
   useEffect(() => {
@@ -1061,20 +1166,27 @@ export default function App() {
       setShowCredentialsChangedNotice(false);
       return;
     }
+    const normalized =
+      allUsers.find((u) => u.id === user.id) ?? user;
+    setActiveCompanyId(normalized.role === 'owner' ? null : normalized.companyId ?? null);
     setShowDisabledNoticeAfterLogout(false);
     setShowCredentialsChangedNotice(false);
     loggedSessionUserIdRef.current = null;
-    setLoggedUser(user);
-    setCurrentUser(user);
-    currentUserRef.current = user;
+    setLoggedUser(normalized);
+    setCurrentUser(normalized);
+    currentUserRef.current = normalized;
     setTechSubPage('home');
-    const firstPage = getFirstAllowedPage(user);
+    if (normalized.role === 'owner') {
+      setIsLoaded(true);
+      return;
+    }
+    const firstPage = getFirstAllowedPage(normalized);
     if (firstPage) {
       setCurrentPage(firstPage);
     }
-    if (isTrackedUser(user)) {
-      loggedSessionUserIdRef.current = user.id;
-      void recordTechnicianPresenceLocation(user, 'login');
+    if (isTrackedUser(normalized)) {
+      loggedSessionUserIdRef.current = normalized.id;
+      void recordTechnicianPresenceLocation(normalized, 'login');
     }
   };
 
@@ -1082,6 +1194,10 @@ export default function App() {
     loggedSessionUserIdRef.current = null;
     lastTechPresenceAtRef.current = 0;
     currentUserRef.current = null;
+    setActiveCompanyId(null);
+    setActiveCompany(null);
+    setActiveCompanyLoaded(false);
+    setCompanies([]);
     setShowCredentialsChangedNotice(false);
     setTechSubPage('home');
     setLoggedUser(null);
@@ -1418,7 +1534,7 @@ export default function App() {
     const normalizedPassword = (account.password ?? '').trim();
     const isSelf = currentUserRef.current?.id === account.id;
     const prevAccount =
-      users.find((u) => u.id === account.id) ??
+      allUsers.find((u) => u.id === account.id) ??
       (isSelf ? currentUserRef.current ?? undefined : undefined);
 
     const credentialsChanged = Boolean(
@@ -1443,11 +1559,21 @@ export default function App() {
     return { userToSave, credentialsChanged, isSelf };
   };
 
-  // Unified Account Management (all roles & permissions)
+  // Unified Account Management (company employees scoped strictly to manager's company)
   const handleSaveAccount = async (account: User) => {
-    const { userToSave, credentialsChanged, isSelf } = prepareAccountForCredentialTracking(account);
+    const actor = currentUserRef.current || currentUser;
+    const scopedAccount: User =
+      actor && actor.role !== 'owner' && actor.companyId
+        ? {
+            ...account,
+            companyId: actor.companyId,
+            companyName: activeCompany?.name || actor.companyName,
+          }
+        : account;
+    const { userToSave, credentialsChanged, isSelf } =
+      prepareAccountForCredentialTracking(scopedAccount);
     await saveUserToFirebase(userToSave);
-    setUsers((prev) => {
+    setAllUsers((prev) => {
       const next = prev.some((u) => u.id === userToSave.id)
         ? prev.map((u) => (u.id === userToSave.id ? userToSave : u))
         : [...prev, userToSave];
@@ -1471,7 +1597,7 @@ export default function App() {
   const handleDeleteAccount = async (accountId: string) => {
     if (currentUserRef.current?.id === accountId) return;
     await deleteUserFromFirebase(accountId);
-    setUsers((prev) => {
+    setAllUsers((prev) => {
       const next = prev.filter((u) => u.id !== accountId);
       saveUsersCache(next);
       return next;
@@ -1484,7 +1610,7 @@ export default function App() {
     const { userToSave, credentialsChanged, isSelf } =
       prepareAccountForCredentialTracking(updatedManager);
     await saveUserToFirebase(userToSave);
-    setUsers((prev) => {
+    setAllUsers((prev) => {
       const next = prev.some((u) => u.id === userToSave.id)
         ? prev.map((u) => (u.id === userToSave.id ? userToSave : u))
         : [userToSave, ...prev];
@@ -1501,9 +1627,133 @@ export default function App() {
     playSuccessSound();
   };
 
+  const handleSaveCompanyName = async (newCompanyName: string) => {
+    const actor = currentUserRef.current || currentUser;
+    if (!actor || !actor.companyId) return;
+    const cleanName = newCompanyName.trim();
+    if (!cleanName) return;
+    await updateCompanyNameInFirebase({
+      companyId: actor.companyId,
+      companyName: cleanName,
+      managerId: actor.id,
+      managerName: actor.fullName,
+    });
+    setActiveCompany((prev) => (prev ? { ...prev, name: cleanName } : prev));
+    setAllUsers((prev) => {
+      const next = prev.map((u) =>
+        u.companyId === actor.companyId ? { ...u, companyName: cleanName } : u
+      );
+      saveUsersCache(next);
+      return next;
+    });
+    const updatedActor = { ...actor, companyName: cleanName };
+    setLoggedUser(updatedActor);
+    setCurrentUser(updatedActor);
+    currentUserRef.current = updatedActor;
+  };
+
+  // Owner Platform Management Handlers
+  const handleCreateCompany = async (params: {
+    companyName: string;
+    managerFullName: string;
+    managerUsername: string;
+    managerPassword: string;
+    managerPhone: string;
+    subscriptionPlan: SubscriptionPlanId;
+  }) => {
+    const owner = currentUserRef.current || currentUser;
+    if (!owner || owner.role !== 'owner') return;
+    await createCompanyWithManagerInFirebase({
+      ...params,
+      createdBy: owner.fullName,
+    });
+    playSuccessSound();
+  };
+
+  const handleUpdateCompanyDetails = async (params: {
+    company: CompanyRecord;
+    manager?: User;
+    companyName: string;
+    managerFullName: string;
+    managerUsername: string;
+    managerPassword: string;
+    managerPhone: string;
+  }) => {
+    const cleanCompanyName = params.companyName.trim();
+    const cleanManagerName = params.managerFullName.trim();
+    const cleanManagerUser = params.managerUsername.trim().toLowerCase();
+    const cleanManagerPass = params.managerPassword.trim();
+    const cleanManagerPhone = params.managerPhone.trim() || '—';
+
+    if (
+      cleanCompanyName !== params.company.name ||
+      cleanManagerName !== params.company.managerName
+    ) {
+      await updateCompanyNameInFirebase({
+        companyId: params.company.id,
+        companyName: cleanCompanyName,
+        managerId: params.manager?.id || params.company.managerId,
+        managerName: cleanManagerName,
+      });
+    }
+
+    if (params.manager) {
+      const credentialsChanged =
+        params.manager.username.trim().toLowerCase() !== cleanManagerUser ||
+        (params.manager.password ?? '').trim() !== cleanManagerPass;
+      const updatedManager: User = {
+        ...params.manager,
+        fullName: cleanManagerName,
+        username: cleanManagerUser,
+        password: cleanManagerPass,
+        phone: cleanManagerPhone,
+        companyId: params.company.id,
+        companyName: cleanCompanyName,
+        ...(credentialsChanged ? { credentialsUpdatedAt: new Date().toISOString() } : {}),
+      };
+      await saveUserToFirebase(updatedManager);
+    }
+    playSuccessSound();
+  };
+
+  const handleUpdateSubscription = async (params: {
+    company: CompanyRecord;
+    plan: SubscriptionPlanId;
+    mode: 'extend' | 'reset';
+  }) => {
+    await updateCompanySubscriptionInFirebase(params);
+    playSuccessSound();
+  };
+
+  const handleToggleCompanyActive = async (company: CompanyRecord, nextActive: boolean) => {
+    const owner = currentUserRef.current || currentUser;
+    if (!owner || owner.role !== 'owner') return;
+    await updateCompanyActiveStatusInFirebase({
+      companyId: company.id,
+      managerId: company.managerId,
+      isActive: nextActive,
+      actorName: owner.fullName,
+    });
+    playSuccessSound();
+  };
+
+  const handleDeleteCompany = async (company: CompanyRecord) => {
+    await deleteCompanyAndUsersInFirebase(company.id);
+    playSuccessSound();
+  };
+
+  const handleAssignLegacyData = async (company: CompanyRecord) => {
+    const res = await assignLegacyDataToCompanyInFirebase({
+      companyId: company.id,
+      companyName: company.name,
+    });
+    playSuccessSound();
+    return res;
+  };
+
   const handleToggleUserLocationTracking = async (userId: string, enabled: boolean) => {
     await updateUserLocationTrackingInFirebase(userId, enabled);
-    setUsers((prev) => {
+    setAllUsers((prev) => {
       const next = prev.map((u) =>
         u.id === userId ? { ...u, locationTrackingEnabled: enabled } : u
       );
@@ -1521,11 +1771,18 @@ export default function App() {
 
   const handleToggleUserActive = async (targetUser: User, nextActive: boolean) => {
     const actor = currentUserRef.current || currentUser;
-    if (!actor || actor.role !== 'manager' || targetUser.id === actor.id) return;
+    if (
+      !actor ||
+      actor.role !== 'manager' ||
+      targetUser.id === actor.id ||
+      (actor.companyId && targetUser.companyId !== actor.companyId)
+    ) {
+      return;
+    }
     await updateUserActiveStatusInFirebase(targetUser.id, nextActive, actor.fullName);
     const disabledAt = nextActive ? null : new Date().toISOString();
     const disabledBy = nextActive ? '' : actor.fullName || 'المدير';
-    setUsers((prev) => {
+    setAllUsers((prev) => {
       const next = prev.map((u) =>
         u.id === targetUser.id
           ? { ...u, isActive: nextActive, disabledAt, disabledBy }
@@ -2080,7 +2337,7 @@ export default function App() {
       <>
         <OfflineAlertCard />
         <LoginScreen
-          users={users}
+          users={allUsers}
           onLogin={handleLogin}
           theme={theme}
           onToggleTheme={handleToggleTheme}
@@ -2099,6 +2356,85 @@ export default function App() {
         <OfflineAlertCard />
         <DisabledAccountCard
           user={currentUser}
+          onLogout={handleLogout}
+          theme={theme}
+          onToggleTheme={handleToggleTheme}
+        />
+      </>
+    );
+  }
+
+  if (currentUser.role === 'owner') {
+    return (
+      <>
+        <OfflineAlertCard />
+        <OwnerDashboard
+          owner={currentUser}
+          companies={companies}
+          users={allUsers}
+          theme={theme}
+          onToggleTheme={handleToggleTheme}
+          onLogout={handleLogout}
+          onCreateCompany={handleCreateCompany}
+          onUpdateCompanyDetails={handleUpdateCompanyDetails}
+          onUpdateSubscription={handleUpdateSubscription}
+          onToggleCompanyActive={handleToggleCompanyActive}
+          onDeleteCompany={handleDeleteCompany}
+          onSaveOwnerAccount={handleSaveManager}
+          onAssignLegacyData={handleAssignLegacyData}
+        />
+      </>
+    );
+  }
+
+  if (!activeUserCompanyId) {
+    return (
+      <div
+        className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col items-center justify-center px-4"
+        dir="rtl"
+      >
+        <OfflineAlertCard />
+        <div className="w-full max-w-md bg-white dark:bg-slate-900 border border-amber-200 dark:border-amber-500/35 rounded-2xl p-6 text-center space-y-4 shadow-xl">
+          <ShieldAlert className="w-10 h-10 text-amber-500 mx-auto" />
+          <h2 className="text-lg font-black text-slate-900 dark:text-white">
+            الحساب غير مرتبط بشركة حالياً
+          </h2>
+          <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+            يرجى التواصل مع مالك منصة SnapTask لربط هذا الحساب بشركة مفعّلة.
+          </p>
+          <button
+            type="button"
+            onClick={handleLogout}
+            className="w-full py-2.5 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-slate-800 dark:hover:bg-slate-700 text-white text-xs font-bold cursor-pointer"
+          >
+            تسجيل الخروج
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (companyDisabled) {
+    return (
+      <>
+        <OfflineAlertCard />
+        <DisabledAccountCard
+          user={currentUser}
+          onLogout={handleLogout}
+          theme={theme}
+          onToggleTheme={handleToggleTheme}
+        />
+      </>
+    );
+  }
+
+  if (companyExpired) {
+    return (
+      <>
+        <OfflineAlertCard />
+        <SubscriptionExpiredCard
+          user={currentUser}
+          company={activeCompany}
           onLogout={handleLogout}
           theme={theme}
           onToggleTheme={handleToggleTheme}
@@ -2245,6 +2581,12 @@ export default function App() {
           currentUser.role === 'manager'
             ? () => setShowFirebaseUsageModal(true)
             : undefined
+        }
+        companyName={activeCompany?.name || currentUser.companyName}
+        subscriptionRemainingDays={
+          currentUser.role === 'manager' && activeCompany
+            ? getRemainingDays(activeCompany.subscriptionExpiresAt)
+            : null
         }
       />
 
@@ -2619,6 +2961,7 @@ export default function App() {
           <AccountsManagementModal
             currentUser={currentUser}
             users={users}
+            allUsersForUniqueness={allUsers}
             tasks={tasks}
             deductionSettings={deductionSettings}
             deductionUnitLabel={deductionSettings.unitLabel}
@@ -2636,13 +2979,15 @@ export default function App() {
           />
         )}
 
-      {/* Manager Self Account Management Modal (includes Deduction Settings) */}
+      {/* Manager Self Account Management Modal (includes Company Name & Deduction Settings) */}
       {showManagerAccountModal && currentUser.role === 'manager' && (
         <ManagerAccountModal
           manager={currentUser}
-          allUsers={users}
+          allUsers={allUsers}
+          company={activeCompany}
           deductionSettings={deductionSettings}
           onSave={handleSaveManager}
+          onSaveCompanyName={handleSaveCompanyName}
           onSaveDeductionSettings={handleSaveDeductionSettings}
           onOpenDeductionBalances={() => setShowDeductionsModal(true)}
           onClose={() => setShowManagerAccountModal(false)}
@@ -2710,9 +3055,11 @@ export default function App() {
       {/* Footer */}
       <footer className="border-t border-slate-200 dark:border-slate-900 bg-white/80 dark:bg-slate-950/80 py-4 text-center text-xs text-slate-600 dark:text-slate-500 transition-colors">
         <div className="max-w-7xl mx-auto px-4 flex flex-col sm:flex-row items-center justify-between gap-2">
-          <span>منظومة إرسال وتوجيه مهام صيانة شبكات الإنترنت الميدانية</span>
+          <span>
+            SnapTask{activeCompany?.name ? ` · ${activeCompany.name}` : ''} — إدارة المهام الميدانية والشركات
+          </span>
           <span className="text-[11px] text-slate-500 dark:text-slate-400">
-            قاعدة بيانات سحابية متصلة في فايبر بيس · إشعارات فورية وتنبيهات حية للأجهزة
+            قاعدة بيانات سحابية معزولة لكل شركة · إشعارات فورية وتنبيهات حية
           </span>
         </div>
       </footer>

@@ -14,9 +14,9 @@ export default defineConfig(() => {
         includeAssets: ['apple-touch-icon.png', 'icon.svg'],
         manifest: {
           id: '/',
-          name: 'متابعه التاسكات (هشام)',
-          short_name: 'متابعه التاسكات (هشام)',
-          description: 'منظومة إرسال وتوجيه مهام صيانة شبكات الإنترنت الميدانية للفنيين',
+          name: 'SnapTask',
+          short_name: 'SnapTask',
+          description: 'منصة SnapTask لإدارة الشركات وتوجيه مهام صيانة شبكات الإنترنت الميدانية للفنيين',
           theme_color: '#0f172a',
           background_color: '#020617',
           display: 'standalone',

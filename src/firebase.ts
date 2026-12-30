@@ -61,7 +61,19 @@ import {
   CollectionCycleSettings,
   CollectionCycleResetRecord,
   TaskSpeedTestRecord,
+  CompanyRecord,
+  SubscriptionPlanId,
+  User,
 } from './types';
+import {
+  getActiveCompanyId,
+  scopedSettingsDocId,
+  scopedLocalKey,
+  matchesCompany,
+  withCompanyId,
+  calculateSubscriptionExpiry,
+  normalizeLegacyOwnerUsers,
+} from './utils/company';
 import { getCollectionCategory } from './utils/collections';
 import {
   activationPriceToIqd,
@@ -186,16 +198,20 @@ export async function purgeAllDemoTasks(): Promise<number> {
 export function subscribeToFirestoreTasks(
   onUpdate: (tasks: MaintenanceTask[]) => void,
   onError?: (err: Error) => void,
-  options?: { scopeTechnicianId?: string; allowAutoPurge?: boolean }
+  options?: { scopeTechnicianId?: string; allowAutoPurge?: boolean; companyId?: string | null }
 ): Unsubscribe {
+  const cid = (options?.companyId ?? getActiveCompanyId() ?? '').trim();
+  if (!cid) {
+    onUpdate([]);
+    return () => {};
+  }
+
   const tasksRef = collection(db, TASKS_COLLECTION);
   const scopeTechId = options?.scopeTechnicianId?.trim();
   const allowAutoPurge = options?.allowAutoPurge !== false && !scopeTechId;
 
-  // Use single-field `in` query for technicians (no composite index needed); sort in JS.
-  const q = scopeTechId
-    ? query(tasksRef, where('assignedToId', 'in', [scopeTechId, 'all', '']), limit(250))
-    : query(tasksRef, orderBy('createdAt', 'desc'), limit(350));
+  // Single-field companyId query avoids composite indexes and strictly isolates companies.
+  const q = query(tasksRef, where('companyId', '==', cid), limit(350));
 
   return onSnapshot(
     q,
@@ -212,6 +228,7 @@ export function subscribeToFirestoreTasks(
 
       snapshot.forEach((docSnap) => {
         const data = docSnap.data() as MaintenanceTask;
+        if (!matchesCompany(data, cid)) return;
 
         // Auto-purge demo tasks only on server-confirmed staff snapshots
         if (DEMO_TASK_IDS.has(docSnap.id) || DEMO_SUBSCRIBERS.has(data.subscriberName)) {
@@ -232,13 +249,19 @@ export function subscribeToFirestoreTasks(
             expiredTaskIds.push(task.id);
           }
         } else {
+          if (
+            scopeTechId &&
+            task.assignedToId !== scopeTechId &&
+            task.assignedToId !== 'all' &&
+            task.assignedToId !== ''
+          ) {
+            return;
+          }
           tasks.push(task);
         }
       });
 
-      if (scopeTechId) {
-        tasks.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
-      }
+      tasks.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
 
       // Auto delete tasks older than 7 days from Firebase (staff only)
       if (expiredTaskIds.length > 0) {
@@ -332,9 +355,10 @@ export async function addTaskToFirebase(taskData: {
     ...(taskData.dispatchLocation ? { dispatchLocation: taskData.dispatchLocation } : {}),
   };
 
+  const scopedTask = withCompanyId(newTask);
   try {
-    await setDoc(doc(db, TASKS_COLLECTION, taskId), newTask);
-    return newTask;
+    await setDoc(doc(db, TASKS_COLLECTION, taskId), scopedTask);
+    return scopedTask;
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `${TASKS_COLLECTION}/${taskId}`);
     throw error;
@@ -404,7 +428,7 @@ async function ensureBootstrapManagerExists(): Promise<import('./types').User | 
     let hasManagerOnServer = false;
     serverSnapshot.forEach((docSnap) => {
       const data = docSnap.data() as Partial<import('./types').User>;
-      if (data.role === 'manager' || docSnap.id === 'user_admin') {
+      if (data.role === 'owner' || data.role === 'manager' || docSnap.id === 'user_admin') {
         hasManagerOnServer = true;
       }
     });
@@ -497,8 +521,10 @@ export function subscribeToFirestoreUsers(
         users.push(userData);
       });
 
-      // Only verify bootstrap manager on server-confirmed snapshots if no manager exists
-      const hasManager = users.some((u) => u.role === 'manager' || u.id === 'user_admin');
+      // Only verify bootstrap owner on server-confirmed snapshots if no owner or legacy manager exists
+      const hasManager = users.some(
+        (u) => u.role === 'owner' || u.role === 'manager' || u.id === 'user_admin'
+      );
       if (!hasManager && !snapshot.metadata.fromCache) {
         const seeded = await ensureBootstrapManagerExists();
         if (seeded && !users.some((u) => u.id === seeded.id)) {
@@ -506,10 +532,12 @@ export function subscribeToFirestoreUsers(
         }
       }
 
-      if (users.length > 0) {
-        saveUsersCache(users);
+      const normalizedUsers = normalizeLegacyOwnerUsers(users);
+
+      if (normalizedUsers.length > 0) {
+        saveUsersCache(normalizedUsers);
       }
-      onUpdate(users);
+      onUpdate(normalizedUsers);
     },
     (error) => {
       console.error('Firestore users onSnapshot error:', error);
@@ -1264,11 +1292,16 @@ const WHATSAPP_TEMPLATE_LOCAL_KEY = 'isp_whatsapp_template_v1';
  * Subscribe to the manager-configured global WhatsApp message template in Firestore
  */
 export function subscribeToWhatsAppTemplate(
-  onUpdate: (template: string) => void
+  onUpdate: (template: string) => void,
+  companyId?: string | null
 ): Unsubscribe {
+  const cid = (companyId ?? getActiveCompanyId() ?? '').trim();
+  const docId = scopedSettingsDocId(WHATSAPP_TEMPLATE_DOC_ID, cid);
+  const localKey = scopedLocalKey(WHATSAPP_TEMPLATE_LOCAL_KEY, cid);
+
   // Immediately load cached template if available
   try {
-    const cached = localStorage.getItem(WHATSAPP_TEMPLATE_LOCAL_KEY);
+    const cached = localStorage.getItem(localKey);
     if (cached && cached.trim().length > 0) {
       onUpdate(cached);
     }
@@ -1276,7 +1309,7 @@ export function subscribeToWhatsAppTemplate(
     // Ignore storage errors
   }
 
-  const docRef = doc(db, SETTINGS_COLLECTION, WHATSAPP_TEMPLATE_DOC_ID);
+  const docRef = doc(db, SETTINGS_COLLECTION, docId);
   return onSnapshot(
     docRef,
     (snapshot) => {
@@ -1284,7 +1317,7 @@ export function subscribeToWhatsAppTemplate(
         const data = snapshot.data() as import('./types').WhatsAppTemplateSettings;
         if (typeof data.template === 'string' && data.template.trim().length > 0) {
           try {
-            localStorage.setItem(WHATSAPP_TEMPLATE_LOCAL_KEY, data.template);
+            localStorage.setItem(localKey, data.template);
           } catch {
             // Ignore
           }
@@ -1304,16 +1337,18 @@ export function subscribeToWhatsAppTemplate(
 export async function saveWhatsAppTemplateToFirebase(
   settings: import('./types').WhatsAppTemplateSettings
 ): Promise<void> {
+  const docId = scopedSettingsDocId(WHATSAPP_TEMPLATE_DOC_ID);
+  const localKey = scopedLocalKey(WHATSAPP_TEMPLATE_LOCAL_KEY);
   try {
-    localStorage.setItem(WHATSAPP_TEMPLATE_LOCAL_KEY, settings.template);
+    localStorage.setItem(localKey, settings.template);
   } catch {
     // Ignore
   }
 
   try {
-    await setDoc(doc(db, SETTINGS_COLLECTION, WHATSAPP_TEMPLATE_DOC_ID), settings, { merge: true });
+    await setDoc(doc(db, SETTINGS_COLLECTION, docId), settings, { merge: true });
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `${SETTINGS_COLLECTION}/${WHATSAPP_TEMPLATE_DOC_ID}`);
+    handleFirestoreError(error, OperationType.WRITE, `${SETTINGS_COLLECTION}/${docId}`);
     throw error;
   }
 }
@@ -1325,10 +1360,15 @@ const FOLLOW_UP_WHATSAPP_TEMPLATE_LOCAL_KEY = 'isp_follow_up_whatsapp_template_v
  * Subscribe to the manager-configured Follow-Up Department WhatsApp message template in Firestore
  */
 export function subscribeToFollowUpWhatsAppTemplate(
-  onUpdate: (template: string) => void
+  onUpdate: (template: string) => void,
+  companyId?: string | null
 ): Unsubscribe {
+  const cid = (companyId ?? getActiveCompanyId() ?? '').trim();
+  const docId = scopedSettingsDocId(FOLLOW_UP_WHATSAPP_TEMPLATE_DOC_ID, cid);
+  const localKey = scopedLocalKey(FOLLOW_UP_WHATSAPP_TEMPLATE_LOCAL_KEY, cid);
+
   try {
-    const cached = localStorage.getItem(FOLLOW_UP_WHATSAPP_TEMPLATE_LOCAL_KEY);
+    const cached = localStorage.getItem(localKey);
     if (cached && cached.trim().length > 0) {
       onUpdate(cached);
     }
@@ -1336,7 +1376,7 @@ export function subscribeToFollowUpWhatsAppTemplate(
     // Ignore storage errors
   }
 
-  const docRef = doc(db, SETTINGS_COLLECTION, FOLLOW_UP_WHATSAPP_TEMPLATE_DOC_ID);
+  const docRef = doc(db, SETTINGS_COLLECTION, docId);
   return onSnapshot(
     docRef,
     (snapshot) => {
@@ -1344,7 +1384,7 @@ export function subscribeToFollowUpWhatsAppTemplate(
         const data = snapshot.data() as import('./types').WhatsAppTemplateSettings;
         if (typeof data.template === 'string' && data.template.trim().length > 0) {
           try {
-            localStorage.setItem(FOLLOW_UP_WHATSAPP_TEMPLATE_LOCAL_KEY, data.template);
+            localStorage.setItem(localKey, data.template);
           } catch {
             // Ignore
           }
@@ -1364,16 +1404,18 @@ export function subscribeToFollowUpWhatsAppTemplate(
 export async function saveFollowUpWhatsAppTemplateToFirebase(
   settings: import('./types').WhatsAppTemplateSettings
 ): Promise<void> {
+  const docId = scopedSettingsDocId(FOLLOW_UP_WHATSAPP_TEMPLATE_DOC_ID);
+  const localKey = scopedLocalKey(FOLLOW_UP_WHATSAPP_TEMPLATE_LOCAL_KEY);
   try {
-    localStorage.setItem(FOLLOW_UP_WHATSAPP_TEMPLATE_LOCAL_KEY, settings.template);
+    localStorage.setItem(localKey, settings.template);
   } catch {
     // Ignore
   }
 
   try {
-    await setDoc(doc(db, SETTINGS_COLLECTION, FOLLOW_UP_WHATSAPP_TEMPLATE_DOC_ID), settings, { merge: true });
+    await setDoc(doc(db, SETTINGS_COLLECTION, docId), settings, { merge: true });
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `${SETTINGS_COLLECTION}/${FOLLOW_UP_WHATSAPP_TEMPLATE_DOC_ID}`);
+    handleFirestoreError(error, OperationType.WRITE, `${SETTINGS_COLLECTION}/${docId}`);
     throw error;
   }
 }
@@ -1386,10 +1428,15 @@ const DEDUCTIONS_COLLECTION = 'deductions';
  * Subscribe to the manager-configured deduction settings in Firestore
  */
 export function subscribeToDeductionSettings(
-  onUpdate: (settings: DeductionSettings) => void
+  onUpdate: (settings: DeductionSettings) => void,
+  companyId?: string | null
 ): Unsubscribe {
+  const cid = (companyId ?? getActiveCompanyId() ?? '').trim();
+  const docId = scopedSettingsDocId(DEDUCTION_SETTINGS_DOC_ID, cid);
+  const localKey = scopedLocalKey(DEDUCTION_SETTINGS_LOCAL_KEY, cid);
+
   try {
-    const cached = localStorage.getItem(DEDUCTION_SETTINGS_LOCAL_KEY);
+    const cached = localStorage.getItem(localKey);
     if (cached) {
       const parsed = JSON.parse(cached) as Partial<DeductionSettings>;
       onUpdate(normalizeDeductionSettings(parsed));
@@ -1398,7 +1445,7 @@ export function subscribeToDeductionSettings(
     // Ignore storage errors
   }
 
-  const docRef = doc(db, SETTINGS_COLLECTION, DEDUCTION_SETTINGS_DOC_ID);
+  const docRef = doc(db, SETTINGS_COLLECTION, docId);
   return onSnapshot(
     docRef,
     (snapshot) => {
@@ -1406,7 +1453,7 @@ export function subscribeToDeductionSettings(
         const data = snapshot.data() as Partial<DeductionSettings>;
         const merged = normalizeDeductionSettings(data);
         try {
-          localStorage.setItem(DEDUCTION_SETTINGS_LOCAL_KEY, JSON.stringify(merged));
+          localStorage.setItem(localKey, JSON.stringify(merged));
         } catch {
           // Ignore
         }
@@ -1427,6 +1474,8 @@ export function subscribeToDeductionSettings(
 export async function saveDeductionSettingsToFirebase(
   settings: DeductionSettings
 ): Promise<void> {
+  const docId = scopedSettingsDocId(DEDUCTION_SETTINGS_DOC_ID);
+  const localKey = scopedLocalKey(DEDUCTION_SETTINGS_LOCAL_KEY);
   const normalized = normalizeDeductionSettings({
     ...settings,
     updatedAt: settings.updatedAt || new Date().toISOString(),
@@ -1439,32 +1488,35 @@ export async function saveDeductionSettingsToFirebase(
   };
 
   try {
-    localStorage.setItem(DEDUCTION_SETTINGS_LOCAL_KEY, JSON.stringify(payload));
+    localStorage.setItem(localKey, JSON.stringify(payload));
   } catch {
     // Ignore
   }
 
   try {
-    await setDoc(doc(db, SETTINGS_COLLECTION, DEDUCTION_SETTINGS_DOC_ID), payload, { merge: true });
+    await setDoc(doc(db, SETTINGS_COLLECTION, docId), payload, { merge: true });
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `${SETTINGS_COLLECTION}/${DEDUCTION_SETTINGS_DOC_ID}`);
+    handleFirestoreError(error, OperationType.WRITE, `${SETTINGS_COLLECTION}/${docId}`);
     throw error;
   }
 }
 
 /**
  * Subscribe to real-time deduction ledger entries.
- * When `scopeUserId` is passed (technician accounts), only that user's deductions are queried.
+ * Strictly isolated by companyId.
  */
 export function subscribeToDeductions(
   onUpdate: (records: DeductionRecord[]) => void,
-  options?: { scopeUserId?: string }
+  options?: { scopeUserId?: string; companyId?: string | null }
 ): Unsubscribe {
+  const cid = (options?.companyId ?? getActiveCompanyId() ?? '').trim();
+  if (!cid) {
+    onUpdate([]);
+    return () => {};
+  }
   const dedRef = collection(db, DEDUCTIONS_COLLECTION);
   const scopeUserId = options?.scopeUserId?.trim();
-  const q = scopeUserId
-    ? query(dedRef, where('userId', '==', scopeUserId), limit(150))
-    : query(dedRef, orderBy('createdAt', 'desc'), limit(400));
+  const q = query(dedRef, where('companyId', '==', cid), limit(400));
 
   return onSnapshot(
     q,
@@ -1472,11 +1524,11 @@ export function subscribeToDeductions(
       const records: DeductionRecord[] = [];
       snapshot.forEach((docSnap) => {
         const data = docSnap.data() as DeductionRecord;
+        if (!matchesCompany(data, cid)) return;
+        if (scopeUserId && data.userId !== scopeUserId) return;
         records.push({ ...data, id: docSnap.id });
       });
-      if (scopeUserId) {
-        records.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
-      }
+      records.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
       onUpdate(records);
     },
     (error) => {
@@ -1552,7 +1604,7 @@ export async function applyTaskDeductionTransaction(params: {
         note: params.note || '',
       };
 
-      transaction.set(dedRef, newRecord);
+      transaction.set(dedRef, withCompanyId(newRecord));
 
       if (params.reason === 'accept_delay') {
         transaction.update(taskRef, {
@@ -1672,14 +1724,21 @@ const MATERIAL_TRANSFERS_COLLECTION = 'material_transfers';
 const MATERIALS_LOCAL_KEY = 'isp_materials_cache_v1';
 
 export function subscribeToMaterials(
-  onUpdate: (materials: MaterialItem[]) => void
+  onUpdate: (materials: MaterialItem[]) => void,
+  companyId?: string | null
 ): Unsubscribe {
+  const cid = (companyId ?? getActiveCompanyId() ?? '').trim();
+  if (!cid) {
+    onUpdate([]);
+    return () => {};
+  }
+  const localKey = scopedLocalKey(MATERIALS_LOCAL_KEY, cid);
   try {
-    const cached = localStorage.getItem(MATERIALS_LOCAL_KEY);
+    const cached = localStorage.getItem(localKey);
     if (cached) {
       const parsed = JSON.parse(cached) as MaterialItem[];
       if (Array.isArray(parsed)) {
-        onUpdate(parsed);
+        onUpdate(parsed.filter((m) => matchesCompany(m, cid)));
       }
     }
   } catch {
@@ -1687,7 +1746,7 @@ export function subscribeToMaterials(
   }
 
   const matRef = collection(db, MATERIALS_COLLECTION);
-  const q = query(matRef, orderBy('createdAt', 'desc'), limit(200));
+  const q = query(matRef, where('companyId', '==', cid), limit(250));
 
   return onSnapshot(
     q,
@@ -1695,10 +1754,12 @@ export function subscribeToMaterials(
       const items: MaterialItem[] = [];
       snapshot.forEach((docSnap) => {
         const data = docSnap.data() as MaterialItem;
+        if (!matchesCompany(data, cid)) return;
         items.push({ ...data, id: docSnap.id });
       });
+      items.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
       try {
-        localStorage.setItem(MATERIALS_LOCAL_KEY, JSON.stringify(items));
+        localStorage.setItem(localKey, JSON.stringify(items));
       } catch {
         // Ignore storage errors
       }
@@ -1732,7 +1793,7 @@ export async function saveMaterialToFirebase(params: {
   const nowIso = new Date().toISOString();
   const id = params.id || `mat_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
 
-  const payload: MaterialItem = {
+  const payload: MaterialItem = withCompanyId({
     id,
     name: cleanName,
     unit: cleanUnit,
@@ -1741,7 +1802,7 @@ export async function saveMaterialToFirebase(params: {
     notes: cleanNotes,
     createdAt: params.existingCreatedAt || nowIso,
     updatedAt: nowIso,
-  };
+  });
 
   try {
     await setDoc(doc(db, MATERIALS_COLLECTION, id), payload, { merge: true });
@@ -1781,13 +1842,16 @@ export async function deleteTechnicianStockFromFirebase(stockId: string): Promis
 
 export function subscribeToTechnicianInventories(
   onUpdate: (stocks: TechnicianMaterialStock[]) => void,
-  options?: { scopeTechnicianId?: string }
+  options?: { scopeTechnicianId?: string; companyId?: string | null }
 ): Unsubscribe {
+  const cid = (options?.companyId ?? getActiveCompanyId() ?? '').trim();
+  if (!cid) {
+    onUpdate([]);
+    return () => {};
+  }
   const ref = collection(db, TECH_INVENTORY_COLLECTION);
   const scopeTechId = options?.scopeTechnicianId?.trim();
-  const q = scopeTechId
-    ? query(ref, where('technicianId', '==', scopeTechId), limit(150))
-    : query(ref, limit(400));
+  const q = query(ref, where('companyId', '==', cid), limit(400));
 
   return onSnapshot(
     q,
@@ -1795,6 +1859,8 @@ export function subscribeToTechnicianInventories(
       const stocks: TechnicianMaterialStock[] = [];
       snapshot.forEach((docSnap) => {
         const data = docSnap.data() as TechnicianMaterialStock;
+        if (!matchesCompany(data, cid)) return;
+        if (scopeTechId && data.technicianId !== scopeTechId) return;
         stocks.push({ ...data, id: docSnap.id });
       });
       onUpdate(stocks);
@@ -1874,7 +1940,7 @@ export async function issueMaterialToTechnicianTransaction(params: {
           totalUsed: 0,
           updatedAt: nowIso,
         };
-        transaction.set(stockRef, newStock);
+        transaction.set(stockRef, withCompanyId(newStock));
       }
 
       const transfer: MaterialTransferRecord = {
@@ -1890,7 +1956,7 @@ export async function issueMaterialToTechnicianTransaction(params: {
         note: (params.note || '').trim().slice(0, 300),
         createdAt: nowIso,
       };
-      transaction.set(transferRef, transfer);
+      transaction.set(transferRef, withCompanyId(transfer));
     });
   } catch (error) {
     if (error instanceof Error && (
@@ -1968,7 +2034,7 @@ export async function returnMaterialFromTechnicianTransaction(params: {
         note: (params.note || 'إرجاع من عهدة الفني إلى المخزن').slice(0, 300),
         createdAt: nowIso,
       };
-      transaction.set(doc(db, MATERIAL_TRANSFERS_COLLECTION, transferId), transfer);
+      transaction.set(doc(db, MATERIAL_TRANSFERS_COLLECTION, transferId), withCompanyId(transfer));
     });
   } catch (error) {
     if (error instanceof Error && (
@@ -1984,13 +2050,16 @@ export async function returnMaterialFromTechnicianTransaction(params: {
 
 export function subscribeToMaterialUsages(
   onUpdate: (usages: MaterialUsageRecord[]) => void,
-  options?: { scopeTechnicianId?: string }
+  options?: { scopeTechnicianId?: string; companyId?: string | null }
 ): Unsubscribe {
+  const cid = (options?.companyId ?? getActiveCompanyId() ?? '').trim();
+  if (!cid) {
+    onUpdate([]);
+    return () => {};
+  }
   const ref = collection(db, MATERIAL_USAGES_COLLECTION);
   const scopeTechId = options?.scopeTechnicianId?.trim();
-  const q = scopeTechId
-    ? query(ref, where('technicianId', '==', scopeTechId), limit(200))
-    : query(ref, orderBy('createdAt', 'desc'), limit(350));
+  const q = query(ref, where('companyId', '==', cid), limit(350));
 
   return onSnapshot(
     q,
@@ -1998,11 +2067,11 @@ export function subscribeToMaterialUsages(
       const usages: MaterialUsageRecord[] = [];
       snapshot.forEach((docSnap) => {
         const data = docSnap.data() as MaterialUsageRecord;
+        if (!matchesCompany(data, cid)) return;
+        if (scopeTechId && data.technicianId !== scopeTechId) return;
         usages.push({ ...data, id: docSnap.id });
       });
-      if (scopeTechId) {
-        usages.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
-      }
+      usages.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
       onUpdate(usages);
     },
     (error) => {
@@ -2013,10 +2082,16 @@ export function subscribeToMaterialUsages(
 }
 
 export function subscribeToMaterialTransfers(
-  onUpdate: (transfers: MaterialTransferRecord[]) => void
+  onUpdate: (transfers: MaterialTransferRecord[]) => void,
+  companyId?: string | null
 ): Unsubscribe {
+  const cid = (companyId ?? getActiveCompanyId() ?? '').trim();
+  if (!cid) {
+    onUpdate([]);
+    return () => {};
+  }
   const ref = collection(db, MATERIAL_TRANSFERS_COLLECTION);
-  const q = query(ref, orderBy('createdAt', 'desc'), limit(200));
+  const q = query(ref, where('companyId', '==', cid), limit(250));
 
   return onSnapshot(
     q,
@@ -2024,8 +2099,10 @@ export function subscribeToMaterialTransfers(
       const transfers: MaterialTransferRecord[] = [];
       snapshot.forEach((docSnap) => {
         const data = docSnap.data() as MaterialTransferRecord;
+        if (!matchesCompany(data, cid)) return;
         transfers.push({ ...data, id: docSnap.id });
       });
+      transfers.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
       onUpdate(transfers);
     },
     (error) => {
@@ -2112,7 +2189,7 @@ export async function consumeMaterialOnTaskTransaction(params: {
         updatedAt: nowIso,
       });
 
-      transaction.set(usageRef, newUsage);
+      transaction.set(usageRef, withCompanyId(newUsage));
 
       if (params.billingType === 'paid' && totalAmount > 0 && userSnap.exists()) {
         const userData = userSnap.data() as import('./types').User;
@@ -2548,17 +2625,23 @@ function buildCollectionRecordPayload(params: {
   if (safeNote) {
     payload.note = safeNote;
   }
-  return payload;
+  return withCompanyId(payload, params.task.companyId);
 }
 
 /**
  * Subscribe to the permanent ledger of settled task collections (separated from warehouse materials)
  */
 export function subscribeToCollectionRecords(
-  onUpdate: (records: CollectionRecord[]) => void
+  onUpdate: (records: CollectionRecord[]) => void,
+  companyId?: string | null
 ): Unsubscribe {
+  const cid = (companyId ?? getActiveCompanyId() ?? '').trim();
+  if (!cid) {
+    onUpdate([]);
+    return () => {};
+  }
   const ref = collection(db, COLLECTION_RECORDS_COLLECTION);
-  const q = query(ref, orderBy('settledAt', 'desc'), limit(500));
+  const q = query(ref, where('companyId', '==', cid), limit(500));
 
   return onSnapshot(
     q,
@@ -2566,8 +2649,10 @@ export function subscribeToCollectionRecords(
       const records: CollectionRecord[] = [];
       snapshot.forEach((docSnap) => {
         const data = docSnap.data() as CollectionRecord;
+        if (!matchesCompany(data, cid)) return;
         records.push({ ...data, id: docSnap.id });
       });
+      records.sort((a, b) => (b.settledAt || '').localeCompare(a.settledAt || ''));
       onUpdate(records);
     },
     (error) => {
@@ -2683,7 +2768,7 @@ export async function settleTaskCollectionInFirebase(params: {
           if (collectedAt && collectedAt.trim()) {
             settlement.collectedAt = collectedAt.trim().slice(0, 50);
           }
-          transaction.set(doc(db, ACTIVATION_OUTLET_SETTLEMENTS_COLLECTION, settlementId), settlement);
+          transaction.set(doc(db, ACTIVATION_OUTLET_SETTLEMENTS_COLLECTION, settlementId), withCompanyId(settlement, task.companyId));
         }
       }
 
@@ -2834,7 +2919,7 @@ export async function settleTechnicianCollectionsTransaction(params: {
           if (collectedAt && collectedAt.trim()) {
             settlement.collectedAt = collectedAt.trim().slice(0, 50);
           }
-          transaction.set(doc(db, ACTIVATION_OUTLET_SETTLEMENTS_COLLECTION, settlementId), settlement);
+          transaction.set(doc(db, ACTIVATION_OUTLET_SETTLEMENTS_COLLECTION, settlementId), withCompanyId(settlement));
         }
       }
 
@@ -2858,10 +2943,16 @@ const TECH_LOCATIONS_COLLECTION = 'technician_locations';
  * Subscribe to the most recent 200 technician location captures ordered by capturedAt descending
  */
 export function subscribeToTechnicianLocations(
-  onUpdate: (logs: TechnicianLocationLog[]) => void
+  onUpdate: (logs: TechnicianLocationLog[]) => void,
+  companyId?: string | null
 ): Unsubscribe {
+  const cid = (companyId ?? getActiveCompanyId() ?? '').trim();
+  if (!cid) {
+    onUpdate([]);
+    return () => {};
+  }
   const ref = collection(db, TECH_LOCATIONS_COLLECTION);
-  const q = query(ref, orderBy('capturedAt', 'desc'), limit(200));
+  const q = query(ref, where('companyId', '==', cid), limit(250));
 
   return onSnapshot(
     q,
@@ -2869,8 +2960,10 @@ export function subscribeToTechnicianLocations(
       const logs: TechnicianLocationLog[] = [];
       snapshot.forEach((docSnap) => {
         const data = docSnap.data() as TechnicianLocationLog;
+        if (!matchesCompany(data, cid)) return;
         logs.push({ ...data, id: docSnap.id });
       });
+      logs.sort((a, b) => (b.capturedAt || '').localeCompare(a.capturedAt || ''));
       onUpdate(logs);
     },
     (error) => {
@@ -2946,7 +3039,7 @@ export async function recordTechnicianLocationEventInFirebase(params: {
   if (params.subscriberName) entry.subscriberName = params.subscriberName;
 
   try {
-    await setDoc(doc(db, TECH_LOCATIONS_COLLECTION, logId), entry);
+    await setDoc(doc(db, TECH_LOCATIONS_COLLECTION, logId), withCompanyId(entry));
     if (params.updateUserDocId) {
       const lastPoint: GeoPointRecord = {
         lat: entry.lat,
@@ -2975,13 +3068,16 @@ const MATERIAL_REQUESTS_COLLECTION = 'material_requests';
 
 export function subscribeToMaterialRequests(
   onUpdate: (requests: WarehouseMaterialRequest[]) => void,
-  options?: { scopeTechnicianId?: string }
+  options?: { scopeTechnicianId?: string; companyId?: string | null }
 ): Unsubscribe {
+  const cid = (options?.companyId ?? getActiveCompanyId() ?? '').trim();
+  if (!cid) {
+    onUpdate([]);
+    return () => {};
+  }
   const ref = collection(db, MATERIAL_REQUESTS_COLLECTION);
   const scopeTechId = options?.scopeTechnicianId?.trim();
-  const q = scopeTechId
-    ? query(ref, where('technicianId', '==', scopeTechId), limit(120))
-    : query(ref, orderBy('createdAt', 'desc'), limit(250));
+  const q = query(ref, where('companyId', '==', cid), limit(250));
 
   return onSnapshot(
     q,
@@ -2989,11 +3085,11 @@ export function subscribeToMaterialRequests(
       const list: WarehouseMaterialRequest[] = [];
       snapshot.forEach((docSnap) => {
         const data = docSnap.data() as WarehouseMaterialRequest;
+        if (!matchesCompany(data, cid)) return;
+        if (scopeTechId && data.technicianId !== scopeTechId) return;
         list.push({ ...data, id: docSnap.id });
       });
-      if (scopeTechId) {
-        list.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
-      }
+      list.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
       onUpdate(list);
     },
     (error) => {
@@ -3128,9 +3224,10 @@ export async function createMaterialRequestInFirebase(params: {
     });
   }
 
+  const scopedPayload = withCompanyId(payload, params.task.companyId);
   try {
-    await setDoc(doc(db, MATERIAL_REQUESTS_COLLECTION, id), payload);
-    return payload;
+    await setDoc(doc(db, MATERIAL_REQUESTS_COLLECTION, id), scopedPayload);
+    return scopedPayload;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `${MATERIAL_REQUESTS_COLLECTION}/${id}`);
     throw error;
@@ -3300,7 +3397,7 @@ export async function approveMaterialRequestByManagerTransaction(params: {
               totalUsed: 0,
               updatedAt: nowIso,
             };
-            transaction.set(stockRef, newStock);
+            transaction.set(stockRef, withCompanyId(newStock, reqData.companyId));
           }
         }
       });
@@ -3331,7 +3428,7 @@ export async function approveMaterialRequestByManagerTransaction(params: {
           note: `تسليم بذمة الفني لطلب المهمة ${reqData.taskNumber} (${priceLabel}) — بانتظار إتمام المهمة وتحديد المصروف والإرجاع`.slice(0, 300),
           createdAt: nowIso,
         };
-        transaction.set(doc(db, MATERIAL_TRANSFERS_COLLECTION, transferId), transfer);
+        transaction.set(doc(db, MATERIAL_TRANSFERS_COLLECTION, transferId), withCompanyId(transfer, reqData.companyId));
       });
 
       // Mark request approved and held in technician custody (free & paid stay in custody until task completion reconciliation)
@@ -3647,7 +3744,7 @@ export async function reconcileTaskMaterialsTransaction(params: {
       });
 
       usagesToCreate.forEach((usage) => {
-        transaction.set(doc(db, MATERIAL_USAGES_COLLECTION, usage.id), usage);
+        transaction.set(doc(db, MATERIAL_USAGES_COLLECTION, usage.id), withCompanyId(usage, params.task.companyId));
       });
 
       if (addedDebtAmount > 0 && userSnap.exists()) {
@@ -3841,7 +3938,7 @@ export async function confirmReturnPendingRequestTransaction(params: {
       });
 
       transfers.forEach((t) => {
-        transaction.set(doc(db, MATERIAL_TRANSFERS_COLLECTION, t.id), t);
+        transaction.set(doc(db, MATERIAL_TRANSFERS_COLLECTION, t.id), withCompanyId(t, reqData.companyId));
       });
 
       const defaultReconcileNote =
@@ -3923,13 +4020,16 @@ const QUIZ_ATTEMPTS_COLLECTION = 'quiz_attempts';
 
 export function subscribeToQuizAttempts(
   onUpdate: (attempts: QuizAttempt[]) => void,
-  options?: { scopeTechnicianId?: string }
+  options?: { scopeTechnicianId?: string; companyId?: string | null }
 ): Unsubscribe {
+  const cid = (options?.companyId ?? getActiveCompanyId() ?? '').trim();
+  if (!cid) {
+    onUpdate([]);
+    return () => {};
+  }
   const attemptsRef = collection(db, QUIZ_ATTEMPTS_COLLECTION);
   const scopeTechId = options?.scopeTechnicianId?.trim();
-  const q = scopeTechId
-    ? query(attemptsRef, where('technicianId', '==', scopeTechId), limit(100))
-    : query(attemptsRef, orderBy('completedAt', 'desc'), limit(300));
+  const q = query(attemptsRef, where('companyId', '==', cid), limit(300));
 
   return onSnapshot(
     q,
@@ -3937,11 +4037,11 @@ export function subscribeToQuizAttempts(
       const list: QuizAttempt[] = [];
       snapshot.forEach((docSnap) => {
         const data = docSnap.data() as QuizAttempt;
+        if (!matchesCompany(data, cid)) return;
+        if (scopeTechId && data.technicianId !== scopeTechId) return;
         list.push({ ...data, id: docSnap.id });
       });
-      if (scopeTechId) {
-        list.sort((a, b) => (b.completedAt || '').localeCompare(a.completedAt || ''));
-      }
+      list.sort((a, b) => (b.completedAt || '').localeCompare(a.completedAt || ''));
       onUpdate(list);
     },
     (error) => {
@@ -3973,7 +4073,7 @@ export async function saveQuizAttemptToFirebase(params: {
   const safePercentage = Math.max(0, Math.min(100, Math.round(params.percentage)));
   const safeDuration = Math.max(0, Math.min(86400, Math.round(params.durationSeconds)));
 
-  const record: QuizAttempt = {
+  const record: QuizAttempt = withCompanyId({
     id,
     technicianId: params.technicianId.trim().slice(0, 128),
     technicianName: params.technicianName.trim().slice(0, 120),
@@ -3987,7 +4087,7 @@ export async function saveQuizAttemptToFirebase(params: {
     percentage: safePercentage,
     durationSeconds: safeDuration,
     completedAt: new Date().toISOString(),
-  };
+  });
 
   try {
     await setDoc(doc(db, QUIZ_ATTEMPTS_COLLECTION, id), record);
@@ -4015,10 +4115,17 @@ const WEEKLY_WINNERS_COLLECTION = 'weekly_winners';
 
 export function subscribeToWeeklyWinners(
   onUpdate: (winners: WeeklyWinnerRecord[]) => void,
-  onLoaded?: () => void
+  onLoaded?: () => void,
+  companyId?: string | null
 ): Unsubscribe {
+  const cid = (companyId ?? getActiveCompanyId() ?? '').trim();
+  if (!cid) {
+    onUpdate([]);
+    if (onLoaded) onLoaded();
+    return () => {};
+  }
   const winnersRef = collection(db, WEEKLY_WINNERS_COLLECTION);
-  const q = query(winnersRef, orderBy('weekStartIso', 'desc'), limit(260));
+  const q = query(winnersRef, where('companyId', '==', cid), limit(260));
 
   return onSnapshot(
     q,
@@ -4026,8 +4133,10 @@ export function subscribeToWeeklyWinners(
       const list: WeeklyWinnerRecord[] = [];
       snapshot.forEach((docSnap) => {
         const data = docSnap.data() as WeeklyWinnerRecord;
+        if (!matchesCompany(data, cid)) return;
         list.push({ ...data, id: docSnap.id });
       });
+      list.sort((a, b) => (b.weekStartIso || '').localeCompare(a.weekStartIso || ''));
       onUpdate(list);
       if (onLoaded) onLoaded();
     },
@@ -4051,14 +4160,16 @@ export async function recordWeeklyWinnerTransaction(params: {
   completedCount: number;
   avgCompletionFormatted: string;
 }): Promise<boolean> {
-  const safeId = params.weekId.trim().slice(0, 64);
+  const cid = getActiveCompanyId();
+  const baseWeekId = params.weekId.trim().slice(0, 32);
+  const safeId = (cid ? `${cid}_${baseWeekId}` : baseWeekId).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64);
   const winnerRef = doc(db, WEEKLY_WINNERS_COLLECTION, safeId);
 
   const safeScore = Math.max(0, Math.min(100, Math.round(params.totalScore)));
   const safeStars = Math.max(0, Math.min(5, Math.round(params.stars * 10) / 10));
   const safeCompleted = Math.max(1, Math.min(10000, Math.round(params.completedCount)));
 
-  const record: WeeklyWinnerRecord = {
+  const record: WeeklyWinnerRecord = withCompanyId({
     id: safeId,
     weekStartIso: params.weekStartIso.trim().slice(0, 50),
     weekEndIso: params.weekEndIso.trim().slice(0, 50),
@@ -4070,7 +4181,7 @@ export async function recordWeeklyWinnerTransaction(params: {
     completedCount: safeCompleted,
     avgCompletionFormatted: (params.avgCompletionFormatted || '—').trim().slice(0, 80),
     recordedAt: new Date().toISOString(),
-  };
+  });
 
   try {
     return await runTransaction(db, async (transaction) => {
@@ -4101,10 +4212,14 @@ const ACTIVATION_SETTINGS_DOC_ID = 'activations';
 const ACTIVATION_SETTINGS_LOCAL_KEY = 'isp_activation_settings_v1';
 
 export function subscribeToActivationSettings(
-  onUpdate: (settings: ActivationSettings) => void
+  onUpdate: (settings: ActivationSettings) => void,
+  companyId?: string | null
 ): Unsubscribe {
+  const cid = (companyId ?? getActiveCompanyId() ?? '').trim();
+  const docId = scopedSettingsDocId(ACTIVATION_SETTINGS_DOC_ID, cid);
+  const localKey = scopedLocalKey(ACTIVATION_SETTINGS_LOCAL_KEY, cid);
   try {
-    const cached = localStorage.getItem(ACTIVATION_SETTINGS_LOCAL_KEY);
+    const cached = localStorage.getItem(localKey);
     if (cached) {
       const parsed = JSON.parse(cached) as ActivationSettings;
       if (parsed && typeof parsed.whatsappPhone === 'string') {
@@ -4115,7 +4230,7 @@ export function subscribeToActivationSettings(
     // Ignore storage errors
   }
 
-  const docRef = doc(db, SETTINGS_COLLECTION, ACTIVATION_SETTINGS_DOC_ID);
+  const docRef = doc(db, SETTINGS_COLLECTION, docId);
   return onSnapshot(
     docRef,
     (snapshot) => {
@@ -4161,11 +4276,13 @@ export function subscribeToActivationSettings(
           updatedBy: data.updatedBy,
         };
         try {
-          localStorage.setItem(ACTIVATION_SETTINGS_LOCAL_KEY, JSON.stringify(normalized));
+          localStorage.setItem(localKey, JSON.stringify(normalized));
         } catch {
           // Ignore
         }
         onUpdate(normalized);
+      } else {
+        onUpdate({ whatsappPhone: '' });
       }
     },
     (error) => {
@@ -4177,6 +4294,8 @@ export function subscribeToActivationSettings(
 export async function saveActivationSettingsToFirebase(
   settings: ActivationSettings
 ): Promise<void> {
+  const docId = scopedSettingsDocId(ACTIVATION_SETTINGS_DOC_ID);
+  const localKey = scopedLocalKey(ACTIVATION_SETTINGS_LOCAL_KEY);
   const cleanPhones: Record<string, string> = {};
   if (settings.outletPhones && typeof settings.outletPhones === 'object') {
     Object.entries(settings.outletPhones).forEach(([k, v]) => {
@@ -4196,10 +4315,10 @@ export async function saveActivationSettingsToFirebase(
   };
 
   try {
-    const cachedRaw = localStorage.getItem(ACTIVATION_SETTINGS_LOCAL_KEY);
+    const cachedRaw = localStorage.getItem(localKey);
     const cached = cachedRaw ? (JSON.parse(cachedRaw) as Partial<ActivationSettings>) : {};
     localStorage.setItem(
-      ACTIVATION_SETTINGS_LOCAL_KEY,
+      localKey,
       JSON.stringify({ ...cached, ...payload })
     );
   } catch {
@@ -4207,9 +4326,9 @@ export async function saveActivationSettingsToFirebase(
   }
 
   try {
-    await setDoc(doc(db, SETTINGS_COLLECTION, ACTIVATION_SETTINGS_DOC_ID), payload, { merge: true });
+    await setDoc(doc(db, SETTINGS_COLLECTION, docId), payload, { merge: true });
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `${SETTINGS_COLLECTION}/${ACTIVATION_SETTINGS_DOC_ID}`);
+    handleFirestoreError(error, OperationType.WRITE, `${SETTINGS_COLLECTION}/${docId}`);
     throw error;
   }
 }
@@ -4225,6 +4344,8 @@ export async function resetActivationCollectedTotalsInFirebase(params: {
   settledOutletsAmount: number;
   existingHistory?: ActivationCollectedResetLog[];
 }): Promise<ActivationCollectedResetLog> {
+  const docId = scopedSettingsDocId(ACTIVATION_SETTINGS_DOC_ID);
+  const localKey = scopedLocalKey(ACTIVATION_SETTINGS_LOCAL_KEY);
   const nowIso = new Date().toISOString();
   const entry: ActivationCollectedResetLog = {
     id: `act_rst_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -4255,10 +4376,10 @@ export async function resetActivationCollectedTotalsInFirebase(params: {
   };
 
   try {
-    const cachedRaw = localStorage.getItem(ACTIVATION_SETTINGS_LOCAL_KEY);
+    const cachedRaw = localStorage.getItem(localKey);
     const cached = cachedRaw ? (JSON.parse(cachedRaw) as Partial<ActivationSettings>) : {};
     localStorage.setItem(
-      ACTIVATION_SETTINGS_LOCAL_KEY,
+      localKey,
       JSON.stringify({ ...cached, ...patch })
     );
   } catch {
@@ -4266,10 +4387,10 @@ export async function resetActivationCollectedTotalsInFirebase(params: {
   }
 
   try {
-    await setDoc(doc(db, SETTINGS_COLLECTION, ACTIVATION_SETTINGS_DOC_ID), patch, { merge: true });
+    await setDoc(doc(db, SETTINGS_COLLECTION, docId), patch, { merge: true });
     return entry;
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `${SETTINGS_COLLECTION}/${ACTIVATION_SETTINGS_DOC_ID}`);
+    handleFirestoreError(error, OperationType.WRITE, `${SETTINGS_COLLECTION}/${docId}`);
     throw error;
   }
 }
@@ -4278,10 +4399,17 @@ let lastActivationCleanupAt = 0;
 
 export function subscribeToActivations(
   onUpdate: (records: ActivationRecord[]) => void,
-  onLoaded?: () => void
+  onLoaded?: () => void,
+  companyId?: string | null
 ): Unsubscribe {
+  const cid = (companyId ?? getActiveCompanyId() ?? '').trim();
+  if (!cid) {
+    onUpdate([]);
+    if (onLoaded) onLoaded();
+    return () => {};
+  }
   const colRef = collection(db, ACTIVATIONS_COLLECTION);
-  const q = query(colRef, orderBy('createdAt', 'desc'), limit(400));
+  const q = query(colRef, where('companyId', '==', cid), limit(400));
 
   return onSnapshot(
     q,
@@ -4292,6 +4420,7 @@ export function subscribeToActivations(
 
       snapshot.forEach((docSnap) => {
         const data = docSnap.data() as ActivationRecord;
+        if (!matchesCompany(data, cid)) return;
         const isExpired = isTaskOlderThanOneWeek(data.createdAt, now);
         // Never auto-delete unsettled outlet/delivery balances so owed money is never lost
         const isUnsettledDebt =
@@ -4306,6 +4435,7 @@ export function subscribeToActivations(
         list.push({ ...data, id: docSnap.id });
       });
 
+      list.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
       onUpdate(list);
       if (onLoaded) onLoaded();
 
@@ -4408,15 +4538,16 @@ export async function addActivationToFirebase(params: {
 
     if (matchedTask) {
       const taskRef = doc(db, TASKS_COLLECTION, matchedTask.id);
+      const scopedRecord = withCompanyId(record);
       const txResult = await runTransaction(db, async (transaction) => {
         const taskSnap = await transaction.get(taskRef);
         if (!taskSnap.exists()) {
-          transaction.set(actRef, record);
+          transaction.set(actRef, scopedRecord);
           return null;
         }
         const taskData = { ...(taskSnap.data() as MaintenanceTask), id: taskSnap.id };
         if (taskData.status === 'rejected') {
-          transaction.set(actRef, record);
+          transaction.set(actRef, scopedRecord);
           return null;
         }
 
@@ -4439,10 +4570,10 @@ export async function addActivationToFirebase(params: {
           taskUpdates.collectionSettledBy = '';
         }
 
-        const linkedRecord: ActivationRecord = {
-          ...record,
+        const linkedRecord: ActivationRecord = withCompanyId({
+          ...scopedRecord,
           outletCollectionTaskId: taskData.id,
-        };
+        });
 
         transaction.update(taskRef, taskUpdates);
         transaction.set(actRef, linkedRecord);
@@ -4461,11 +4592,12 @@ export async function addActivationToFirebase(params: {
       if (txResult) {
         return txResult;
       }
-      return { record };
+      return { record: scopedRecord };
     }
 
-    await setDoc(actRef, record);
-    return { record };
+    const scopedRecord = withCompanyId(record);
+    await setDoc(actRef, scopedRecord);
+    return { record: scopedRecord };
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `${ACTIVATIONS_COLLECTION}/${id}`);
     throw error;
@@ -4733,10 +4865,16 @@ const ACTIVATION_OUTLET_SETTLEMENTS_COLLECTION = 'activation_outlet_settlements'
 let lastOutletSettlementCleanupAt = 0;
 
 export function subscribeToActivationOutletSettlements(
-  onUpdate: (settlements: ActivationOutletSettlement[]) => void
+  onUpdate: (settlements: ActivationOutletSettlement[]) => void,
+  companyId?: string | null
 ): Unsubscribe {
+  const cid = (companyId ?? getActiveCompanyId() ?? '').trim();
+  if (!cid) {
+    onUpdate([]);
+    return () => {};
+  }
   const colRef = collection(db, ACTIVATION_OUTLET_SETTLEMENTS_COLLECTION);
-  const q = query(colRef, orderBy('settledAt', 'desc'), limit(250));
+  const q = query(colRef, where('companyId', '==', cid), limit(250));
 
   return onSnapshot(
     q,
@@ -4747,6 +4885,7 @@ export function subscribeToActivationOutletSettlements(
 
       snapshot.forEach((docSnap) => {
         const data = docSnap.data() as ActivationOutletSettlement;
+        if (!matchesCompany(data, cid)) return;
         if (isTaskOlderThanOneWeek(data.settledAt, now)) {
           expiredIdsToDelete.push(docSnap.id);
           return;
@@ -4754,6 +4893,7 @@ export function subscribeToActivationOutletSettlements(
         list.push({ ...data, id: docSnap.id });
       });
 
+      list.sort((a, b) => (b.settledAt || '').localeCompare(a.settledAt || ''));
       onUpdate(list);
 
       // Throttled automatic 7-day cleanup (at most once per hour per session)
@@ -4879,7 +5019,7 @@ export async function collectOutletActivationsToTechnicianBatch(params: {
         batch.update(doc(db, ACTIVATIONS_COLLECTION, actId), updatePayload);
       }
       if (i === 0 && newTask && createdTaskId) {
-        batch.set(doc(db, TASKS_COLLECTION, createdTaskId), newTask);
+        batch.set(doc(db, TASKS_COLLECTION, createdTaskId), withCompanyId(newTask));
       }
       await batch.commit();
     }
@@ -4980,7 +5120,7 @@ export async function settleTechnicianOutletDebtBatch(params: {
         });
       }
       if (i === 0) {
-        batch.set(doc(db, ACTIVATION_OUTLET_SETTLEMENTS_COLLECTION, settlementId), settlement);
+        batch.set(doc(db, ACTIVATION_OUTLET_SETTLEMENTS_COLLECTION, settlementId), withCompanyId(settlement));
         tasksToSettle.forEach(({ task, amount }, idx) => {
           batch.update(doc(db, TASKS_COLLECTION, task.id), {
             collectionSettled: true,
@@ -5072,10 +5212,14 @@ const CARD_ORDER_SETTINGS_DOC_ID = 'card_order';
 const CARD_ORDER_LOCAL_KEY = 'isp_card_order_settings_v1';
 
 export function subscribeToCardOrderSettings(
-  onUpdate: (settings: CardOrderSettings) => void
+  onUpdate: (settings: CardOrderSettings) => void,
+  companyId?: string | null
 ): Unsubscribe {
+  const cid = (companyId ?? getActiveCompanyId() ?? '').trim();
+  const docId = scopedSettingsDocId(CARD_ORDER_SETTINGS_DOC_ID, cid);
+  const localKey = scopedLocalKey(CARD_ORDER_LOCAL_KEY, cid);
   try {
-    const cached = localStorage.getItem(CARD_ORDER_LOCAL_KEY);
+    const cached = localStorage.getItem(localKey);
     if (cached) {
       const parsed = JSON.parse(cached) as Partial<CardOrderSettings>;
       onUpdate(normalizeCardOrderSettings(parsed));
@@ -5084,14 +5228,14 @@ export function subscribeToCardOrderSettings(
     // Ignore storage errors
   }
 
-  const docRef = doc(db, SETTINGS_COLLECTION, CARD_ORDER_SETTINGS_DOC_ID);
+  const docRef = doc(db, SETTINGS_COLLECTION, docId);
   return onSnapshot(
     docRef,
     (snapshot) => {
       if (snapshot.exists()) {
         const normalized = normalizeCardOrderSettings(snapshot.data() as Partial<CardOrderSettings>);
         try {
-          localStorage.setItem(CARD_ORDER_LOCAL_KEY, JSON.stringify(normalized));
+          localStorage.setItem(localKey, JSON.stringify(normalized));
         } catch {
           // Ignore
         }
@@ -5107,6 +5251,8 @@ export function subscribeToCardOrderSettings(
 export async function saveCardOrderSettingsToFirebase(
   settings: CardOrderSettings
 ): Promise<void> {
+  const docId = scopedSettingsDocId(CARD_ORDER_SETTINGS_DOC_ID);
+  const localKey = scopedLocalKey(CARD_ORDER_LOCAL_KEY);
   const normalized = normalizeCardOrderSettings({
     navOrder: settings.navOrder,
     techCardsOrder: settings.techCardsOrder,
@@ -5115,15 +5261,15 @@ export async function saveCardOrderSettingsToFirebase(
   });
 
   try {
-    localStorage.setItem(CARD_ORDER_LOCAL_KEY, JSON.stringify(normalized));
+    localStorage.setItem(localKey, JSON.stringify(normalized));
   } catch {
     // Ignore
   }
 
   try {
-    await setDoc(doc(db, SETTINGS_COLLECTION, CARD_ORDER_SETTINGS_DOC_ID), normalized, { merge: true });
+    await setDoc(doc(db, SETTINGS_COLLECTION, docId), normalized, { merge: true });
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `${SETTINGS_COLLECTION}/${CARD_ORDER_SETTINGS_DOC_ID}`);
+    handleFirestoreError(error, OperationType.WRITE, `${SETTINGS_COLLECTION}/${docId}`);
     throw error;
   }
 }
@@ -5133,10 +5279,14 @@ const COLLECTION_CYCLES_LOCAL_KEY = 'isp_collection_cycles_cache_v1';
 const COLLECTION_CYCLE_RESETS_COLLECTION = 'collection_cycle_resets';
 
 export function subscribeToCollectionCycleSettings(
-  onUpdate: (settings: CollectionCycleSettings) => void
+  onUpdate: (settings: CollectionCycleSettings) => void,
+  companyId?: string | null
 ): Unsubscribe {
+  const cid = (companyId ?? getActiveCompanyId() ?? '').trim();
+  const docId = scopedSettingsDocId(COLLECTION_CYCLES_DOC_ID, cid);
+  const localKey = scopedLocalKey(COLLECTION_CYCLES_LOCAL_KEY, cid);
   try {
-    const cached = localStorage.getItem(COLLECTION_CYCLES_LOCAL_KEY);
+    const cached = localStorage.getItem(localKey);
     if (cached) {
       onUpdate(JSON.parse(cached) as CollectionCycleSettings);
     }
@@ -5144,13 +5294,13 @@ export function subscribeToCollectionCycleSettings(
     // Ignore storage errors
   }
 
-  const docRef = doc(db, SETTINGS_COLLECTION, COLLECTION_CYCLES_DOC_ID);
+  const docRef = doc(db, SETTINGS_COLLECTION, docId);
   return onSnapshot(
     docRef,
     (snapshot) => {
       const next = snapshot.exists() ? (snapshot.data() as CollectionCycleSettings) : {};
       try {
-        localStorage.setItem(COLLECTION_CYCLES_LOCAL_KEY, JSON.stringify(next));
+        localStorage.setItem(localKey, JSON.stringify(next));
       } catch {
         // Ignore storage errors
       }
@@ -5163,18 +5313,26 @@ export function subscribeToCollectionCycleSettings(
 }
 
 export function subscribeToCollectionCycleResets(
-  onUpdate: (resets: CollectionCycleResetRecord[]) => void
+  onUpdate: (resets: CollectionCycleResetRecord[]) => void,
+  companyId?: string | null
 ): Unsubscribe {
+  const cid = (companyId ?? getActiveCompanyId() ?? '').trim();
+  if (!cid) {
+    onUpdate([]);
+    return () => {};
+  }
   const colRef = collection(db, COLLECTION_CYCLE_RESETS_COLLECTION);
-  const q = query(colRef, orderBy('resetAt', 'desc'), limit(200));
+  const q = query(colRef, where('companyId', '==', cid), limit(200));
   return onSnapshot(
     q,
     (snapshot) => {
       const list: CollectionCycleResetRecord[] = [];
       snapshot.forEach((docSnap) => {
         const data = docSnap.data() as CollectionCycleResetRecord;
+        if (!matchesCompany(data, cid)) return;
         list.push({ ...data, id: docSnap.id });
       });
+      list.sort((a, b) => (b.resetAt || '').localeCompare(a.resetAt || ''));
       onUpdate(list);
     },
     (error) => {
@@ -5192,6 +5350,7 @@ export async function resetCollectionCycleInFirebase(params: {
   resetBy: string;
   note?: string;
 }): Promise<CollectionCycleResetRecord> {
+  const docId = scopedSettingsDocId(COLLECTION_CYCLES_DOC_ID);
   const nowIso = new Date().toISOString();
   const safeId = sanitizeRecordId(
     `cyc_${params.category}_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`
@@ -5199,14 +5358,14 @@ export async function resetCollectionCycleInFirebase(params: {
   const safeResetBy = (params.resetBy || 'المدير').trim().slice(0, 120) || 'المدير';
   const safeNote = params.note ? params.note.trim().slice(0, 400) : '';
 
-  const resetRecord: CollectionCycleResetRecord = {
+  const resetRecord: CollectionCycleResetRecord = withCompanyId({
     id: safeId,
     category: params.category,
     totalAmount: Math.min(1000000000, Math.max(0, Math.round(params.totalAmount))),
     recordsCount: Math.min(100000, Math.max(0, Math.round(params.recordsCount))),
     resetAt: nowIso.slice(0, 50),
     resetBy: safeResetBy,
-  };
+  });
   if (params.periodStartAt) {
     resetRecord.periodStartAt = params.periodStartAt.slice(0, 50);
   }
@@ -5231,7 +5390,7 @@ export async function resetCollectionCycleInFirebase(params: {
   try {
     const batch = writeBatch(db);
     batch.set(doc(db, COLLECTION_CYCLE_RESETS_COLLECTION, safeId), resetRecord);
-    batch.set(doc(db, SETTINGS_COLLECTION, COLLECTION_CYCLES_DOC_ID), settingsPatch, { merge: true });
+    batch.set(doc(db, SETTINGS_COLLECTION, docId), settingsPatch, { merge: true });
     await batch.commit();
     return resetRecord;
   } catch (error) {
@@ -5239,6 +5398,360 @@ export async function resetCollectionCycleInFirebase(params: {
     throw error;
   }
 }
+
+// ============================================================================
+// Multi-Company Tenant Management (Owner Dashboard)
+// ============================================================================
+
+const COMPANIES_COLLECTION = 'companies';
+
+const TENANT_COLLECTIONS_FOR_MIGRATION = [
+  TASKS_COLLECTION,
+  DEDUCTIONS_COLLECTION,
+  MATERIALS_COLLECTION,
+  TECH_INVENTORY_COLLECTION,
+  MATERIAL_USAGES_COLLECTION,
+  MATERIAL_TRANSFERS_COLLECTION,
+  TECH_LOCATIONS_COLLECTION,
+  MATERIAL_REQUESTS_COLLECTION,
+  QUIZ_ATTEMPTS_COLLECTION,
+  WEEKLY_WINNERS_COLLECTION,
+  ACTIVATIONS_COLLECTION,
+  ACTIVATION_OUTLET_SETTLEMENTS_COLLECTION,
+  COLLECTION_RECORDS_COLLECTION,
+  COLLECTION_CYCLE_RESETS_COLLECTION,
+];
+
+export function subscribeToCompanies(
+  onUpdate: (companies: CompanyRecord[]) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  const colRef = collection(db, COMPANIES_COLLECTION);
+  const q = query(colRef, limit(200));
+
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list: CompanyRecord[] = [];
+      snapshot.forEach((docSnap) => {
+        const data = docSnap.data() as CompanyRecord;
+        list.push({ ...data, id: docSnap.id });
+      });
+      list.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+      onUpdate(list);
+    },
+    (error) => {
+      console.error('Firestore companies onSnapshot error:', error);
+      if (onError) onError(error);
+    }
+  );
+}
+
+export function subscribeToCompany(
+  companyId: string,
+  onUpdate: (company: CompanyRecord | null) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  const cleanId = (companyId || '').trim();
+  if (!cleanId) {
+    onUpdate(null);
+    return () => {};
+  }
+  const docRef = doc(db, COMPANIES_COLLECTION, cleanId);
+  return onSnapshot(
+    docRef,
+    (snapshot) => {
+      if (!snapshot.exists()) {
+        onUpdate(null);
+        return;
+      }
+      onUpdate({ ...(snapshot.data() as CompanyRecord), id: snapshot.id });
+    },
+    (error) => {
+      console.warn('Could not subscribe to company doc:', cleanId, error);
+      if (onError) onError(error);
+    }
+  );
+}
+
+export async function promoteUserToOwnerInFirebase(userId: string): Promise<void> {
+  if (!userId) return;
+  try {
+    await updateDoc(doc(db, USERS_COLLECTION, userId), {
+      role: 'owner',
+      companyId: deleteField(),
+      companyName: deleteField(),
+    });
+  } catch (error) {
+    console.warn('Could not promote legacy manager to owner:', error);
+  }
+}
+
+export async function createCompanyWithManagerInFirebase(params: {
+  companyName: string;
+  managerFullName: string;
+  managerUsername: string;
+  managerPassword: string;
+  managerPhone: string;
+  subscriptionPlan: SubscriptionPlanId;
+  createdBy: string;
+}): Promise<{ company: CompanyRecord; manager: User }> {
+  const now = new Date();
+  const nowIso = now.toISOString();
+  const stamp = Date.now();
+  const rand = Math.random().toString(36).slice(2, 6);
+  const companyId = `comp_${stamp}_${rand}`;
+  const managerId = `mgr_${stamp}_${rand}`;
+  const cleanCompanyName = params.companyName.trim().slice(0, 120);
+  const cleanFullName = params.managerFullName.trim().slice(0, 120);
+  const cleanUsername = params.managerUsername.trim().toLowerCase().slice(0, 80);
+  const cleanPassword = params.managerPassword.trim().slice(0, 120);
+  const cleanPhone = params.managerPhone.trim().slice(0, 40);
+  const expiresAt = calculateSubscriptionExpiry(params.subscriptionPlan, now);
+
+  const company: CompanyRecord = {
+    id: companyId,
+    name: cleanCompanyName,
+    managerId,
+    managerName: cleanFullName,
+    subscriptionPlan: params.subscriptionPlan,
+    subscriptionStartedAt: nowIso,
+    subscriptionExpiresAt: expiresAt,
+    isActive: true,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+    createdBy: params.createdBy.trim().slice(0, 120),
+    disabledAt: null,
+    disabledBy: '',
+  };
+
+  const manager: User = {
+    id: managerId,
+    username: cleanUsername,
+    password: cleanPassword,
+    fullName: cleanFullName,
+    role: 'manager',
+    phone: cleanPhone || '—',
+    specialty: 'مدير الشركة',
+    status: 'available',
+    isActive: true,
+    disabledAt: null,
+    disabledBy: '',
+    companyId,
+    companyName: cleanCompanyName,
+    credentialsUpdatedAt: nowIso,
+  };
+
+  try {
+    const batch = writeBatch(db);
+    batch.set(doc(db, COMPANIES_COLLECTION, companyId), company);
+    batch.set(doc(db, USERS_COLLECTION, managerId), manager);
+    await batch.commit();
+    return { company, manager };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `${COMPANIES_COLLECTION}/${companyId}`);
+    throw error;
+  }
+}
+
+export async function updateCompanyNameInFirebase(params: {
+  companyId: string;
+  companyName: string;
+  managerId?: string;
+  managerName?: string;
+}): Promise<void> {
+  const cleanId = params.companyId.trim();
+  const cleanName = params.companyName.trim().slice(0, 120);
+  if (!cleanId) return;
+
+  const nowIso = new Date().toISOString();
+  try {
+    const usersSnap = await getDocs(
+      query(collection(db, USERS_COLLECTION), where('companyId', '==', cleanId))
+    );
+    const batch = writeBatch(db);
+    const companyPatch: Record<string, unknown> = {
+      name: cleanName,
+      updatedAt: nowIso,
+    };
+    if (params.managerName) {
+      companyPatch.managerName = params.managerName.trim().slice(0, 120);
+    }
+    batch.update(doc(db, COMPANIES_COLLECTION, cleanId), companyPatch);
+
+    usersSnap.forEach((docSnap) => {
+      batch.update(doc(db, USERS_COLLECTION, docSnap.id), { companyName: cleanName });
+    });
+    if (params.managerId && !usersSnap.docs.some((d) => d.id === params.managerId)) {
+      batch.update(doc(db, USERS_COLLECTION, params.managerId), { companyName: cleanName });
+    }
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `${COMPANIES_COLLECTION}/${cleanId}`);
+    throw error;
+  }
+}
+
+export async function updateCompanySubscriptionInFirebase(params: {
+  company: CompanyRecord;
+  plan: SubscriptionPlanId;
+  mode: 'extend' | 'reset';
+}): Promise<{ subscriptionStartedAt: string; subscriptionExpiresAt: string }> {
+  const now = new Date();
+  const nowIso = now.toISOString();
+  const currentExpMs = params.company.subscriptionExpiresAt
+    ? new Date(params.company.subscriptionExpiresAt).getTime()
+    : 0;
+  const shouldExtend =
+    params.mode === 'extend' && Number.isFinite(currentExpMs) && currentExpMs > now.getTime();
+  const baseDate = shouldExtend ? new Date(currentExpMs) : now;
+  const subscriptionStartedAt = shouldExtend ? params.company.subscriptionStartedAt : nowIso;
+  const subscriptionExpiresAt = calculateSubscriptionExpiry(params.plan, baseDate);
+
+  try {
+    await updateDoc(doc(db, COMPANIES_COLLECTION, params.company.id), {
+      subscriptionPlan: params.plan,
+      subscriptionStartedAt,
+      subscriptionExpiresAt,
+      updatedAt: nowIso,
+    });
+    return { subscriptionStartedAt, subscriptionExpiresAt };
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.UPDATE,
+      `${COMPANIES_COLLECTION}/${params.company.id}`
+    );
+    throw error;
+  }
+}
+
+export async function updateCompanyActiveStatusInFirebase(params: {
+  companyId: string;
+  managerId: string;
+  isActive: boolean;
+  actorName?: string;
+}): Promise<void> {
+  const nowIso = new Date().toISOString();
+  const actor = params.isActive ? '' : (params.actorName || 'المالك').trim().slice(0, 120);
+  try {
+    const batch = writeBatch(db);
+    batch.update(doc(db, COMPANIES_COLLECTION, params.companyId), {
+      isActive: params.isActive,
+      disabledAt: params.isActive ? null : nowIso,
+      disabledBy: actor,
+      updatedAt: nowIso,
+    });
+    if (params.managerId) {
+      batch.update(doc(db, USERS_COLLECTION, params.managerId), {
+        isActive: params.isActive,
+        disabledAt: params.isActive ? null : nowIso,
+        disabledBy: actor,
+      });
+    }
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.UPDATE,
+      `${COMPANIES_COLLECTION}/${params.companyId}`
+    );
+    throw error;
+  }
+}
+
+export async function deleteCompanyAndUsersInFirebase(companyId: string): Promise<void> {
+  const cleanId = (companyId || '').trim();
+  if (!cleanId) return;
+
+  try {
+    const usersSnap = await getDocs(
+      query(collection(db, USERS_COLLECTION), where('companyId', '==', cleanId))
+    );
+    const batch = writeBatch(db);
+    batch.delete(doc(db, COMPANIES_COLLECTION, cleanId));
+    usersSnap.forEach((docSnap) => {
+      batch.delete(doc(db, USERS_COLLECTION, docSnap.id));
+    });
+    await batch.commit();
+
+    // Clean up company settings docs (best-effort)
+    const settingBases = [
+      WHATSAPP_TEMPLATE_DOC_ID,
+      FOLLOW_UP_WHATSAPP_TEMPLATE_DOC_ID,
+      DEDUCTION_SETTINGS_DOC_ID,
+      ACTIVATION_SETTINGS_DOC_ID,
+      CARD_ORDER_SETTINGS_DOC_ID,
+      COLLECTION_CYCLES_DOC_ID,
+    ];
+    await Promise.all(
+      settingBases.map((base) =>
+        deleteDoc(doc(db, SETTINGS_COLLECTION, scopedSettingsDocId(base, cleanId))).catch(() => {})
+      )
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `${COMPANIES_COLLECTION}/${cleanId}`);
+    throw error;
+  }
+}
+
+export async function assignLegacyDataToCompanyInFirebase(params: {
+  companyId: string;
+  companyName: string;
+}): Promise<{ usersMoved: number; recordsMoved: number }> {
+  const cleanId = params.companyId.trim();
+  const cleanName = params.companyName.trim().slice(0, 120);
+  if (!cleanId) return { usersMoved: 0, recordsMoved: 0 };
+
+  let usersMoved = 0;
+  let recordsMoved = 0;
+
+  // 1) Move unassigned non-owner users
+  const usersSnap = await getDocs(collection(db, USERS_COLLECTION));
+  const legacyUsers = usersSnap.docs.filter((d) => {
+    const data = d.data() as Partial<User>;
+    if (data.role === 'owner' || d.id === 'user_admin') return false;
+    return !(data.companyId ?? '').trim();
+  });
+
+  for (let i = 0; i < legacyUsers.length; i += 400) {
+    const chunk = legacyUsers.slice(i, i + 400);
+    const batch = writeBatch(db);
+    chunk.forEach((d) => {
+      batch.update(doc(db, USERS_COLLECTION, d.id), {
+        companyId: cleanId,
+        companyName: cleanName,
+      });
+    });
+    await batch.commit();
+    usersMoved += chunk.length;
+  }
+
+  // 2) Move unassigned documents across all tenant collections
+  for (const colName of TENANT_COLLECTIONS_FOR_MIGRATION) {
+    try {
+      const snap = await getDocs(query(collection(db, colName), limit(500)));
+      const legacyDocs = snap.docs.filter((d) => {
+        const data = d.data() as { companyId?: string };
+        return !(data.companyId ?? '').trim();
+      });
+      for (let i = 0; i < legacyDocs.length; i += 400) {
+        const chunk = legacyDocs.slice(i, i + 400);
+        const batch = writeBatch(db);
+        chunk.forEach((d) => {
+          batch.update(doc(db, colName, d.id), { companyId: cleanId });
+        });
+        await batch.commit();
+        recordsMoved += chunk.length;
+      }
+    } catch (err) {
+      console.warn(`Legacy migration skipped for ${colName}:`, err);
+    }
+  }
+
+  return { usersMoved, recordsMoved };
+}
+
 
 
 
