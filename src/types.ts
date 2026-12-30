@@ -12,6 +12,7 @@ export interface CompanyRecord {
   subscriptionExpiresAt: string;
   isActive: boolean;
   maxEmployees?: number | null; // Optional max employee limit set by owner (0 or null = unlimited)
+  isTrial?: boolean; // True when created via public 1-week trial signup
   createdAt: string;
   updatedAt: string;
   createdBy?: string;
@@ -621,3 +622,12 @@ export interface CardOrderSettings {
   updatedBy?: string;
 }
 
+export interface SubscriptionPricingSettings {
+  prices: Partial<Record<SubscriptionPlanId, number | null>>;
+  currency: string;
+  contactPhone?: string;
+  pricesUpdatedAt?: string;
+  pricesUpdatedBy?: string;
+  contactUpdatedAt?: string;
+  contactUpdatedBy?: string;
+}

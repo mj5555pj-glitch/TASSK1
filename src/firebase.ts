@@ -64,6 +64,7 @@ import {
   TaskSpeedTestRecord,
   CompanyRecord,
   SubscriptionPlanId,
+  SubscriptionPricingSettings,
   User,
 } from './types';
 import {
@@ -5575,6 +5576,7 @@ export async function createCompanyWithManagerInFirebase(params: {
   managerPhone: string;
   subscriptionPlan: SubscriptionPlanId;
   maxEmployees?: number | null;
+  isTrial?: boolean;
   createdBy: string;
 }): Promise<{ company: CompanyRecord; manager: User }> {
   const now = new Date();
@@ -5604,6 +5606,7 @@ export async function createCompanyWithManagerInFirebase(params: {
     subscriptionExpiresAt: expiresAt,
     isActive: true,
     maxEmployees: cleanMaxEmployees,
+    ...(params.isTrial ? { isTrial: true } : {}),
     createdAt: nowIso,
     updatedAt: nowIso,
     createdBy: params.createdBy.trim().slice(0, 120),
@@ -5882,6 +5885,120 @@ export async function assignLegacyDataToCompanyInFirebase(params: {
 
   return { usersMoved, recordsMoved };
 }
+
+const SUBSCRIPTION_PRICING_DOC_ID = 'platform_subscription_pricing';
+const SUBSCRIPTION_PRICING_LOCAL_KEY = 'snaptask_subscription_pricing_v1';
+
+export const DEFAULT_SUBSCRIPTION_PRICING: SubscriptionPricingSettings = {
+  prices: {},
+  currency: 'د.ع',
+  contactPhone: '',
+};
+
+function normalizeSubscriptionPricing(
+  raw?: Partial<SubscriptionPricingSettings> | null
+): SubscriptionPricingSettings {
+  const rawPrices = raw?.prices && typeof raw.prices === 'object' ? raw.prices : {};
+  const normalizedPrices: Partial<Record<SubscriptionPlanId, number | null>> = {};
+  const planKeys: SubscriptionPlanId[] = ['1w', '1m', '6m', '1y', '3y'];
+  for (const key of planKeys) {
+    const val = rawPrices[key];
+    if (typeof val === 'number' && Number.isFinite(val) && val > 0) {
+      normalizedPrices[key] = val;
+    } else if (typeof val === 'string' && String(val).trim() !== '') {
+      const parsed = Number(String(val).replace(/,/g, '').trim());
+      normalizedPrices[key] = Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+    } else {
+      normalizedPrices[key] = null;
+    }
+  }
+  return {
+    prices: normalizedPrices,
+    currency: (raw?.currency || '').trim() || 'د.ع',
+    contactPhone: (raw?.contactPhone || '').trim(),
+    pricesUpdatedAt: raw?.pricesUpdatedAt,
+    pricesUpdatedBy: raw?.pricesUpdatedBy,
+    contactUpdatedAt: raw?.contactUpdatedAt,
+    contactUpdatedBy: raw?.contactUpdatedBy,
+  };
+}
+
+export function subscribeToSubscriptionPricing(
+  onUpdate: (settings: SubscriptionPricingSettings) => void
+): Unsubscribe {
+  try {
+    const cached = localStorage.getItem(SUBSCRIPTION_PRICING_LOCAL_KEY);
+    if (cached) {
+      onUpdate(normalizeSubscriptionPricing(JSON.parse(cached) as Partial<SubscriptionPricingSettings>));
+    }
+  } catch {
+    // Ignore local cache parse errors
+  }
+
+  const docRef = doc(db, SETTINGS_COLLECTION, SUBSCRIPTION_PRICING_DOC_ID);
+  return onSnapshot(
+    docRef,
+    (snapshot) => {
+      if (snapshot.exists()) {
+        const normalized = normalizeSubscriptionPricing(
+          snapshot.data() as Partial<SubscriptionPricingSettings>
+        );
+        try {
+          localStorage.setItem(SUBSCRIPTION_PRICING_LOCAL_KEY, JSON.stringify(normalized));
+        } catch {
+          // Ignore storage errors
+        }
+        onUpdate(normalized);
+      } else {
+        onUpdate(DEFAULT_SUBSCRIPTION_PRICING);
+      }
+    },
+    (error) => {
+      console.warn('Could not subscribe to subscription pricing settings:', error);
+    }
+  );
+}
+
+export async function saveSubscriptionPricesToFirebase(params: {
+  prices: Partial<Record<SubscriptionPlanId, number | null>>;
+  currency: string;
+  contactPhone: string;
+  updatedBy: string;
+}): Promise<void> {
+  const cleanCurrency = params.currency.trim() || 'د.ع';
+  const cleanPhone = params.contactPhone.trim();
+  const cleanUpdatedBy = params.updatedBy.trim() || 'المالك';
+  const nowIso = new Date().toISOString();
+  const normalizedPrices: Partial<Record<SubscriptionPlanId, number | null>> = {};
+  const planKeys: SubscriptionPlanId[] = ['1w', '1m', '6m', '1y', '3y'];
+  for (const key of planKeys) {
+    const val = params.prices[key];
+    normalizedPrices[key] =
+      typeof val === 'number' && Number.isFinite(val) && val > 0 ? val : null;
+  }
+  const payload = {
+    prices: normalizedPrices,
+    currency: cleanCurrency,
+    contactPhone: cleanPhone,
+    pricesUpdatedAt: nowIso,
+    pricesUpdatedBy: cleanUpdatedBy,
+    contactUpdatedAt: nowIso,
+    contactUpdatedBy: cleanUpdatedBy,
+  };
+  try {
+    await setDoc(doc(db, SETTINGS_COLLECTION, SUBSCRIPTION_PRICING_DOC_ID), payload, {
+      merge: true,
+    });
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.WRITE,
+      `${SETTINGS_COLLECTION}/${SUBSCRIPTION_PRICING_DOC_ID}`
+    );
+    throw error;
+  }
+}
+
 
 
 

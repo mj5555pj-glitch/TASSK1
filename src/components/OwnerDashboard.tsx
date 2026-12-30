@@ -21,8 +21,9 @@ import {
   User as UserIcon,
   ArrowRightLeft,
   Wifi,
+  Banknote,
 } from 'lucide-react';
-import { CompanyRecord, SubscriptionPlanId, User } from '../types';
+import { CompanyRecord, SubscriptionPlanId, SubscriptionPricingSettings, User } from '../types';
 import {
   SUBSCRIPTION_PLANS,
   CompanyStatusKind,
@@ -70,6 +71,12 @@ interface Props {
   onDeleteCompany: (company: CompanyRecord) => Promise<void>;
   onSaveOwnerAccount: (updatedOwner: User) => Promise<void>;
   onAssignLegacyData: (company: CompanyRecord) => Promise<{ usersMoved: number; recordsMoved: number }>;
+  subscriptionPricing?: SubscriptionPricingSettings;
+  onSaveSubscriptionPrices: (params: {
+    prices: Partial<Record<SubscriptionPlanId, number | null>>;
+    currency: string;
+    contactPhone: string;
+  }) => Promise<void>;
 }
 
 const STATUS_BADGE_CLASSES: Record<CompanyStatusKind, string> = {
@@ -97,6 +104,8 @@ export const OwnerDashboard: React.FC<Props> = ({
   onDeleteCompany,
   onSaveOwnerAccount,
   onAssignLegacyData,
+  subscriptionPricing,
+  onSaveSubscriptionPrices,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | CompanyStatusKind>('all');
@@ -136,6 +145,19 @@ export const OwnerDashboard: React.FC<Props> = ({
   // Legacy data migration picker
   const [legacyTargetCompanyId, setLegacyTargetCompanyId] = useState('');
   const [isMigrating, setIsMigrating] = useState(false);
+
+  // Subscription pricing modal (shown on login screen)
+  const [showPricingModal, setShowPricingModal] = useState(false);
+  const [pricingCurrency, setPricingCurrency] = useState('د.ع');
+  const [pricingContactPhone, setPricingContactPhone] = useState('');
+  const [pricingDraft, setPricingDraft] = useState<Record<SubscriptionPlanId, string>>({
+    '1w': '',
+    '1m': '',
+    '6m': '',
+    '1y': '',
+    '3y': '',
+  });
+  const [pricingError, setPricingError] = useState<string | null>(null);
 
   const showToast = (type: 'ok' | 'err', text: string) => {
     setToast({ type, text });
@@ -420,6 +442,55 @@ export const OwnerDashboard: React.FC<Props> = ({
     }
   };
 
+  const openPricingModal = () => {
+    const p = subscriptionPricing?.prices || {};
+    setPricingCurrency((subscriptionPricing?.currency || '').trim() || 'د.ع');
+    setPricingContactPhone((subscriptionPricing?.contactPhone || '').trim());
+    setPricingDraft({
+      '1w': typeof p['1w'] === 'number' && p['1w'] > 0 ? String(p['1w']) : '',
+      '1m': typeof p['1m'] === 'number' && p['1m'] > 0 ? String(p['1m']) : '',
+      '6m': typeof p['6m'] === 'number' && p['6m'] > 0 ? String(p['6m']) : '',
+      '1y': typeof p['1y'] === 'number' && p['1y'] > 0 ? String(p['1y']) : '',
+      '3y': typeof p['3y'] === 'number' && p['3y'] > 0 ? String(p['3y']) : '',
+    });
+    setPricingError(null);
+    setShowPricingModal(true);
+  };
+
+  const handleSavePricingSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPricingError(null);
+    const parsedPrices: Partial<Record<SubscriptionPlanId, number | null>> = {};
+    for (const plan of SUBSCRIPTION_PLANS) {
+      const raw = (pricingDraft[plan.id] || '').replace(/,/g, '').trim();
+      if (!raw) {
+        parsedPrices[plan.id] = null;
+        continue;
+      }
+      const num = Number(raw);
+      if (!Number.isFinite(num) || num < 0) {
+        setPricingError(`السعر المدخل لباقة «${plan.label}» غير صحيح.`);
+        return;
+      }
+      parsedPrices[plan.id] = num > 0 ? num : null;
+    }
+    try {
+      setIsSubmitting(true);
+      await onSaveSubscriptionPrices({
+        prices: parsedPrices,
+        currency: pricingCurrency.trim() || 'د.ع',
+        contactPhone: pricingContactPhone.trim(),
+      });
+      setShowPricingModal(false);
+      showToast('ok', 'تم حفظ أسعار الاشتراكات ورقم التواصل في صفحة تسجيل الدخول.');
+    } catch (err) {
+      console.error(err);
+      setPricingError('تعذر حفظ أسعار الاشتراكات، يرجى المحاولة مرة أخرى.');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
   return (
     <div
       className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 transition-colors duration-200"
@@ -595,14 +666,25 @@ export const OwnerDashboard: React.FC<Props> = ({
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={openCreateModal}
-            className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white text-xs sm:text-sm font-bold shadow-md shadow-blue-600/20 transition-all cursor-pointer shrink-0"
-          >
-            <Plus className="w-4 h-4" />
-            <span>إضافة مدير / شركة</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={openPricingModal}
+              className="flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl bg-white hover:bg-emerald-50 dark:bg-slate-900 dark:hover:bg-emerald-500/15 border border-emerald-200 dark:border-emerald-500/35 text-emerald-700 dark:text-emerald-300 text-xs sm:text-sm font-bold transition-colors cursor-pointer shrink-0"
+            >
+              <Banknote className="w-4 h-4" />
+              <span>أسعار الاشتراكات</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={openCreateModal}
+              className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white text-xs sm:text-sm font-bold shadow-md shadow-blue-600/20 transition-all cursor-pointer shrink-0"
+            >
+              <Plus className="w-4 h-4" />
+              <span>إضافة مدير / شركة</span>
+            </button>
+          </div>
         </section>
 
         {/* Companies List */}
@@ -672,11 +754,18 @@ export const OwnerDashboard: React.FC<Props> = ({
                         </div>
                       </div>
 
-                      <span
-                        className={`px-2 py-0.5 rounded-lg border text-[10px] font-bold shrink-0 ${STATUS_BADGE_CLASSES[status]}`}
-                      >
-                        {getCompanyStatusLabel(status)}
-                      </span>
+                      <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
+                        {company.isTrial && (
+                          <span className="px-2 py-0.5 rounded-lg border text-[10px] font-bold bg-teal-50 dark:bg-teal-500/15 text-teal-700 dark:text-teal-300 border-teal-200 dark:border-teal-500/30">
+                            تجريبي
+                          </span>
+                        )}
+                        <span
+                          className={`px-2 py-0.5 rounded-lg border text-[10px] font-bold shrink-0 ${STATUS_BADGE_CLASSES[status]}`}
+                        >
+                          {getCompanyStatusLabel(status)}
+                        </span>
+                      </div>
                     </div>
 
                     {/* Credentials & Stats */}
@@ -1237,6 +1326,159 @@ export const OwnerDashboard: React.FC<Props> = ({
                   className="px-5 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
                 >
                   {isSubmitting ? 'جاري الحفظ...' : 'حفظ التعديلات'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Subscription Pricing Modal (displayed on Login Screen) */}
+      {showPricingModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 bg-slate-900/60 dark:bg-slate-950/85 backdrop-blur-md">
+          <div className="w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl p-5 sm:p-6 space-y-4 max-h-[92vh] overflow-y-auto">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-slate-800">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-emerald-50 dark:bg-emerald-500/15 border border-emerald-200 dark:border-emerald-500/30 flex items-center justify-center text-emerald-600 dark:text-emerald-400">
+                  <Banknote className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-black text-slate-900 dark:text-white">
+                    أسعار الاشتراكات
+                  </h3>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    تظهر هذه الأسعار للزوار في صفحة تسجيل الدخول
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowPricingModal(false)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {pricingError && (
+              <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/30 text-xs font-bold text-rose-700 dark:text-rose-300 flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{pricingError}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleSavePricingSubmit} className="space-y-3.5">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
+                  العملة
+                </label>
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  {['د.ع', '$'].map((curr) => (
+                    <button
+                      key={curr}
+                      type="button"
+                      onClick={() => setPricingCurrency(curr)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors cursor-pointer ${
+                        pricingCurrency === curr
+                          ? 'bg-emerald-600 text-white border-emerald-600'
+                          : 'bg-slate-50 dark:bg-slate-950 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700'
+                      }`}
+                    >
+                      {curr}
+                    </button>
+                  ))}
+                  <input
+                    type="text"
+                    value={pricingCurrency}
+                    onChange={(e) => setPricingCurrency(e.target.value)}
+                    maxLength={12}
+                    placeholder="عملة أخرى"
+                    className="w-24 px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-xs font-bold focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-2.5">
+                {SUBSCRIPTION_PLANS.map((plan) => (
+                  <div
+                    key={plan.id}
+                    className="flex items-center justify-between gap-3 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-slate-900 dark:text-white">
+                        {plan.label}
+                      </div>
+                      <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                        {plan.description}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <input
+                        type="number"
+                        min={0}
+                        step="any"
+                        value={pricingDraft[plan.id]}
+                        onChange={(e) =>
+                          setPricingDraft((prev) => ({
+                            ...prev,
+                            [plan.id]: e.target.value,
+                          }))
+                        }
+                        placeholder="فارغ = إخفاء"
+                        dir="ltr"
+                        className="w-28 px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-bold font-mono text-right focus:outline-none focus:border-emerald-500"
+                      />
+                      <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400 min-w-[24px] text-center">
+                        {pricingCurrency.trim() || 'د.ع'}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                اترك سعر أي باقة فارغاً لإخفائها من صفحة تسجيل الدخول.
+              </p>
+
+              {/* Contact phone editable by Owner */}
+              <div className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-1.5">
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
+                  رقم التواصل للاشتراك{' '}
+                  <span className="text-slate-400 font-normal">(يظهر في صفحة تسجيل الدخول)</span>
+                </label>
+                <div className="relative">
+                  <div className="absolute inset-y-0 right-0 pr-3 flex items-center pointer-events-none text-blue-500">
+                    <Phone className="w-4 h-4" />
+                  </div>
+                  <input
+                    type="tel"
+                    value={pricingContactPhone}
+                    onChange={(e) => setPricingContactPhone(e.target.value)}
+                    placeholder="07701234567"
+                    dir="ltr"
+                    className="w-full pr-9 pl-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-xs sm:text-sm font-bold font-mono text-right focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  يتيح للزوار الاتصال أو المراسلة عبر واتساب للاشتراك. اتركه فارغاً لإخفائه.
+                </p>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-200 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setShowPricingModal(false)}
+                  className="px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-bold cursor-pointer"
+                >
+                  إلغاء
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSubmitting}
+                  className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Check className="w-4 h-4" />
+                  <span>{isSubmitting ? 'جاري الحفظ...' : 'حفظ الأسعار والرقم'}</span>
                 </button>
               </div>
             </form>

@@ -32,6 +32,7 @@ import {
   TaskSpeedTestRecord,
   CompanyRecord,
   SubscriptionPlanId,
+  SubscriptionPricingSettings,
 } from './types';
 import { getUsers, getCurrentUser, setCurrentUser, saveUsersCache } from './utils/storage';
 import { 
@@ -129,6 +130,9 @@ import {
   updateCompanyActiveStatusInFirebase,
   deleteCompanyAndUsersInFirebase,
   assignLegacyDataToCompanyInFirebase,
+  DEFAULT_SUBSCRIPTION_PRICING,
+  subscribeToSubscriptionPricing,
+  saveSubscriptionPricesToFirebase,
 } from './firebase';
 import {
   setActiveCompanyId,
@@ -231,6 +235,9 @@ export default function App() {
   const [showDisabledNoticeAfterLogout, setShowDisabledNoticeAfterLogout] = useState(false);
   const [showCredentialsChangedNotice, setShowCredentialsChangedNotice] = useState(false);
   const [showSessionRevokedNotice, setShowSessionRevokedNotice] = useState(false);
+  const [subscriptionPricing, setSubscriptionPricing] = useState<SubscriptionPricingSettings>(
+    DEFAULT_SUBSCRIPTION_PRICING
+  );
   const [cardOrderSettings, setCardOrderSettings] = useState<CardOrderSettings>(DEFAULT_CARD_ORDER_SETTINGS);
   const [whatsappTemplate, setWhatsappTemplate] = useState<string>(DEFAULT_WHATSAPP_TEMPLATE);
   const [followUpWhatsAppTemplate, setFollowUpWhatsAppTemplate] = useState<string>(DEFAULT_FOLLOW_UP_WHATSAPP_TEMPLATE);
@@ -518,8 +525,13 @@ export default function App() {
       }
     });
 
+    const unsubPricing = subscribeToSubscriptionPricing((pricing) => {
+      setSubscriptionPricing(pricing);
+    });
+
     return () => {
       unsubUsers();
+      unsubPricing();
     };
   }, []);
 
@@ -1910,6 +1922,54 @@ export default function App() {
     return res;
   };
 
+  const handleSaveSubscriptionPrices = async (params: {
+    prices: Partial<Record<SubscriptionPlanId, number | null>>;
+    currency: string;
+    contactPhone: string;
+  }) => {
+    const owner = currentUserRef.current || currentUser;
+    if (!owner || owner.role !== 'owner') return;
+    await saveSubscriptionPricesToFirebase({
+      ...params,
+      updatedBy: owner.fullName,
+    });
+    playSuccessSound();
+  };
+
+  const handleRegisterTrial = async (params: {
+    companyName: string;
+    fullName: string;
+    username: string;
+    password: string;
+    phone: string;
+  }): Promise<string | null> => {
+    const cleanUsername = params.username.trim().toLowerCase();
+    const dup = allUsers.find((u) => u.username.trim().toLowerCase() === cleanUsername);
+    if (dup) {
+      return `اسم المستخدم (${cleanUsername}) مستخدم مسبقاً. يرجى اختيار اسم آخر.`;
+    }
+    const { company, manager } = await createCompanyWithManagerInFirebase({
+      companyName: params.companyName.trim(),
+      managerFullName: params.fullName.trim(),
+      managerUsername: cleanUsername,
+      managerPassword: params.password.trim(),
+      managerPhone: params.phone.trim(),
+      subscriptionPlan: '1w',
+      maxEmployees: null,
+      isTrial: true,
+      createdBy: 'تسجيل تجريبي ذاتي',
+    });
+    setAllUsers((prev) => {
+      const next = prev.some((u) => u.id === manager.id) ? prev : [...prev, manager];
+      saveUsersCache(next);
+      return next;
+    });
+    setActiveCompany(company);
+    setActiveCompanyLoaded(true);
+    playSuccessSound();
+    return await handleLogin(manager);
+  };
+
   const handleToggleUserLocationTracking = async (userId: string, enabled: boolean) => {
     await updateUserLocationTrackingInFirebase(userId, enabled);
     setAllUsers((prev) => {
@@ -2541,6 +2601,7 @@ export default function App() {
         <LoginScreen
           users={allUsers}
           onLogin={handleLogin}
+          onRegisterTrial={handleRegisterTrial}
           theme={theme}
           onToggleTheme={handleToggleTheme}
           initialShowDisabled={showDisabledNoticeAfterLogout}
@@ -2549,6 +2610,7 @@ export default function App() {
           onClearCredentialsNotice={() => setShowCredentialsChangedNotice(false)}
           sessionRevokedNotice={showSessionRevokedNotice}
           onClearSessionRevokedNotice={() => setShowSessionRevokedNotice(false)}
+          subscriptionPricing={subscriptionPricing}
         />
       </>
     );
@@ -2586,6 +2648,8 @@ export default function App() {
           onDeleteCompany={handleDeleteCompany}
           onSaveOwnerAccount={handleSaveManager}
           onAssignLegacyData={handleAssignLegacyData}
+          subscriptionPricing={subscriptionPricing}
+          onSaveSubscriptionPrices={handleSaveSubscriptionPrices}
         />
       </>
     );

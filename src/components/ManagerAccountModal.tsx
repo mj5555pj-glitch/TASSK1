@@ -183,7 +183,7 @@ export const ManagerAccountModal: React.FC<Props> = ({
       if (credentialsChanged) {
         return;
       }
-      setSuccessToast('تم حفظ وتحديث بيانات الحساب واسم الشركة بنجاح!');
+      setSuccessToast('تم حفظ وتحديث بيانات الحساب بنجاح!');
       setTimeout(() => {
         setSuccessToast(null);
         onClose();

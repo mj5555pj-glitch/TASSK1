@@ -1,7 +1,27 @@
 import React, { useState } from 'react';
-import { User } from '../types';
-import { Wifi, Lock, User as UserIcon, ArrowLeft, Clock, PhoneCall, Calendar, ShieldAlert, Ban, Smartphone } from 'lucide-react';
+import { SubscriptionPricingSettings, User } from '../types';
+import {
+  Wifi,
+  Lock,
+  User as UserIcon,
+  ArrowLeft,
+  Clock,
+  PhoneCall,
+  Calendar,
+  ShieldAlert,
+  Ban,
+  Smartphone,
+  Banknote,
+  Phone,
+  MessageCircle,
+  Sparkles,
+  Building2,
+  Eye,
+  EyeOff,
+} from 'lucide-react';
 import { DEFAULT_USERS } from '../utils/storage';
+import { SUBSCRIPTION_PLANS } from '../utils/company';
+import { buildWhatsAppDirectUrl, normalizePhoneForWhatsApp } from '../utils/whatsapp';
 import { isAccountActive } from '../utils/permissions';
 import { PWAInstallButton } from './PWAInstallButton';
 import { ThemeToggleButton } from './ThemeToggleButton';
@@ -10,6 +30,13 @@ import { AppTheme } from '../utils/theme';
 interface Props {
   users: User[];
   onLogin: (user: User) => Promise<string | null> | string | null | void;
+  onRegisterTrial?: (params: {
+    companyName: string;
+    fullName: string;
+    username: string;
+    password: string;
+    phone: string;
+  }) => Promise<string | null>;
   theme: AppTheme;
   onToggleTheme: () => void;
   initialShowDisabled?: boolean;
@@ -18,6 +45,7 @@ interface Props {
   onClearCredentialsNotice?: () => void;
   sessionRevokedNotice?: boolean;
   onClearSessionRevokedNotice?: () => void;
+  subscriptionPricing?: SubscriptionPricingSettings;
 }
 
 // Convert Eastern Arabic & Persian numerals (٠-٩) to standard ASCII (0-9)
@@ -29,6 +57,7 @@ function normalizeDigits(str: string): string {
 export const LoginScreen: React.FC<Props> = ({
   users,
   onLogin,
+  onRegisterTrial,
   theme,
   onToggleTheme,
   initialShowDisabled = false,
@@ -37,12 +66,24 @@ export const LoginScreen: React.FC<Props> = ({
   onClearCredentialsNotice,
   sessionRevokedNotice = false,
   onClearSessionRevokedNotice,
+  subscriptionPricing,
 }) => {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [isLoggingIn, setIsLoggingIn] = useState(false);
   const [disabledAccount, setDisabledAccount] = useState<User | null>(null);
+
+  // Self-service 1-week trial account creation state
+  const [showTrialForm, setShowTrialForm] = useState(false);
+  const [trialCompanyName, setTrialCompanyName] = useState('');
+  const [trialFullName, setTrialFullName] = useState('');
+  const [trialUsername, setTrialUsername] = useState('');
+  const [trialPassword, setTrialPassword] = useState('');
+  const [trialPhone, setTrialPhone] = useState('');
+  const [showTrialPassword, setShowTrialPassword] = useState(false);
+  const [trialError, setTrialError] = useState<string | null>(null);
+  const [isCreatingTrial, setIsCreatingTrial] = useState(false);
 
   // Pool of all users: use Firestore users; only add DEFAULT_USERS fallback if no owner or manager exists
   const pool = [...users];
@@ -143,6 +184,64 @@ export const LoginScreen: React.FC<Props> = ({
     }
   };
 
+  const handleTrialSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onRegisterTrial || isCreatingTrial) return;
+    setTrialError(null);
+
+    const cleanCompany = trialCompanyName.trim();
+    const cleanFullName = trialFullName.trim();
+    const cleanUser = normalizeDigits(trialUsername.trim().toLowerCase());
+    const cleanPass = normalizeDigits(trialPassword.trim());
+    const cleanPhone = normalizeDigits(trialPhone.trim());
+
+    if (!cleanCompany) {
+      setTrialError('يرجى إدخال اسم الشركة.');
+      return;
+    }
+    if (!cleanFullName) {
+      setTrialError('يرجى إدخال الاسم الكامل.');
+      return;
+    }
+    if (!cleanUser || cleanUser.length < 3) {
+      setTrialError('اسم المستخدم يجب أن لا يقل عن 3 أحرف.');
+      return;
+    }
+    if (!cleanPass || cleanPass.length < 4) {
+      setTrialError('كلمة المرور يجب أن لا تقل عن 4 أحرف أو أرقام.');
+      return;
+    }
+    if (!cleanPhone) {
+      setTrialError('يرجى إدخال رقم الهاتف.');
+      return;
+    }
+
+    const duplicate = pool.find((u) => u.username.trim().toLowerCase() === cleanUser);
+    if (duplicate) {
+      setTrialError(`اسم المستخدم (${cleanUser}) مستخدم مسبقاً. يرجى اختيار اسم آخر.`);
+      return;
+    }
+
+    try {
+      setIsCreatingTrial(true);
+      const errMsg = await onRegisterTrial({
+        companyName: cleanCompany,
+        fullName: cleanFullName,
+        username: cleanUser,
+        password: cleanPass,
+        phone: cleanPhone,
+      });
+      if (typeof errMsg === 'string' && errMsg.trim()) {
+        setTrialError(errMsg.trim());
+      }
+    } catch (err) {
+      console.error('Trial signup error:', err);
+      setTrialError('تعذر إنشاء الحساب التجريبي، يرجى المحاولة مرة أخرى.');
+    } finally {
+      setIsCreatingTrial(false);
+    }
+  };
+
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col justify-center items-center px-4 py-8 relative overflow-hidden transition-colors duration-200" dir="rtl">
       {/* Top actions: Theme toggle + Install app banner */}
@@ -194,6 +293,164 @@ export const LoginScreen: React.FC<Props> = ({
               العودة لتسجيل الدخول
             </button>
           </div>
+        ) : showTrialForm && onRegisterTrial ? (
+        <div className="bg-white/95 dark:bg-slate-900/90 border border-emerald-200 dark:border-emerald-500/35 rounded-2xl p-5 sm:p-7 shadow-xl dark:shadow-2xl backdrop-blur-md space-y-4 animate-in fade-in">
+          <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-200 dark:border-slate-800">
+            <div className="flex items-center gap-2.5">
+              <div className="w-9 h-9 rounded-xl bg-emerald-50 dark:bg-emerald-500/15 border border-emerald-200 dark:border-emerald-500/30 flex items-center justify-center text-emerald-600 dark:text-emerald-400 shrink-0">
+                <Sparkles className="w-4 h-4" />
+              </div>
+              <div>
+                <h2 className="text-sm sm:text-base font-black text-slate-900 dark:text-white">
+                  حساب تجريبي مجاني (لمدة أسبوع)
+                </h2>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  جرّب جميع ميزات SnapTask لمدة 7 أيام فوراً
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setShowTrialForm(false);
+                setTrialError(null);
+              }}
+              className="text-xs font-bold text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white cursor-pointer shrink-0"
+            >
+              رجوع
+            </button>
+          </div>
+
+          <form onSubmit={handleTrialSubmit} className="space-y-3">
+            {trialError && (
+              <div className="p-3 bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/25 rounded-xl text-xs text-rose-700 dark:text-rose-300 font-medium flex items-start gap-2">
+                <ShieldAlert className="w-4 h-4 shrink-0 text-rose-600 dark:text-rose-400 mt-0.5" />
+                <span>{trialError}</span>
+              </div>
+            )}
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                اسم الشركة <span className="text-rose-500">*</span>
+              </label>
+              <div className="relative">
+                <div className="absolute inset-y-0 right-0 pr-3 flex items-center pointer-events-none text-slate-400">
+                  <Building2 className="w-4 h-4" />
+                </div>
+                <input
+                  type="text"
+                  value={trialCompanyName}
+                  onChange={(e) => setTrialCompanyName(e.target.value)}
+                  placeholder="مثال: شركة النخبة للإنترنت"
+                  className="w-full pr-9 pl-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-500"
+                  required
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                الاسم الكامل <span className="text-rose-500">*</span>
+              </label>
+              <div className="relative">
+                <div className="absolute inset-y-0 right-0 pr-3 flex items-center pointer-events-none text-slate-400">
+                  <UserIcon className="w-4 h-4" />
+                </div>
+                <input
+                  type="text"
+                  value={trialFullName}
+                  onChange={(e) => setTrialFullName(e.target.value)}
+                  placeholder="اسم مدير الحساب"
+                  className="w-full pr-9 pl-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-500"
+                  required
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  اسم المستخدم <span className="text-rose-500">*</span>
+                </label>
+                <input
+                  type="text"
+                  value={trialUsername}
+                  onChange={(e) => setTrialUsername(e.target.value)}
+                  placeholder="company_admin"
+                  dir="ltr"
+                  autoComplete="off"
+                  className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl text-sm font-mono text-right text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-500"
+                  required
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  كلمة المرور <span className="text-rose-500">*</span>
+                </label>
+                <div className="relative">
+                  <input
+                    type={showTrialPassword ? 'text' : 'password'}
+                    value={trialPassword}
+                    onChange={(e) => setTrialPassword(e.target.value)}
+                    placeholder="••••••••"
+                    dir="ltr"
+                    autoComplete="new-password"
+                    className="w-full pr-3 pl-9 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl text-sm font-mono text-right text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-500"
+                    required
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowTrialPassword((prev) => !prev)}
+                    className="absolute inset-y-0 left-0 pl-2.5 flex items-center text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer"
+                  >
+                    {showTrialPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                رقم الهاتف <span className="text-rose-500">*</span>
+              </label>
+              <div className="relative">
+                <div className="absolute inset-y-0 right-0 pr-3 flex items-center pointer-events-none text-slate-400">
+                  <Phone className="w-4 h-4" />
+                </div>
+                <input
+                  type="tel"
+                  value={trialPhone}
+                  onChange={(e) => setTrialPhone(e.target.value)}
+                  placeholder="07701234567"
+                  dir="ltr"
+                  className="w-full pr-9 pl-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl text-sm font-mono text-right text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-500"
+                  required
+                />
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={isCreatingTrial}
+              className="w-full mt-2 flex items-center justify-center gap-2 py-3 px-4 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-bold text-sm rounded-xl transition-all shadow-lg shadow-emerald-600/20 disabled:opacity-60 cursor-pointer"
+            >
+              <Sparkles className="w-4 h-4" />
+              <span>{isCreatingTrial ? 'جاري إنشاء الحساب التجريبي...' : 'إنشاء الحساب التجريبي'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setShowTrialForm(false);
+                setTrialError(null);
+              }}
+              className="w-full py-2 text-xs font-bold text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+            >
+              لدي حساب بالفعل — العودة لتسجيل الدخول
+            </button>
+          </form>
+        </div>
         ) : (
         <div className="bg-white/95 dark:bg-slate-900/90 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 sm:p-8 shadow-xl dark:shadow-2xl backdrop-blur-md">
           <form onSubmit={handleSubmit} className="space-y-4">
@@ -267,6 +524,23 @@ export const LoginScreen: React.FC<Props> = ({
               {!isLoggingIn && <ArrowLeft className="w-4 h-4" />}
             </button>
           </form>
+
+          {onRegisterTrial && (
+            <div className="mt-4 pt-4 border-t border-slate-200 dark:border-slate-800">
+              <button
+                type="button"
+                onClick={() => {
+                  setError(null);
+                  setTrialError(null);
+                  setShowTrialForm(true);
+                }}
+                className="w-full flex items-center justify-center gap-2 py-2.5 px-4 bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-500/10 dark:hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-500/35 font-bold text-xs sm:text-sm rounded-xl transition-colors cursor-pointer"
+              >
+                <Sparkles className="w-4 h-4 shrink-0" />
+                <span>إنشاء حساب تجريبي لمدة أسبوع</span>
+              </button>
+            </div>
+          )}
         </div>
         )}
 
@@ -285,6 +559,119 @@ export const LoginScreen: React.FC<Props> = ({
             <span>حفظ السجلات لأسبوع وحذف تلقائي</span>
           </div>
         </div>
+
+        {/* Subscription Plans Pricing & Contact Phone (configured by Owner & Manager) */}
+        {(() => {
+          const pricedPlans = SUBSCRIPTION_PLANS.map((plan) => ({
+            plan,
+            price: subscriptionPricing?.prices?.[plan.id] ?? null,
+          })).filter(
+            (item): item is { plan: (typeof SUBSCRIPTION_PLANS)[number]; price: number } =>
+              typeof item.price === 'number' && Number.isFinite(item.price) && item.price > 0
+          );
+          const currency = (subscriptionPricing?.currency || '').trim() || 'د.ع';
+          const contactPhone = (subscriptionPricing?.contactPhone || '').trim();
+          const telHref = contactPhone
+            ? `tel:${contactPhone.replace(/[^0-9+]/g, '')}`
+            : '';
+          const waPhone = contactPhone ? normalizePhoneForWhatsApp(contactPhone) : '';
+          const waHref = waPhone
+            ? buildWhatsAppDirectUrl(
+                waPhone,
+                'مرحباً، أود الاستفسار عن الاشتراك في تطبيق SnapTask',
+                'wa_me'
+              )
+            : '';
+
+          if (pricedPlans.length === 0 && !contactPhone) return null;
+
+          return (
+            <div className="mt-4 bg-white/95 dark:bg-slate-900/90 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5 shadow-lg dark:shadow-xl backdrop-blur-md space-y-3.5">
+              {pricedPlans.length > 0 && (
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <div className="w-7 h-7 rounded-lg bg-emerald-50 dark:bg-emerald-500/15 border border-emerald-200 dark:border-emerald-500/30 flex items-center justify-center text-emerald-600 dark:text-emerald-400">
+                        <Banknote className="w-4 h-4" />
+                      </div>
+                      <h2 className="text-sm font-black text-slate-900 dark:text-white">
+                        أسعار الاشتراكات
+                      </h2>
+                    </div>
+                    <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
+                      باقات SnapTask
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    {pricedPlans.map(({ plan, price }) => (
+                      <div
+                        key={plan.id}
+                        className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-950/80 border border-slate-200 dark:border-slate-800 flex flex-col items-center justify-center text-center"
+                      >
+                        <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                          {plan.label}
+                        </span>
+                        <span className="mt-1 text-sm font-black text-emerald-700 dark:text-emerald-400 tabular-nums">
+                          {price.toLocaleString('en-US')}{' '}
+                          <span className="text-[11px] font-bold">{currency}</span>
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {contactPhone && (
+                <div
+                  className={`${
+                    pricedPlans.length > 0 ? 'pt-3 border-t border-slate-200 dark:border-slate-800' : ''
+                  } flex flex-col sm:flex-row sm:items-center justify-between gap-2.5`}
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <div className="w-8 h-8 rounded-lg bg-blue-50 dark:bg-blue-500/15 border border-blue-200 dark:border-blue-500/30 flex items-center justify-center text-blue-600 dark:text-blue-400 shrink-0">
+                      <Phone className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                        للاشتراك والتواصل
+                      </div>
+                      <div
+                        className="text-sm font-black text-slate-900 dark:text-white font-mono truncate"
+                        dir="ltr"
+                      >
+                        {contactPhone}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {telHref && (
+                      <a
+                        href={telHref}
+                        className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold transition-colors"
+                      >
+                        <PhoneCall className="w-3.5 h-3.5" />
+                        <span>اتصال</span>
+                      </a>
+                    )}
+                    {waHref && (
+                      <a
+                        href={waHref}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition-colors"
+                      >
+                        <MessageCircle className="w-3.5 h-3.5" />
+                        <span>واتساب</span>
+                      </a>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          );
+        })()}
       </div>
     </div>
   );
