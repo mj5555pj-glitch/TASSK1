@@ -126,6 +126,7 @@ import {
   createCompanyWithManagerInFirebase,
   updateCompanyNameInFirebase,
   updateCompanyMaxEmployeesInFirebase,
+  updateCompanyDisabledPagesInFirebase,
   updateCompanySubscriptionInFirebase,
   updateCompanyActiveStatusInFirebase,
   deleteCompanyAndUsersInFirebase,
@@ -137,6 +138,7 @@ import {
 import {
   setActiveCompanyId,
   isCompanyExpired,
+  isPageDisabledForCompany,
   getRemainingDays,
   normalizeLegacyOwnerUsers,
 } from './utils/company';
@@ -1191,16 +1193,17 @@ export default function App() {
     return () => clearInterval(interval);
   }, [isLoaded, currentUser, tasks, users, deductionSettings, deductionRecords]);
 
-  // Automatically enforce allowed page when supervisor permissions change or user logs in
+  // Automatically enforce allowed page when supervisor permissions or company disabledPages change
   useEffect(() => {
-    if (!currentUser) return;
-    if (!canAccessPage(currentUser, currentPage)) {
-      const fallback = getFirstAllowedPage(currentUser);
+    if (!currentUser || currentUser.role === 'owner') return;
+    const disabledPages = activeCompany?.disabledPages;
+    if (!canAccessPage(currentUser, currentPage, disabledPages)) {
+      const fallback = getFirstAllowedPage(currentUser, disabledPages);
       if (fallback) {
         setCurrentPage(fallback);
       }
     }
-  }, [currentUser, currentPage]);
+  }, [currentUser, currentPage, activeCompany?.disabledPages]);
 
   // Capture tracked employee locations automatically on entry/login, foreground return, and every 10 minutes
   useEffect(() => {
@@ -1304,7 +1307,8 @@ export default function App() {
       setIsLoaded(true);
       return null;
     }
-    const firstPage = getFirstAllowedPage(effectiveUser);
+    const matchedCompany = companies.find((c) => c.id === (effectiveUser.companyId ?? '').trim());
+    const firstPage = getFirstAllowedPage(effectiveUser, matchedCompany?.disabledPages);
     if (firstPage) {
       setCurrentPage(firstPage);
     }
@@ -1936,6 +1940,14 @@ export default function App() {
     playSuccessSound();
   };
 
+  const handleUpdateCompanyPages = async (company: CompanyRecord, disabledPages: PageView[]) => {
+    await updateCompanyDisabledPagesInFirebase({
+      companyId: company.id,
+      disabledPages,
+    });
+    playSuccessSound();
+  };
+
   const handleRegisterTrial = async (params: {
     companyName: string;
     fullName: string;
@@ -1955,7 +1967,7 @@ export default function App() {
       managerPassword: params.password.trim(),
       managerPhone: params.phone.trim(),
       subscriptionPlan: '1w',
-      maxEmployees: null,
+      maxEmployees: 3,
       isTrial: true,
       createdBy: 'تسجيل تجريبي ذاتي',
     });
@@ -2650,6 +2662,7 @@ export default function App() {
           onAssignLegacyData={handleAssignLegacyData}
           subscriptionPricing={subscriptionPricing}
           onSaveSubscriptionPrices={handleSaveSubscriptionPrices}
+          onUpdateCompanyPages={handleUpdateCompanyPages}
         />
       </>
     );
@@ -2715,7 +2728,11 @@ export default function App() {
   const activeTechnicians = technicians.filter((u) => isAccountActive(u));
   const supervisors = users.filter((u) => u.role === 'supervisor');
   const effectivePerms = getEffectivePermissions(currentUser);
-  const followUpPendingCount = effectivePerms.canViewFollowUp ? getFollowUpPendingCount(tasks) : 0;
+  const disabledPages = activeCompany?.disabledPages;
+  const followUpPendingCount =
+    effectivePerms.canViewFollowUp && !isPageDisabledForCompany(activeCompany, 'follow_up')
+      ? getFollowUpPendingCount(tasks)
+      : 0;
   const readyTasksCount = tasks.filter((t) => t.status === 'ready').length;
   const pendingCount = tasks.filter(
     (t) =>
@@ -2745,17 +2762,22 @@ export default function App() {
       )
     : [];
 
-  const firstAllowedPage = getFirstAllowedPage(currentUser);
+  const firstAllowedPage = getFirstAllowedPage(currentUser, disabledPages);
+  const canSeeWarehousePage =
+    effectivePerms.canAccessWarehouse && !isPageDisabledForCompany(activeCompany, 'warehouse');
+  const canSeeMaterialRequestsPage = !isPageDisabledForCompany(activeCompany, 'material_requests');
   const actionableMaterialRequestsCount =
-    currentUser.role === 'supervisor' && getSupervisorType(currentUser) === 'maintenance'
-      ? materialRequests.filter((r) => r.status === 'pending_supervisor').length
-      : currentUser.role === 'supervisor' && getSupervisorType(currentUser) === 'accounts'
-        ? materialRequests.filter((r) => r.status === 'pending_manager').length
-        : currentUser.role === 'manager'
-          ? materialRequests.filter(
-              (r) => r.status === 'pending_supervisor' || r.status === 'pending_manager'
-            ).length
-          : 0;
+    canSeeWarehousePage || canSeeMaterialRequestsPage
+      ? currentUser.role === 'supervisor' && getSupervisorType(currentUser) === 'maintenance'
+        ? materialRequests.filter((r) => r.status === 'pending_supervisor').length
+        : currentUser.role === 'supervisor' && getSupervisorType(currentUser) === 'accounts'
+          ? materialRequests.filter((r) => r.status === 'pending_manager').length
+          : currentUser.role === 'manager'
+            ? materialRequests.filter(
+                (r) => r.status === 'pending_supervisor' || r.status === 'pending_manager'
+              ).length
+            : 0
+      : 0;
 
   const techBroadcastCount =
     currentUser.role === 'technician'
@@ -2776,10 +2798,10 @@ export default function App() {
       : 0;
 
   const handleOpenMaterialRequestsQueue = () => {
-    if (effectivePerms.canAccessWarehouse) {
+    if (canSeeWarehousePage) {
       setCurrentPage('warehouse');
       setOpenWarehouseRequestsSignal((n) => n + 1);
-    } else {
+    } else if (canSeeMaterialRequestsPage) {
       setCurrentPage('material_requests');
     }
   };
@@ -2795,8 +2817,9 @@ export default function App() {
       <Navbar
         currentUser={currentUser}
         currentPage={currentPage}
+        disabledPages={disabledPages}
         onPageChange={(page) => {
-          if (canAccessPage(currentUser, page)) {
+          if (canAccessPage(currentUser, page, disabledPages)) {
             setCurrentPage(page);
           }
         }}
@@ -2927,7 +2950,7 @@ export default function App() {
               </div>
             )}
 
-            {currentPage === 'dispatch' && effectivePerms.canDispatchTasks && (
+            {currentPage === 'dispatch' && canAccessPage(currentUser, 'dispatch', disabledPages) && (
               <DispatchPage
                 manager={currentUser}
                 technicians={activeTechnicians}
@@ -2942,7 +2965,7 @@ export default function App() {
               />
             )}
 
-            {currentPage === 'task_board' && effectivePerms.canUseTaskBoard && (
+            {currentPage === 'task_board' && canAccessPage(currentUser, 'task_board', disabledPages) && (
               <TaskBoardPage
                 tasks={tasks}
                 technicians={activeTechnicians}
@@ -2957,14 +2980,14 @@ export default function App() {
                 onUpdateTask={handleUpdateTask}
                 onDeleteTask={handleDeleteTask}
                 onGoToDispatch={
-                  effectivePerms.canDispatchTasks
+                  canAccessPage(currentUser, 'dispatch', disabledPages)
                     ? () => setCurrentPage('dispatch')
                     : undefined
                 }
               />
             )}
 
-            {currentPage === 'monitoring' && effectivePerms.canMonitorTasks && (
+            {currentPage === 'monitoring' && canAccessPage(currentUser, 'monitoring', disabledPages) && (
               <MonitoringPage
                 tasks={tasks}
                 technicians={technicians}
@@ -2987,7 +3010,7 @@ export default function App() {
               />
             )}
 
-            {currentPage === 'follow_up' && effectivePerms.canViewFollowUp && (
+            {currentPage === 'follow_up' && canAccessPage(currentUser, 'follow_up', disabledPages) && (
               <FollowUpPage
                 currentUser={currentUser}
                 tasks={tasks}
@@ -3007,7 +3030,7 @@ export default function App() {
               />
             )}
 
-            {currentPage === 'activations' && effectivePerms.canViewActivations && (
+            {currentPage === 'activations' && canAccessPage(currentUser, 'activations', disabledPages) && (
               <ActivationsPage
                 currentUser={currentUser}
                 technicians={technicians}
@@ -3066,7 +3089,7 @@ export default function App() {
               />
             )}
 
-            {currentPage === 'evaluation' && effectivePerms.canViewEvaluation && (
+            {currentPage === 'evaluation' && canAccessPage(currentUser, 'evaluation', disabledPages) && (
               <EvaluationPage
                 tasks={tasks}
                 technicians={technicians}
@@ -3080,7 +3103,7 @@ export default function App() {
             )}
 
             {currentPage === 'quiz_results' &&
-              (currentUser.role === 'manager' || currentUser.role === 'supervisor') && (
+              canAccessPage(currentUser, 'quiz_results', disabledPages) && (
                 <QuizLeaderboardPage
                   currentUser={currentUser}
                   technicians={technicians}
@@ -3091,7 +3114,7 @@ export default function App() {
                 />
               )}
 
-            {currentPage === 'warehouse' && effectivePerms.canAccessWarehouse && (
+            {currentPage === 'warehouse' && canAccessPage(currentUser, 'warehouse', disabledPages) && (
               <WarehousePage
                 manager={currentUser}
                 technicians={technicians}
@@ -3125,7 +3148,7 @@ export default function App() {
             )}
 
             {currentPage === 'material_requests' &&
-              (currentUser.role === 'supervisor' || currentUser.role === 'manager') && (
+              canAccessPage(currentUser, 'material_requests', disabledPages) && (
                 <MaterialRequestsPanel
                   standalone
                   currentUser={currentUser}
@@ -3139,18 +3162,19 @@ export default function App() {
                 />
               )}
 
-            {currentPage === 'technician_locations' && effectivePerms.canViewLocations && (
-              <TechnicianLocationsPage
-                technicians={technicians}
-                supervisors={supervisors}
-                allUsers={users}
-                currentUser={currentUser}
-                canManageLocationSettings={currentUser.role === 'manager'}
-                onToggleUserLocationTracking={handleToggleUserLocationTracking}
-              />
-            )}
+            {currentPage === 'technician_locations' &&
+              canAccessPage(currentUser, 'technician_locations', disabledPages) && (
+                <TechnicianLocationsPage
+                  technicians={technicians}
+                  supervisors={supervisors}
+                  allUsers={users}
+                  currentUser={currentUser}
+                  canManageLocationSettings={currentUser.role === 'manager'}
+                  onToggleUserLocationTracking={handleToggleUserLocationTracking}
+                />
+              )}
 
-            {currentPage === 'archive' && effectivePerms.canViewArchive && (
+            {currentPage === 'archive' && canAccessPage(currentUser, 'archive', disabledPages) && (
               <ArchivePage
                 tasks={tasks}
                 technicians={technicians}

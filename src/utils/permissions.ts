@@ -455,10 +455,16 @@ export function getEffectivePermissions(user: User | null | undefined): Supervis
   };
 }
 
-export function canAccessPage(user: User | null | undefined, page: PageView): boolean {
+export function canAccessPage(
+  user: User | null | undefined,
+  page: PageView,
+  disabledPages?: PageView[] | null
+): boolean {
   if (!user) return false;
   if (user.role === 'technician') return page === 'technician_queue';
-  if (user.role === 'manager') return page !== 'technician_queue';
+  if (page === 'technician_queue') return false;
+  if (Array.isArray(disabledPages) && disabledPages.includes(page)) return false;
+  if (user.role === 'manager') return true;
 
   const perms = getEffectivePermissions(user);
   switch (page) {
@@ -489,10 +495,12 @@ export function canAccessPage(user: User | null | undefined, page: PageView): bo
   }
 }
 
-export function getFirstAllowedPage(user: User | null | undefined): PageView | null {
+export function getFirstAllowedPage(
+  user: User | null | undefined,
+  disabledPages?: PageView[] | null
+): PageView | null {
   if (!user) return null;
   if (user.role === 'technician') return 'technician_queue';
-  if (user.role === 'manager') return 'dispatch';
 
   const order: PageView[] =
     user.role === 'follow_up'
@@ -521,7 +529,7 @@ export function getFirstAllowedPage(user: User | null | undefined): PageView | n
           'archive',
         ];
   for (const page of order) {
-    if (canAccessPage(user, page)) {
+    if (canAccessPage(user, page, disabledPages)) {
       return page;
     }
   }

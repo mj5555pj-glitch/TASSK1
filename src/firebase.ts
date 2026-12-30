@@ -4717,7 +4717,7 @@ export async function updateActivationInFirebase(params: {
   const cleanNotes = (params.notes || '').trim().slice(0, 500);
 
   if (!cleanName) throw new Error('يرجى إدخال اسم المشترك.');
-  if (!cleanBg) throw new Error('يرجى إدخال BG الخاص بالمشترك.');
+  if (!cleanBg) throw new Error('يرجى إدخال يوزر المشترك.');
 
   const updates: Record<string, unknown> = {
     subscriberName: cleanName,
@@ -5696,6 +5696,31 @@ export async function updateCompanyMaxEmployeesInFirebase(params: {
       maxEmployees: cleanMax,
       updatedAt: new Date().toISOString(),
     });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `${COMPANIES_COLLECTION}/${cleanId}`);
+    throw error;
+  }
+}
+
+export async function updateCompanyDisabledPagesInFirebase(params: {
+  companyId: string;
+  disabledPages: string[];
+}): Promise<string[]> {
+  const cleanId = params.companyId.trim();
+  if (!cleanId) return [];
+  const uniquePages = Array.from(
+    new Set(
+      params.disabledPages
+        .map((p) => p.trim())
+        .filter((p) => p.length > 0 && p !== 'technician_queue')
+    )
+  ).slice(0, 30);
+  try {
+    await updateDoc(doc(db, COMPANIES_COLLECTION, cleanId), {
+      disabledPages: uniquePages,
+      updatedAt: new Date().toISOString(),
+    });
+    return uniquePages;
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `${COMPANIES_COLLECTION}/${cleanId}`);
     throw error;

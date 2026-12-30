@@ -1,4 +1,4 @@
-import { CompanyRecord, SubscriptionPlanId, User } from '../types';
+import { CompanyRecord, PageView, SubscriptionPlanId, User } from '../types';
 
 export interface SubscriptionPlanMeta {
   id: SubscriptionPlanId;
@@ -59,6 +59,36 @@ export const SUBSCRIPTION_PLAN_MAP: Record<SubscriptionPlanId, SubscriptionPlanM
   '1y': SUBSCRIPTION_PLANS[3],
   '3y': SUBSCRIPTION_PLANS[4],
 };
+
+export interface CompanyControllablePageMeta {
+  id: PageView;
+  label: string;
+  description: string;
+}
+
+export const COMPANY_CONTROLLABLE_PAGES: CompanyControllablePageMeta[] = [
+  { id: 'dispatch', label: 'إرسال المهام', description: 'إرسال وتوجيه المهام الجديدة للفنيين' },
+  { id: 'task_board', label: 'لوحة المهام', description: 'تجهيز وتنظيم المهام قبل التوجيه' },
+  { id: 'monitoring', label: 'المتابعة المباشرة', description: 'مراقبة المهام الجارية وحالات الفنيين' },
+  { id: 'follow_up', label: 'قسم المتابعة', description: 'متابعة المشتركين والتأكد من جودة الخدمة' },
+  { id: 'activations', label: 'التفعيلات', description: 'تسجيل التفعيلات اليومية والمنافذ وتقاريرها' },
+  { id: 'evaluation', label: 'التقييم', description: 'تقييم أداء الفنيين ومعدل الإنجاز والبطل الأسبوعي' },
+  { id: 'quiz_results', label: 'نتائج الاختبارات', description: 'نتائج اختبارات الفنيين ولوحة الترتيب' },
+  { id: 'warehouse', label: 'المخزن', description: 'إدارة المواد والذمم وعهدة الفنيين' },
+  { id: 'material_requests', label: 'طلبات المواد', description: 'مراجعة واعتماد طلبات المواد من الفنيين' },
+  { id: 'technician_locations', label: 'موقع الفنيين', description: 'تتبع مواقع الفنيين على الخريطة الحية' },
+  { id: 'archive', label: 'الأرشيف', description: 'سجل المهام المكتملة والتصدير إلى Excel' },
+];
+
+export function isPageDisabledForCompany(
+  company: Pick<CompanyRecord, 'disabledPages'> | null | undefined,
+  page: PageView
+): boolean {
+  if (!company || !Array.isArray(company.disabledPages) || company.disabledPages.length === 0) {
+    return false;
+  }
+  return company.disabledPages.includes(page);
+}
 
 let activeCompanyId: string | null = null;
 

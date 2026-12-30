@@ -120,7 +120,7 @@ export const DispatchPage: React.FC<Props> = ({
 
     if (parsed.bg) {
       setBg(parsed.bg);
-      extractedItems.push('BG');
+      extractedItems.push('يوزر');
     }
     if (parsed.subscriberName) {
       setSubscriberName(parsed.subscriberName);
@@ -169,7 +169,7 @@ export const DispatchPage: React.FC<Props> = ({
       if (parsed.bg) {
         e.preventDefault();
         setBg(parsed.bg);
-        setPasteFeedback('تم قص وتنسيق حقل BG تلقائياً');
+        setPasteFeedback('تم قص وتنسيق حقل اليوزر تلقائياً');
         if (pasteTimerRef.current) window.clearTimeout(pasteTimerRef.current);
         pasteTimerRef.current = window.setTimeout(() => setPasteFeedback(null), 3500);
       }
@@ -467,7 +467,7 @@ export const DispatchPage: React.FC<Props> = ({
             {/* BG */}
             <div>
               <label className="block text-xs font-bold text-sky-800 dark:text-sky-300 mb-1">
-                BG
+                يوزر
               </label>
               <div className="relative">
                 <div className="absolute inset-y-0 right-0 pr-3 flex items-center pointer-events-none text-sky-500 dark:text-sky-400">
@@ -478,7 +478,7 @@ export const DispatchPage: React.FC<Props> = ({
                   value={bg}
                   onChange={(e) => setBg(e.target.value)}
                   onPaste={handleBgPaste}
-                  placeholder="bg-11-11-11@hr"
+                  placeholder=""
                   dir="ltr"
                   className="w-full pr-9 pl-3 py-2 bg-sky-50/40 dark:bg-sky-950/20 border border-sky-300 dark:border-sky-500/40 rounded-xl text-sm text-slate-900 dark:text-slate-100 text-right font-mono placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-sky-500"
                 />
@@ -544,7 +544,7 @@ export const DispatchPage: React.FC<Props> = ({
                 <History className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
                 <div className="text-xs min-w-0">
                   <div className="font-bold text-amber-950 dark:text-amber-200 flex flex-wrap items-center gap-1.5">
-                    <span>توجد مهمة سابقة بنفس الـ BG ({matchingBgTasks[0].taskNumber})</span>
+                    <span>توجد مهمة سابقة بنفس اليوزر ({matchingBgTasks[0].taskNumber})</span>
                     <span
                       className={`px-1.5 py-0.5 rounded border text-[10px] font-bold ${getTaskStatusColorClass(
                         matchingBgTasks[0].status
@@ -680,7 +680,7 @@ export const DispatchPage: React.FC<Props> = ({
                   ملاحظات فقط
                 </label>
                 <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                  (عند لصق النص هنا يتم قص BG والاسم والهاتف وتحديد نوع المهمة تلقائياً)
+                  (عند لصق النص هنا يتم قص اليوزر والاسم والهاتف وتحديد نوع المهمة تلقائياً)
                 </span>
               </div>
               {pasteFeedback && (
@@ -765,7 +765,7 @@ export const DispatchPage: React.FC<Props> = ({
                 </div>
                 <div className="min-w-0">
                   <h3 className="text-sm sm:text-base font-black text-slate-900 dark:text-white">
-                    توجد مهمة سابقة بنفس الـ BG
+                    توجد مهمة سابقة بنفس اليوزر
                   </h3>
                   <p className="text-[11px] sm:text-xs text-amber-900/90 dark:text-amber-200/90 mt-0.5 leading-relaxed">
                     يمكنك فتح المهمة القديمة مباشرة مع <strong>الاحتفاظ بكامل سجلها وملاحظاتها السابقة</strong> دون تكرار.
@@ -788,7 +788,7 @@ export const DispatchPage: React.FC<Props> = ({
               {duplicateBgPrompt.allMatches.length > 1 && (
                 <div className="space-y-1.5">
                   <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-400">
-                    تم العثور على {duplicateBgPrompt.allMatches.length} مهام سابقة بنفس الـ BG — اختر المهمة المراد فتحها:
+                    تم العثور على {duplicateBgPrompt.allMatches.length} مهام سابقة بنفس اليوزر — اختر المهمة المراد فتحها:
                   </label>
                   <div className="flex flex-wrap gap-1.5">
                     {duplicateBgPrompt.allMatches.map((m) => {

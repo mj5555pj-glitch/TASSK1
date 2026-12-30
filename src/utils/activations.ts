@@ -64,11 +64,11 @@ export function formatTimeOnlyArabic(isoString?: string): string {
 }
 
 export const DEFAULT_ACTIVATION_WHATSAPP_TEMPLATE =
-  `الاسم: {اسم_المشترك}\nBG: {BG}\nالسعر: {السعر}`;
+  `الاسم: {اسم_المشترك}\nيوزر: {BG}\nالسعر: {السعر}`;
 
 export const ACTIVATION_WHATSAPP_PLACEHOLDERS: ReadonlyArray<{ token: string; label: string }> = [
   { token: '{اسم_المشترك}', label: 'اسم المشترك' },
-  { token: '{BG}', label: 'BG' },
+  { token: '{BG}', label: 'يوزر' },
   { token: '{السعر}', label: 'السعر' },
   { token: '{القناة}', label: 'التفعيل عن طريق' },
   { token: '{الفني}', label: 'الفني المستلم' },
@@ -229,7 +229,7 @@ export function buildOutletCollectionTaskNotes(
     const parts = [
       'استلام مبلغ الوصل',
       `المشترك: ${r.subscriberName}`,
-      `BG: ${r.bg}`,
+      `يوزر: ${r.bg}`,
       `المبلغ: ${iqd} د.ع`,
     ];
     if (r.receiptNumber && r.receiptNumber.trim()) {
@@ -310,7 +310,7 @@ export function exportActivationsToExcel(
     'التاريخ',
     'الوقت',
     'اسم المشترك',
-    'BG',
+    'يوزر',
     'السعر',
     'التفعيل عن طريق',
     'الفني المستلم للمبلغ',

@@ -69,12 +69,12 @@ export const TaskBgChip: React.FC<BgChipProps> = ({ bg, compact = false }) => {
   return (
     <span
       dir="ltr"
-      title={`BG: ${cleanBg}`}
+      title={`يوزر: ${cleanBg}`}
       className={`inline-flex items-center gap-1 font-mono font-bold rounded-md border bg-sky-50 dark:bg-sky-500/10 text-sky-800 dark:text-sky-300 border-sky-200 dark:border-sky-500/30 ${
         compact ? 'px-1.5 py-0.5 text-[10px]' : 'px-2 py-0.5 text-[11px]'
       }`}
     >
-      <span className="text-[9px] font-sans font-black opacity-75">BG:</span>
+      <span className="text-[9px] font-sans font-black opacity-75">يوزر:</span>
       <span className="truncate max-w-[180px]">{cleanBg}</span>
     </span>
   );

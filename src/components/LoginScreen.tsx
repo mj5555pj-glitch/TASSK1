@@ -305,7 +305,7 @@ export const LoginScreen: React.FC<Props> = ({
                   حساب تجريبي مجاني (لمدة أسبوع)
                 </h2>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  جرّب جميع ميزات SnapTask لمدة 7 أيام فوراً
+                  جرّب SnapTask لمدة 7 أيام فوراً (حتى 3 موظفين من غير حساب المدير)
                 </p>
               </div>
             </div>

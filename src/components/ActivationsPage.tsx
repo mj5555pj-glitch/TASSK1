@@ -240,7 +240,7 @@ export const ActivationsPage: React.FC<Props> = ({
     }
     if (parsed.bg) {
       setBg(parsed.bg);
-      parts.push(`BG: ${parsed.bg}`);
+      parts.push(`يوزر: ${parsed.bg}`);
     }
 
     if (replaceWholeNotes) {
@@ -283,7 +283,7 @@ export const ActivationsPage: React.FC<Props> = ({
     }
     if (parsed.bg) {
       setBg(parsed.bg);
-      parts.push(`BG: ${parsed.bg}`);
+      parts.push(`يوزر: ${parsed.bg}`);
     }
 
     const before = notes.slice(0, start).trim();
@@ -334,7 +334,7 @@ export const ActivationsPage: React.FC<Props> = ({
       return;
     }
     if (!cleanBg) {
-      setFormError('يرجى إدخال BG الخاص بالمشترك.');
+      setFormError('يرجى إدخال يوزر المشترك.');
       return;
     }
     if (!Number.isFinite(numericPrice) || numericPrice <= 0) {
@@ -689,7 +689,7 @@ export const ActivationsPage: React.FC<Props> = ({
       return;
     }
     if (!cleanBg) {
-      setEditError('يرجى إدخال BG الخاص بالمشترك.');
+      setEditError('يرجى إدخال يوزر المشترك.');
       return;
     }
     if (!isSettled && (!Number.isFinite(numericPrice) || numericPrice <= 0)) {
@@ -785,7 +785,7 @@ export const ActivationsPage: React.FC<Props> = ({
             <tr className="bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800">
               <th className="py-2.5 px-3 font-bold whitespace-nowrap">الوقت</th>
               <th className="py-2.5 px-3 font-bold">اسم المشترك</th>
-              <th className="py-2.5 px-3 font-bold">BG</th>
+              <th className="py-2.5 px-3 font-bold">يوزر</th>
               <th className="py-2.5 px-3 font-bold text-center">السعر</th>
               <th className="py-2.5 px-3 font-bold">التفعيل عن طريق</th>
               <th className="py-2.5 px-3 font-bold">الفني المستلم</th>
@@ -960,7 +960,7 @@ export const ActivationsPage: React.FC<Props> = ({
                         type="button"
                         onClick={() => handleCopyText(msgText, rec.id)}
                         className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 transition-colors cursor-pointer"
-                        title="نسخ نص الرسالة (الاسم + BG + السعر)"
+                        title="نسخ نص الرسالة (الاسم + يوزر + السعر)"
                       >
                         {copiedId === rec.id ? (
                           <Check className="w-3.5 h-3.5 text-emerald-600" />
@@ -1185,13 +1185,13 @@ export const ActivationsPage: React.FC<Props> = ({
 
           <div>
             <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-              BG <span className="text-rose-500">*</span>
+              يوزر <span className="text-rose-500">*</span>
             </label>
             <input
               type="text"
               value={bg}
               onChange={(e) => setBg(e.target.value)}
-              placeholder="bg-11-11-11@hr"
+              placeholder=""
               dir="ltr"
               className="w-full px-3 py-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl text-xs sm:text-sm font-mono text-slate-900 dark:text-white focus:outline-none focus:border-teal-500 focus:ring-1 focus:ring-teal-500"
             />
@@ -1322,7 +1322,7 @@ export const ActivationsPage: React.FC<Props> = ({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <label className="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
               <Sparkles className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
-              <span>الملاحظات (الصق النص هنا لقص الاسم و الـ BG تلقائياً)</span>
+              <span>الملاحظات (الصق النص هنا لقص الاسم واليوزر تلقائياً)</span>
             </label>
           </div>
           <textarea
@@ -1330,7 +1330,7 @@ export const ActivationsPage: React.FC<Props> = ({
             onChange={(e) => handleNotesChange(e.target.value)}
             onPaste={handleNotesPaste}
             rows={2}
-            placeholder="الصق نص يحتوي على اسم المشترك و bg-11-11-11@hr ليتم تعبئة الخانات تلقائياً..."
+            placeholder="الصق نص يحتوي على اسم المشترك واليوزر ليتم تعبئة الخانات تلقائياً..."
             className="w-full p-3 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl text-xs sm:text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-teal-500 focus:ring-1 focus:ring-teal-500 resize-none"
           />
 
@@ -1392,7 +1392,7 @@ export const ActivationsPage: React.FC<Props> = ({
 
             {lastActivated.linkedTask && (
               <div className="px-3 py-2 rounded-lg bg-cyan-50 dark:bg-cyan-950/40 border border-cyan-300 dark:border-cyan-500/40 text-xs font-bold text-cyan-900 dark:text-cyan-200">
-                تم ربط تفعيل الدلفري بالمهمة الموجودة ({lastActivated.linkedTask.taskNumber} — {lastActivated.linkedTask.taskType}) التي تحمل نفس BG دون إنشاء مهمة جديدة.
+                تم ربط تفعيل الدلفري بالمهمة الموجودة ({lastActivated.linkedTask.taskNumber} — {lastActivated.linkedTask.taskType}) التي تحمل نفس اليوزر دون إنشاء مهمة جديدة.
               </div>
             )}
 
@@ -1651,7 +1651,7 @@ export const ActivationsPage: React.FC<Props> = ({
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="بحث بالاسم، BG، رقم الوصل، الفني أو الملاحظات..."
+                placeholder="بحث بالاسم، اليوزر، رقم الوصل، الفني أو الملاحظات..."
                 className="w-full pr-9 pl-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-white focus:outline-none focus:border-teal-500"
               />
             </div>
@@ -1898,7 +1898,7 @@ export const ActivationsPage: React.FC<Props> = ({
                 </div>
                 <div>
                   <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                    BG <span className="text-rose-500">*</span>
+                    يوزر <span className="text-rose-500">*</span>
                   </label>
                   <input
                     type="text"
@@ -1907,7 +1907,7 @@ export const ActivationsPage: React.FC<Props> = ({
                     maxLength={120}
                     dir="ltr"
                     className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-sm font-mono text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/40"
-                    placeholder="BG-..."
+                    placeholder=""
                   />
                 </div>
               </div>

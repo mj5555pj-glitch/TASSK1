@@ -406,14 +406,14 @@ export const TaskBoardPage: React.FC<Props> = ({
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                       <div>
                         <label className="block text-[11px] font-semibold text-sky-700 dark:text-sky-300 mb-1">
-                          BG
+                          يوزر
                         </label>
                         <input
                           type="text"
                           dir="ltr"
                           value={editBg}
                           onChange={(e) => setEditBg(e.target.value)}
-                          placeholder="bg-11-11-11@hr"
+                          placeholder=""
                           className="w-full p-2 bg-sky-50/40 dark:bg-sky-950/20 border border-sky-300 dark:border-sky-500/40 rounded-xl text-xs text-right font-mono text-slate-900 dark:text-slate-100"
                         />
                       </div>

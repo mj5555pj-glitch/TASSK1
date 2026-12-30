@@ -63,6 +63,7 @@ interface Props {
   onOpenFirebaseUsage?: () => void;
   companyName?: string;
   subscriptionRemainingDays?: number | null;
+  disabledPages?: PageView[];
 }
 
 const MOBILE_GRID_COLS: Record<number, string> = {
@@ -106,6 +107,7 @@ export const Navbar: React.FC<Props> = ({
   onOpenFirebaseUsage,
   companyName,
   subscriptionRemainingDays,
+  disabledPages,
 }) => {
   const isManager = currentUser.role === 'manager';
   const isSupervisor = currentUser.role === 'supervisor';
@@ -133,20 +135,34 @@ export const Navbar: React.FC<Props> = ({
 
   const orderedNavKeys = normalizeNavOrder(navOrder);
 
-  const showStandaloneRequestsTab = isSupervisor && !perms.canAccessWarehouse;
+  const isPageEnabled = (page: PageView) =>
+    !(Array.isArray(disabledPages) && disabledPages.includes(page));
+
+  const showDispatch = perms.canDispatchTasks && isPageEnabled('dispatch');
+  const showTaskBoard = perms.canUseTaskBoard && isPageEnabled('task_board');
+  const showMonitoring = perms.canMonitorTasks && isPageEnabled('monitoring');
+  const showFollowUp = perms.canViewFollowUp && isPageEnabled('follow_up');
+  const showActivations = perms.canViewActivations && isPageEnabled('activations');
+  const showEvaluation = perms.canViewEvaluation && isPageEnabled('evaluation');
+  const showQuizResults = isStaff && isPageEnabled('quiz_results');
+  const showWarehouse = perms.canAccessWarehouse && isPageEnabled('warehouse');
+  const showStandaloneRequestsTab =
+    isStaff && !showWarehouse && isPageEnabled('material_requests');
+  const showLocations = perms.canViewLocations && isPageEnabled('technician_locations');
+  const showArchive = perms.canViewArchive && isPageEnabled('archive');
 
   const visibleTabsCount =
-    (perms.canDispatchTasks ? 1 : 0) +
-    (perms.canUseTaskBoard ? 1 : 0) +
-    (perms.canMonitorTasks ? 1 : 0) +
-    (perms.canViewFollowUp ? 1 : 0) +
-    (perms.canViewActivations ? 1 : 0) +
-    (perms.canViewEvaluation ? 1 : 0) +
-    (isStaff ? 1 : 0) +
-    (perms.canAccessWarehouse ? 1 : 0) +
+    (showDispatch ? 1 : 0) +
+    (showTaskBoard ? 1 : 0) +
+    (showMonitoring ? 1 : 0) +
+    (showFollowUp ? 1 : 0) +
+    (showActivations ? 1 : 0) +
+    (showEvaluation ? 1 : 0) +
+    (showQuizResults ? 1 : 0) +
+    (showWarehouse ? 1 : 0) +
     (showStandaloneRequestsTab ? 1 : 0) +
-    (perms.canViewLocations ? 1 : 0) +
-    (perms.canViewArchive ? 1 : 0) +
+    (showLocations ? 1 : 0) +
+    (showArchive ? 1 : 0) +
     (hasSettingsItems ? 1 : 0);
 
   const mobileGridClass =
@@ -338,7 +354,7 @@ export const Navbar: React.FC<Props> = ({
         switch (key) {
           case 'dispatch':
             return (
-              perms.canDispatchTasks && (
+              showDispatch && (
                 <button
                   key={key}
                   type="button"
@@ -357,7 +373,7 @@ export const Navbar: React.FC<Props> = ({
             );
           case 'task_board':
             return (
-              perms.canUseTaskBoard && (
+              showTaskBoard && (
                 <button
                   key={key}
                   type="button"
@@ -393,7 +409,7 @@ export const Navbar: React.FC<Props> = ({
             );
           case 'monitoring':
             return (
-              perms.canMonitorTasks && (
+              showMonitoring && (
                 <button
                   key={key}
                   type="button"
@@ -422,7 +438,7 @@ export const Navbar: React.FC<Props> = ({
             );
           case 'follow_up':
             return (
-              perms.canViewFollowUp && (
+              showFollowUp && (
                 <button
                   key={key}
                   type="button"
@@ -457,7 +473,7 @@ export const Navbar: React.FC<Props> = ({
             );
           case 'activations':
             return (
-              perms.canViewActivations && (
+              showActivations && (
                 <button
                   key={key}
                   type="button"
@@ -481,7 +497,7 @@ export const Navbar: React.FC<Props> = ({
             );
           case 'evaluation':
             return (
-              perms.canViewEvaluation && (
+              showEvaluation && (
                 <button
                   key={key}
                   type="button"
@@ -505,7 +521,7 @@ export const Navbar: React.FC<Props> = ({
             );
           case 'quiz_results':
             return (
-              isStaff && (
+              showQuizResults && (
                 <button
                   key={key}
                   type="button"
@@ -530,7 +546,7 @@ export const Navbar: React.FC<Props> = ({
             );
           case 'warehouse':
             return (
-              perms.canAccessWarehouse && (
+              showWarehouse && (
                 <button
                   key={key}
                   type="button"
@@ -601,7 +617,7 @@ export const Navbar: React.FC<Props> = ({
             );
           case 'technician_locations':
             return (
-              perms.canViewLocations && (
+              showLocations && (
                 <button
                   key={key}
                   type="button"
@@ -626,7 +642,7 @@ export const Navbar: React.FC<Props> = ({
             );
           case 'archive':
             return (
-              perms.canViewArchive && (
+              showArchive && (
                 <button
                   key={key}
                   type="button"
@@ -950,7 +966,7 @@ export const Navbar: React.FC<Props> = ({
               switch (key) {
                 case 'dispatch':
                   return (
-                    perms.canDispatchTasks && (
+                    showDispatch && (
                       <button
                         key={key}
                         type="button"
@@ -968,7 +984,7 @@ export const Navbar: React.FC<Props> = ({
                   );
                 case 'task_board':
                   return (
-                    perms.canUseTaskBoard && (
+                    showTaskBoard && (
                       <button
                         key={key}
                         type="button"
@@ -991,7 +1007,7 @@ export const Navbar: React.FC<Props> = ({
                   );
                 case 'monitoring':
                   return (
-                    perms.canMonitorTasks && (
+                    showMonitoring && (
                       <button
                         key={key}
                         type="button"
@@ -1014,7 +1030,7 @@ export const Navbar: React.FC<Props> = ({
                   );
                 case 'follow_up':
                   return (
-                    perms.canViewFollowUp && (
+                    showFollowUp && (
                       <button
                         key={key}
                         type="button"
@@ -1037,7 +1053,7 @@ export const Navbar: React.FC<Props> = ({
                   );
                 case 'activations':
                   return (
-                    perms.canViewActivations && (
+                    showActivations && (
                       <button
                         key={key}
                         type="button"
@@ -1055,7 +1071,7 @@ export const Navbar: React.FC<Props> = ({
                   );
                 case 'evaluation':
                   return (
-                    perms.canViewEvaluation && (
+                    showEvaluation && (
                       <button
                         key={key}
                         type="button"
@@ -1073,7 +1089,7 @@ export const Navbar: React.FC<Props> = ({
                   );
                 case 'quiz_results':
                   return (
-                    isStaff && (
+                    showQuizResults && (
                       <button
                         key={key}
                         type="button"
@@ -1091,7 +1107,7 @@ export const Navbar: React.FC<Props> = ({
                   );
                 case 'warehouse':
                   return (
-                    perms.canAccessWarehouse && (
+                    showWarehouse && (
                       <button
                         key={key}
                         type="button"
@@ -1137,7 +1153,7 @@ export const Navbar: React.FC<Props> = ({
                   );
                 case 'technician_locations':
                   return (
-                    perms.canViewLocations && (
+                    showLocations && (
                       <button
                         key={key}
                         type="button"
@@ -1155,7 +1171,7 @@ export const Navbar: React.FC<Props> = ({
                   );
                 case 'archive':
                   return (
-                    perms.canViewArchive && (
+                    showArchive && (
                       <button
                         key={key}
                         type="button"

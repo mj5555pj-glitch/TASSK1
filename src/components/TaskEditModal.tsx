@@ -363,7 +363,7 @@ export const TaskEditModal: React.FC<Props> = ({
 
             <div>
               <label className="block text-xs font-bold text-sky-800 dark:text-sky-300 mb-1.5">
-                BG
+                يوزر
               </label>
               <div className="relative">
                 <AtSign className="w-4 h-4 absolute right-3 top-2.5 text-sky-500 dark:text-sky-400 pointer-events-none" />
@@ -373,7 +373,7 @@ export const TaskEditModal: React.FC<Props> = ({
                   onChange={(e) => setBg(e.target.value)}
                   dir="ltr"
                   className="w-full pr-9 pl-3 py-2 bg-sky-50/40 dark:bg-sky-950/20 border border-sky-300 dark:border-sky-500/40 rounded-xl text-xs sm:text-sm text-slate-900 dark:text-white text-right font-mono focus:outline-none focus:border-sky-500"
-                  placeholder="bg-11-11-11@hr"
+                  placeholder=""
                 />
               </div>
             </div>
