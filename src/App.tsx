@@ -39,6 +39,8 @@ import {
   subscribeToFirestoreUsers,
   saveUserToFirebase,
   updateUserActiveStatusInFirebase,
+  claimDeviceSessionInFirebase,
+  releaseDeviceSessionInFirebase,
   deleteUserFromFirebase,
   addTaskToFirebase, 
   dispatchReadyTaskFromBoardInFirebase,
@@ -122,6 +124,7 @@ import {
   promoteUserToOwnerInFirebase,
   createCompanyWithManagerInFirebase,
   updateCompanyNameInFirebase,
+  updateCompanyMaxEmployeesInFirebase,
   updateCompanySubscriptionInFirebase,
   updateCompanyActiveStatusInFirebase,
   deleteCompanyAndUsersInFirebase,
@@ -133,6 +136,16 @@ import {
   getRemainingDays,
   normalizeLegacyOwnerUsers,
 } from './utils/company';
+import {
+  createNewSessionId,
+  getCompanyMaxEmployees,
+  getDeviceId,
+  getDeviceLabel,
+  getStoredActiveSessionId,
+  isCompanyEmployeeLimitReached,
+  isSingleDeviceRestrictedRole,
+  setStoredActiveSessionId,
+} from './utils/device';
 import {
   inferTaskDispatchedFromBoard,
   resolveLocationActorUser,
@@ -217,6 +230,7 @@ export default function App() {
   const [showFirebaseUsageModal, setShowFirebaseUsageModal] = useState(false);
   const [showDisabledNoticeAfterLogout, setShowDisabledNoticeAfterLogout] = useState(false);
   const [showCredentialsChangedNotice, setShowCredentialsChangedNotice] = useState(false);
+  const [showSessionRevokedNotice, setShowSessionRevokedNotice] = useState(false);
   const [cardOrderSettings, setCardOrderSettings] = useState<CardOrderSettings>(DEFAULT_CARD_ORDER_SETTINGS);
   const [whatsappTemplate, setWhatsappTemplate] = useState<string>(DEFAULT_WHATSAPP_TEMPLATE);
   const [followUpWhatsAppTemplate, setFollowUpWhatsAppTemplate] = useState<string>(DEFAULT_FOLLOW_UP_WHATSAPP_TEMPLATE);
@@ -256,6 +270,7 @@ export default function App() {
   const backfilledTaskIdsRef = useRef<Set<string>>(new Set());
   const recordedWeekIdsRef = useRef<Set<string>>(new Set());
   const promotedOwnerRef = useRef<Set<string>>(new Set());
+  const bootstrappedSessionClaimRef = useRef<Set<string>>(new Set());
 
   // Strictly scope visible/operational users to the current user's company (owner never runs company views)
   const users: User[] =
@@ -264,6 +279,9 @@ export default function App() {
       : currentUser?.companyId
         ? allUsers.filter((u) => (u.companyId ?? '').trim() === currentUser.companyId?.trim())
         : [];
+  const companyEmployeesCount = users.filter(
+    (u) => u.role !== 'manager' && u.role !== 'owner'
+  ).length;
 
   // Keep ref synced for async callback
   useEffect(() => {
@@ -352,10 +370,11 @@ export default function App() {
     return await captureCurrentGeolocation(meta, forceFresh);
   };
 
-  const forceLogoutSession = (reason: 'disabled' | 'credentials_changed') => {
+  const forceLogoutSession = (reason: 'disabled' | 'credentials_changed' | 'session_revoked') => {
     loggedSessionUserIdRef.current = null;
     lastTechPresenceAtRef.current = 0;
     currentUserRef.current = null;
+    setStoredActiveSessionId(null);
     setActiveCompanyId(null);
     setActiveCompany(null);
     setActiveCompanyLoaded(false);
@@ -373,9 +392,15 @@ export default function App() {
     if (reason === 'disabled') {
       setShowDisabledNoticeAfterLogout(true);
       setShowCredentialsChangedNotice(false);
+      setShowSessionRevokedNotice(false);
+    } else if (reason === 'session_revoked') {
+      setShowSessionRevokedNotice(true);
+      setShowDisabledNoticeAfterLogout(false);
+      setShowCredentialsChangedNotice(false);
     } else {
       setShowCredentialsChangedNotice(true);
       setShowDisabledNoticeAfterLogout(false);
+      setShowSessionRevokedNotice(false);
     }
     setIsLoaded(true);
   };
@@ -437,6 +462,53 @@ export default function App() {
           if (usernameChanged || passwordChanged || credTimestampChanged) {
             forceLogoutSession('credentials_changed');
             return;
+          }
+          // Single-device enforcement for technician & follow_up only (owner, manager, supervisor exempt)
+          if (isSingleDeviceRestrictedRole(found.role)) {
+            const localSessionId = getStoredActiveSessionId();
+            const remoteSessionId = (found.activeSessionId ?? '').trim();
+            const remoteDeviceId = (found.activeDeviceId ?? '').trim();
+            const currentDeviceId = getDeviceId();
+            if (remoteSessionId) {
+              if (localSessionId && remoteSessionId !== localSessionId) {
+                forceLogoutSession('session_revoked');
+                return;
+              }
+              if (!localSessionId) {
+                if (remoteDeviceId && remoteDeviceId !== currentDeviceId) {
+                  forceLogoutSession('session_revoked');
+                  return;
+                }
+                setStoredActiveSessionId(remoteSessionId);
+              }
+            } else if (localSessionId) {
+              // Session was released remotely by the manager or another flow
+              forceLogoutSession('session_revoked');
+              return;
+            } else if (!bootstrappedSessionClaimRef.current.has(found.id)) {
+              // Legacy active session created before single-device tracking: bind to this device once
+              bootstrappedSessionClaimRef.current.add(found.id);
+              const newSessionId = createNewSessionId();
+              void claimDeviceSessionInFirebase({
+                userId: found.id,
+                role: found.role,
+                deviceId: currentDeviceId,
+                deviceLabel: getDeviceLabel(),
+                sessionId: newSessionId,
+              })
+                .then((res) => {
+                  if (!res.ok) {
+                    if (currentUserRef.current?.id === found.id) {
+                      forceLogoutSession('session_revoked');
+                    }
+                  } else if (res.sessionId && currentUserRef.current?.id === found.id) {
+                    setStoredActiveSessionId(res.sessionId);
+                  }
+                })
+                .catch((err) => {
+                  console.warn('Could not bind legacy session to device:', err);
+                });
+            }
           }
           setActiveCompanyId(found.role === 'owner' ? null : found.companyId ?? null);
           setLoggedUser(found);
@@ -1160,37 +1232,91 @@ export default function App() {
     };
   }, [currentUser?.id, currentUser?.role, currentUser?.locationTrackingEnabled, currentUser?.isActive]);
 
-  const handleLogin = (user: User) => {
+  const handleLogin = async (user: User): Promise<string | null> => {
     if (!isAccountActive(user)) {
       setShowDisabledNoticeAfterLogout(true);
       setShowCredentialsChangedNotice(false);
-      return;
+      setShowSessionRevokedNotice(false);
+      return null;
     }
     const normalized =
       allUsers.find((u) => u.id === user.id) ?? user;
-    setActiveCompanyId(normalized.role === 'owner' ? null : normalized.companyId ?? null);
+
+    let claimedSessionId: string | null = null;
+    let effectiveUser: User = normalized;
+    if (isSingleDeviceRestrictedRole(normalized.role)) {
+      const deviceId = getDeviceId();
+      const deviceLabel = getDeviceLabel();
+      const candidateSessionId = createNewSessionId();
+      try {
+        const res = await claimDeviceSessionInFirebase({
+          userId: normalized.id,
+          role: normalized.role,
+          deviceId,
+          deviceLabel,
+          sessionId: candidateSessionId,
+        });
+        if (!res.ok) {
+          return `هذا الحساب مسجّل دخول بالفعل من جهاز آخر (${res.deviceLabel}). يجب تسجيل الخروج من الجهاز الأول أو فك ارتباط الجهاز من قِبل المدير.`;
+        }
+        claimedSessionId = res.sessionId;
+        if (claimedSessionId) {
+          setStoredActiveSessionId(claimedSessionId);
+          bootstrappedSessionClaimRef.current.add(normalized.id);
+          effectiveUser = {
+            ...normalized,
+            activeSessionId: claimedSessionId,
+            activeDeviceId: deviceId,
+            activeDeviceLabel: deviceLabel,
+            activeSessionAt: new Date().toISOString(),
+          };
+        }
+      } catch (err) {
+        console.error('Device session check failed:', err);
+        return 'تعذر التحقق من جلسة الجهاز، يرجى التأكد من الاتصال بالإنترنت والمحاولة مرة أخرى.';
+      }
+    } else {
+      setStoredActiveSessionId(null);
+    }
+
+    setActiveCompanyId(effectiveUser.role === 'owner' ? null : effectiveUser.companyId ?? null);
     setShowDisabledNoticeAfterLogout(false);
     setShowCredentialsChangedNotice(false);
+    setShowSessionRevokedNotice(false);
     loggedSessionUserIdRef.current = null;
-    setLoggedUser(normalized);
-    setCurrentUser(normalized);
-    currentUserRef.current = normalized;
+    setLoggedUser(effectiveUser);
+    setCurrentUser(effectiveUser);
+    currentUserRef.current = effectiveUser;
     setTechSubPage('home');
-    if (normalized.role === 'owner') {
+    if (effectiveUser.role === 'owner') {
       setIsLoaded(true);
-      return;
+      return null;
     }
-    const firstPage = getFirstAllowedPage(normalized);
+    const firstPage = getFirstAllowedPage(effectiveUser);
     if (firstPage) {
       setCurrentPage(firstPage);
     }
-    if (isTrackedUser(normalized)) {
-      loggedSessionUserIdRef.current = normalized.id;
-      void recordTechnicianPresenceLocation(normalized, 'login');
+    if (isTrackedUser(effectiveUser)) {
+      loggedSessionUserIdRef.current = effectiveUser.id;
+      void recordTechnicianPresenceLocation(effectiveUser, 'login');
     }
+    return null;
   };
 
   const handleLogout = () => {
+    const prevUser = currentUserRef.current || currentUser;
+    const localSessionId = getStoredActiveSessionId();
+    setStoredActiveSessionId(null);
+    if (prevUser) {
+      bootstrappedSessionClaimRef.current.delete(prevUser.id);
+      if (isSingleDeviceRestrictedRole(prevUser.role)) {
+        void releaseDeviceSessionInFirebase({
+          userId: prevUser.id,
+          deviceId: getDeviceId(),
+          sessionId: localSessionId,
+        });
+      }
+    }
     loggedSessionUserIdRef.current = null;
     lastTechPresenceAtRef.current = 0;
     currentUserRef.current = null;
@@ -1199,6 +1325,7 @@ export default function App() {
     setActiveCompanyLoaded(false);
     setCompanies([]);
     setShowCredentialsChangedNotice(false);
+    setShowSessionRevokedNotice(false);
     setTechSubPage('home');
     setLoggedUser(null);
     setCurrentUser(null);
@@ -1549,6 +1676,10 @@ export default function App() {
           username: normalizedUsername,
           password: normalizedPassword,
           credentialsUpdatedAt: new Date().toISOString(),
+          activeSessionId: null,
+          activeDeviceId: null,
+          activeDeviceLabel: '',
+          activeSessionAt: null,
         }
       : {
           ...account,
@@ -1562,6 +1693,20 @@ export default function App() {
   // Unified Account Management (company employees scoped strictly to manager's company)
   const handleSaveAccount = async (account: User) => {
     const actor = currentUserRef.current || currentUser;
+    const isNewAccount = !allUsers.some((u) => u.id === account.id);
+    if (
+      actor &&
+      actor.role !== 'owner' &&
+      isNewAccount &&
+      account.role !== 'manager' &&
+      account.role !== 'owner' &&
+      isCompanyEmployeeLimitReached(activeCompany, companyEmployeesCount)
+    ) {
+      const maxEmp = getCompanyMaxEmployees(activeCompany);
+      throw new Error(
+        `تم الوصول إلى الحد الأقصى لعدد الموظفين المسموح به للشركة (${companyEmployeesCount}/${maxEmp}). يرجى التواصل مع مالك المنصة لزيادة العدد.`
+      );
+    }
     const scopedAccount: User =
       actor && actor.role !== 'owner' && actor.companyId
         ? {
@@ -1660,6 +1805,7 @@ export default function App() {
     managerPassword: string;
     managerPhone: string;
     subscriptionPlan: SubscriptionPlanId;
+    maxEmployees: number | null;
   }) => {
     const owner = currentUserRef.current || currentUser;
     if (!owner || owner.role !== 'owner') return;
@@ -1678,6 +1824,7 @@ export default function App() {
     managerUsername: string;
     managerPassword: string;
     managerPhone: string;
+    maxEmployees: number | null;
   }) => {
     const cleanCompanyName = params.companyName.trim();
     const cleanManagerName = params.managerFullName.trim();
@@ -1694,6 +1841,18 @@ export default function App() {
         companyName: cleanCompanyName,
         managerId: params.manager?.id || params.company.managerId,
         managerName: cleanManagerName,
+      });
+    }
+
+    const prevMax = getCompanyMaxEmployees(params.company);
+    const nextMax =
+      typeof params.maxEmployees === 'number' && params.maxEmployees > 0
+        ? Math.floor(params.maxEmployees)
+        : null;
+    if (prevMax !== nextMax) {
+      await updateCompanyMaxEmployeesInFirebase({
+        companyId: params.company.id,
+        maxEmployees: nextMax,
       });
     }
 
@@ -1785,7 +1944,50 @@ export default function App() {
     setAllUsers((prev) => {
       const next = prev.map((u) =>
         u.id === targetUser.id
-          ? { ...u, isActive: nextActive, disabledAt, disabledBy }
+          ? {
+              ...u,
+              isActive: nextActive,
+              disabledAt,
+              disabledBy,
+              ...(!nextActive
+                ? {
+                    activeSessionId: null,
+                    activeDeviceId: null,
+                    activeDeviceLabel: '',
+                    activeSessionAt: null,
+                  }
+                : {}),
+            }
+          : u
+      );
+      saveUsersCache(next);
+      return next;
+    });
+    playSuccessSound();
+  };
+
+  const handleReleaseUserDevice = async (targetUser: User) => {
+    const actor = currentUserRef.current || currentUser;
+    if (
+      !actor ||
+      actor.role !== 'manager' ||
+      targetUser.id === actor.id ||
+      (actor.companyId && targetUser.companyId !== actor.companyId) ||
+      !isSingleDeviceRestrictedRole(targetUser.role)
+    ) {
+      return;
+    }
+    await releaseDeviceSessionInFirebase({ userId: targetUser.id, force: true });
+    setAllUsers((prev) => {
+      const next = prev.map((u) =>
+        u.id === targetUser.id
+          ? {
+              ...u,
+              activeSessionId: null,
+              activeDeviceId: null,
+              activeDeviceLabel: '',
+              activeSessionAt: null,
+            }
           : u
       );
       saveUsersCache(next);
@@ -2345,6 +2547,8 @@ export default function App() {
           onClearDisabledNotice={() => setShowDisabledNoticeAfterLogout(false)}
           credentialsChangedNotice={showCredentialsChangedNotice}
           onClearCredentialsNotice={() => setShowCredentialsChangedNotice(false)}
+          sessionRevokedNotice={showSessionRevokedNotice}
+          onClearSessionRevokedNotice={() => setShowSessionRevokedNotice(false)}
         />
       </>
     );
@@ -2962,6 +3166,7 @@ export default function App() {
             currentUser={currentUser}
             users={users}
             allUsersForUniqueness={allUsers}
+            company={activeCompany}
             tasks={tasks}
             deductionSettings={deductionSettings}
             deductionUnitLabel={deductionSettings.unitLabel}
@@ -2975,6 +3180,9 @@ export default function App() {
             onToggleUserActive={
               currentUser.role === 'manager' ? handleToggleUserActive : undefined
             }
+            onReleaseUserDevice={
+              currentUser.role === 'manager' ? handleReleaseUserDevice : undefined
+            }
             onClose={() => setShowAccountsModal(false)}
           />
         )}
@@ -2985,6 +3193,7 @@ export default function App() {
           manager={currentUser}
           allUsers={allUsers}
           company={activeCompany}
+          currentEmployeesCount={companyEmployeesCount}
           deductionSettings={deductionSettings}
           onSave={handleSaveManager}
           onSaveCompanyName={handleSaveCompanyName}

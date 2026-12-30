@@ -1,6 +1,6 @@
 export type UserRole = 'owner' | 'manager' | 'supervisor' | 'follow_up' | 'technician';
 
-export type SubscriptionPlanId = '1m' | '6m' | '1y' | '3y';
+export type SubscriptionPlanId = '1w' | '1m' | '6m' | '1y' | '3y';
 
 export interface CompanyRecord {
   id: string;
@@ -11,6 +11,7 @@ export interface CompanyRecord {
   subscriptionStartedAt: string;
   subscriptionExpiresAt: string;
   isActive: boolean;
+  maxEmployees?: number | null; // Optional max employee limit set by owner (0 or null = unlimited)
   createdAt: string;
   updatedAt: string;
   createdBy?: string;
@@ -56,6 +57,10 @@ export interface User {
   disabledAt?: string | null; // ISO timestamp when account was disabled by manager
   disabledBy?: string; // Full name of manager who disabled the account
   credentialsUpdatedAt?: string; // ISO timestamp when username or password was last changed
+  activeSessionId?: string | null; // Single-device lock session ID (technician/follow_up only)
+  activeDeviceId?: string | null; // Persistent device ID holding the active session
+  activeDeviceLabel?: string; // Human-readable Arabic device label
+  activeSessionAt?: string | null; // ISO timestamp when current session was claimed
   companyId?: string; // Tenant company ID (undefined for owner)
   companyName?: string; // Display name of the user's company
 }

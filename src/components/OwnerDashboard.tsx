@@ -49,6 +49,7 @@ interface Props {
     managerPassword: string;
     managerPhone: string;
     subscriptionPlan: SubscriptionPlanId;
+    maxEmployees: number | null;
   }) => Promise<void>;
   onUpdateCompanyDetails: (params: {
     company: CompanyRecord;
@@ -58,6 +59,7 @@ interface Props {
     managerUsername: string;
     managerPassword: string;
     managerPhone: string;
+    maxEmployees: number | null;
   }) => Promise<void>;
   onUpdateSubscription: (params: {
     company: CompanyRecord;
@@ -109,6 +111,7 @@ export const OwnerDashboard: React.FC<Props> = ({
   const [managerPassword, setManagerPassword] = useState('');
   const [managerPhone, setManagerPhone] = useState('');
   const [subscriptionPlan, setSubscriptionPlan] = useState<SubscriptionPlanId>('1m');
+  const [maxEmployeesInput, setMaxEmployeesInput] = useState<string>('');
   const [showPassword, setShowPassword] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -208,6 +211,7 @@ export const OwnerDashboard: React.FC<Props> = ({
     setManagerPassword('');
     setManagerPhone('');
     setSubscriptionPlan('1m');
+    setMaxEmployeesInput('');
     setShowPassword(false);
     setFormError(null);
     setShowCompanyModal(true);
@@ -221,6 +225,11 @@ export const OwnerDashboard: React.FC<Props> = ({
     setManagerPassword(manager?.password || '');
     setManagerPhone(manager?.phone === '—' ? '' : manager?.phone || '');
     setSubscriptionPlan(company.subscriptionPlan || '1m');
+    setMaxEmployeesInput(
+      typeof company.maxEmployees === 'number' && company.maxEmployees > 0
+        ? String(company.maxEmployees)
+        : ''
+    );
     setShowPassword(false);
     setFormError(null);
     setShowCompanyModal(true);
@@ -263,6 +272,17 @@ export const OwnerDashboard: React.FC<Props> = ({
       return;
     }
 
+    const parsedMax = Number(maxEmployeesInput.trim());
+    const cleanMaxEmployees =
+      maxEmployeesInput.trim() !== '' && Number.isFinite(parsedMax) && parsedMax > 0
+        ? Math.min(10000, Math.floor(parsedMax))
+        : null;
+
+    if (maxEmployeesInput.trim() !== '' && (!Number.isFinite(parsedMax) || parsedMax < 0)) {
+      setFormError('الحد الأقصى للموظفين يجب أن يكون رقماً صحيحاً موجباً أو فارغاً لغير محدود.');
+      return;
+    }
+
     try {
       setIsSubmitting(true);
       if (editingCompany) {
@@ -274,6 +294,7 @@ export const OwnerDashboard: React.FC<Props> = ({
           managerUsername: cleanUsername,
           managerPassword: cleanPassword,
           managerPhone: cleanPhone || '—',
+          maxEmployees: cleanMaxEmployees,
         });
         showToast('ok', 'تم تحديث بيانات الشركة وحساب المدير بنجاح.');
       } else {
@@ -284,6 +305,7 @@ export const OwnerDashboard: React.FC<Props> = ({
           managerPassword: cleanPassword,
           managerPhone: cleanPhone || '—',
           subscriptionPlan,
+          maxEmployees: cleanMaxEmployees,
         });
         showToast('ok', `تم إنشاء حساب المدير (${cleanFullName}) وتفعيل الاشتراك بنجاح.`);
       }
@@ -665,9 +687,21 @@ export const OwnerDashboard: React.FC<Props> = ({
                           {manager?.username || '—'}
                         </span>
                       </div>
-                      <div className="p-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200/80 dark:border-slate-800 flex items-center gap-1.5 min-w-0">
+                      <div
+                        className={`p-2 rounded-xl border flex items-center gap-1.5 min-w-0 ${
+                          typeof company.maxEmployees === 'number' &&
+                          company.maxEmployees > 0 &&
+                          employeesCount >= company.maxEmployees
+                            ? 'bg-rose-50 dark:bg-rose-500/10 border-rose-200 dark:border-rose-500/30 text-rose-700 dark:text-rose-300'
+                            : 'bg-slate-50 dark:bg-slate-950 border-slate-200/80 dark:border-slate-800'
+                        }`}
+                      >
                         <Users className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
-                        <span className="font-bold truncate">{employeesCount} موظف</span>
+                        <span className="font-bold truncate tabular-nums">
+                          {typeof company.maxEmployees === 'number' && company.maxEmployees > 0
+                            ? `${employeesCount} / ${company.maxEmployees} موظف`
+                            : `${employeesCount} موظف (غير محدود)`}
+                        </span>
                       </div>
                       {manager?.phone && manager.phone !== '—' && (
                         <div className="p-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200/80 dark:border-slate-800 flex items-center gap-1.5 col-span-2 min-w-0">
@@ -890,6 +924,26 @@ export const OwnerDashboard: React.FC<Props> = ({
                 </div>
               </div>
 
+              <div>
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  الحد الأقصى لعدد الموظفين (اختياري — اتركه فارغاً لعدد غير محدود)
+                </label>
+                <div className="relative">
+                  <input
+                    type="number"
+                    min={0}
+                    max={10000}
+                    value={maxEmployeesInput}
+                    onChange={(e) => setMaxEmployeesInput(e.target.value)}
+                    placeholder="مثال: 10 موظفين (لا يشمل حساب المدير)"
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl text-xs sm:text-sm tabular-nums focus:outline-none focus:border-blue-500"
+                  />
+                </div>
+                <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-1">
+                  يُحسب ضمن الحد جميع حسابات الموظفين (المشرفين، قسم المتابعة، والفنيين) بدون حساب المدير.
+                </p>
+              </div>
+
               {!editingCompany && (
                 <div className="space-y-2 pt-1">
                   <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
@@ -902,6 +956,8 @@ export const OwnerDashboard: React.FC<Props> = ({
                         type="button"
                         onClick={() => setSubscriptionPlan(plan.id)}
                         className={`p-3 rounded-xl border text-right transition-all cursor-pointer ${
+                          plan.id === '1w' ? 'col-span-2' : ''
+                        } ${
                           subscriptionPlan === plan.id
                             ? 'bg-blue-50 dark:bg-blue-500/15 border-blue-500 text-blue-800 dark:text-blue-200 ring-1 ring-blue-500/30'
                             : 'bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-600'
@@ -970,6 +1026,8 @@ export const OwnerDashboard: React.FC<Props> = ({
                     type="button"
                     onClick={() => setRenewPlan(plan.id)}
                     className={`p-3 rounded-xl border text-right transition-all cursor-pointer ${
+                      plan.id === '1w' ? 'col-span-2' : ''
+                    } ${
                       renewPlan === plan.id
                         ? 'bg-blue-50 dark:bg-blue-500/15 border-blue-500 text-blue-800 dark:text-blue-200 ring-1 ring-blue-500/30'
                         : 'bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300'

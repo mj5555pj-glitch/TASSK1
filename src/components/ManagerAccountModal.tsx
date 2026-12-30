@@ -32,6 +32,7 @@ interface Props {
   manager: User;
   allUsers: User[];
   company?: CompanyRecord | null;
+  currentEmployeesCount?: number;
   deductionSettings: DeductionSettings;
   onSave: (updatedManager: User) => Promise<void>;
   onSaveCompanyName?: (companyName: string) => Promise<void>;
@@ -46,6 +47,7 @@ export const ManagerAccountModal: React.FC<Props> = ({
   manager,
   allUsers,
   company,
+  currentEmployeesCount,
   deductionSettings,
   onSave,
   onSaveCompanyName,
@@ -344,6 +346,14 @@ export const ManagerAccountModal: React.FC<Props> = ({
                   >
                     متبقي {getRemainingDays(company.subscriptionExpiresAt)} يوم
                   </span>
+                  {typeof currentEmployeesCount === 'number' && (
+                    <span className="px-2 py-0.5 rounded-md font-bold tabular-nums bg-white dark:bg-slate-900 border border-indigo-200 dark:border-indigo-500/30 text-indigo-700 dark:text-indigo-300">
+                      الموظفون:{' '}
+                      {typeof company.maxEmployees === 'number' && company.maxEmployees > 0
+                        ? `${currentEmployeesCount} / ${company.maxEmployees}`
+                        : `${currentEmployeesCount} (غير محدود)`}
+                    </span>
+                  )}
                 </div>
               </div>
             )}

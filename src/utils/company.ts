@@ -11,6 +11,14 @@ export interface SubscriptionPlanMeta {
 
 export const SUBSCRIPTION_PLANS: SubscriptionPlanMeta[] = [
   {
+    id: '1w',
+    label: 'أسبوع واحد',
+    shortLabel: 'أسبوع',
+    durationMonths: 0,
+    durationDays: 7,
+    description: 'اشتراك أسبوعي (7 أيام)',
+  },
+  {
     id: '1m',
     label: 'شهر واحد',
     shortLabel: 'شهر',
@@ -45,10 +53,11 @@ export const SUBSCRIPTION_PLANS: SubscriptionPlanMeta[] = [
 ];
 
 export const SUBSCRIPTION_PLAN_MAP: Record<SubscriptionPlanId, SubscriptionPlanMeta> = {
-  '1m': SUBSCRIPTION_PLANS[0],
-  '6m': SUBSCRIPTION_PLANS[1],
-  '1y': SUBSCRIPTION_PLANS[2],
-  '3y': SUBSCRIPTION_PLANS[3],
+  '1w': SUBSCRIPTION_PLANS[0],
+  '1m': SUBSCRIPTION_PLANS[1],
+  '6m': SUBSCRIPTION_PLANS[2],
+  '1y': SUBSCRIPTION_PLANS[3],
+  '3y': SUBSCRIPTION_PLANS[4],
 };
 
 let activeCompanyId: string | null = null;
@@ -93,7 +102,7 @@ export function withCompanyId<T extends object>(
 }
 
 export function getPlanMeta(plan: SubscriptionPlanId | string | undefined): SubscriptionPlanMeta {
-  if (plan === '6m' || plan === '1y' || plan === '3y' || plan === '1m') {
+  if (plan === '1w' || plan === '6m' || plan === '1y' || plan === '3y' || plan === '1m') {
     return SUBSCRIPTION_PLAN_MAP[plan];
   }
   return SUBSCRIPTION_PLAN_MAP['1m'];
@@ -107,7 +116,11 @@ export function calculateSubscriptionExpiry(
   const start = baseDate instanceof Date ? new Date(baseDate.getTime()) : new Date(baseDate);
   const validStart = Number.isNaN(start.getTime()) ? new Date() : start;
   const end = new Date(validStart.getTime());
-  end.setMonth(end.getMonth() + meta.durationMonths);
+  if (meta.durationMonths > 0) {
+    end.setMonth(end.getMonth() + meta.durationMonths);
+  } else {
+    end.setDate(end.getDate() + meta.durationDays);
+  }
   return end.toISOString();
 }
 

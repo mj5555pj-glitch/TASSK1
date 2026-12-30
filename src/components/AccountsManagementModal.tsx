@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  CompanyRecord,
   DeductionSettings,
   MaintenanceTask,
   SupervisorPermissions,
@@ -26,6 +27,11 @@ import {
   isAccountActive,
 } from '../utils/permissions';
 import { DEFAULT_DEDUCTION_SETTINGS, formatDeductionAmount } from '../utils/deductions';
+import {
+  getCompanyMaxEmployees,
+  isCompanyEmployeeLimitReached,
+  isSingleDeviceRestrictedRole,
+} from '../utils/device';
 import { evaluateAllTechnicians } from '../utils/evaluation';
 import { ActionSignatureFooter } from './ActionSignatureFooter';
 import {
@@ -44,9 +50,11 @@ import {
   Shield,
   ShieldCheck,
   Sliders,
+  Smartphone,
   Square,
   Star,
   Trash2,
+  Unlink,
   UserCheck,
   UserPlus,
   Users,
@@ -61,6 +69,7 @@ interface Props {
   currentUser: User;
   users: User[];
   allUsersForUniqueness?: User[];
+  company?: CompanyRecord | null;
   tasks?: MaintenanceTask[];
   deductionSettings?: DeductionSettings;
   deductionUnitLabel?: string;
@@ -68,6 +77,7 @@ interface Props {
   onSaveUser: (user: User) => Promise<void>;
   onDeleteUser: (userId: string) => Promise<void>;
   onToggleUserActive?: (user: User, nextActive: boolean) => Promise<void>;
+  onReleaseUserDevice?: (user: User) => Promise<void>;
   onClose: () => void;
 }
 
@@ -100,6 +110,7 @@ export const AccountsManagementModal: React.FC<Props> = ({
   currentUser,
   users,
   allUsersForUniqueness,
+  company = null,
   tasks = [],
   deductionSettings = DEFAULT_DEDUCTION_SETTINGS,
   deductionUnitLabel = 'د.ع',
@@ -107,16 +118,25 @@ export const AccountsManagementModal: React.FC<Props> = ({
   onSaveUser,
   onDeleteUser,
   onToggleUserActive,
+  onReleaseUserDevice,
   onClose,
 }) => {
   const isManager = currentUser.role === 'manager';
   const selectableRoles: UserRole[] = COMPANY_EMPLOYEE_ROLE_ORDER;
+
+  const companyEmployeesCount = useMemo(
+    () => users.filter((u) => u.role !== 'manager' && u.role !== 'owner').length,
+    [users]
+  );
+  const maxEmployees = getCompanyMaxEmployees(company);
+  const isEmployeeLimitReached = isCompanyEmployeeLimitReached(company, companyEmployeesCount);
 
   // Filters & search
   const [roleFilter, setRoleFilter] = useState<RoleFilter>(isManager ? 'all' : 'technician');
   const [statusFilter, setStatusFilter] = useState<ActiveStatusFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [togglingUserId, setTogglingUserId] = useState<string | null>(null);
+  const [releasingDeviceUserId, setReleasingDeviceUserId] = useState<string | null>(null);
 
   // Form state
   const [editingUser, setEditingUser] = useState<User | null>(null);
@@ -220,6 +240,12 @@ export const AccountsManagementModal: React.FC<Props> = ({
   };
 
   const handleStartCreate = (initialRole?: UserRole) => {
+    if (isEmployeeLimitReached) {
+      setError(
+        `تم الوصول إلى الحد الأقصى لعدد الموظفين المسموح به للشركة (${companyEmployeesCount}/${maxEmployees}). تواصل مع مالك المنصة لزيادة العدد.`
+      );
+      return;
+    }
     const fallbackRole: UserRole =
       roleFilter === 'supervisor' || roleFilter === 'follow_up' || roleFilter === 'technician'
         ? roleFilter
@@ -334,6 +360,12 @@ export const AccountsManagementModal: React.FC<Props> = ({
 
     const effectiveRole: UserRole = isManager ? role : 'technician';
 
+    if (!editingUser && effectiveRole !== 'manager' && effectiveRole !== 'owner' && isEmployeeLimitReached) {
+      setError(
+        `تم الوصول إلى الحد الأقصى لعدد الموظفين المسموح به للشركة (${companyEmployeesCount}/${maxEmployees}). لا يمكن إضافة موظفين جدد حالياً.`
+      );
+      return;
+    }
     if (!fullName.trim()) {
       setError('يرجى إدخال الاسم الكامل للحساب.');
       return;
@@ -430,7 +462,11 @@ export const AccountsManagementModal: React.FC<Props> = ({
       setEditingUser(null);
     } catch (err) {
       console.error(err);
-      setError('حدث خطأ أثناء حفظ بيانات الحساب، يرجى المحاولة مرة أخرى.');
+      setError(
+        err instanceof Error && err.message
+          ? err.message
+          : 'حدث خطأ أثناء حفظ بيانات الحساب، يرجى المحاولة مرة أخرى.'
+      );
     } finally {
       setIsSubmitting(false);
     }
@@ -474,6 +510,22 @@ export const AccountsManagementModal: React.FC<Props> = ({
       setError('تعذر تحديث حالة تفعيل الحساب، يرجى المحاولة مرة أخرى.');
     } finally {
       setTogglingUserId(null);
+    }
+  };
+
+  const handleReleaseDevice = async (account: User) => {
+    if (!isManager || !onReleaseUserDevice || !isSingleDeviceRestrictedRole(account.role)) return;
+    try {
+      setReleasingDeviceUserId(account.id);
+      setError(null);
+      await onReleaseUserDevice(account);
+      setSuccessToast(`تم فك ارتباط جهاز حساب (${account.fullName}) — يمكنه الدخول الآن.`);
+      setTimeout(() => setSuccessToast(null), 3500);
+    } catch (err) {
+      console.error(err);
+      setError('تعذر فك ارتباط الجهاز، يرجى المحاولة مرة أخرى.');
+    } finally {
+      setReleasingDeviceUserId(null);
     }
   };
 
@@ -1107,13 +1159,55 @@ export const AccountsManagementModal: React.FC<Props> = ({
                 <button
                   type="button"
                   onClick={() => handleStartCreate()}
-                  className="flex items-center gap-1.5 px-4 py-2 bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-500 hover:to-blue-500 text-white text-xs font-bold rounded-xl shadow-md transition-all cursor-pointer"
+                  disabled={isEmployeeLimitReached}
+                  title={
+                    isEmployeeLimitReached
+                      ? `تم الوصول للحد الأقصى لعدد الموظفين (${companyEmployeesCount}/${maxEmployees})`
+                      : undefined
+                  }
+                  className="flex items-center gap-1.5 px-4 py-2 bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-500 hover:to-blue-500 text-white text-xs font-bold rounded-xl shadow-md transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   <UserPlus className="w-4 h-4" />
                   <span>{isManager ? 'إضافة حساب جديد' : 'إضافة فني صيانة جديد'}</span>
                 </button>
               </div>
             </div>
+
+            {/* Employee limit & single-device policy bar */}
+            <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 text-[11px]">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md font-bold border tabular-nums ${
+                    isEmployeeLimitReached
+                      ? 'bg-rose-50 dark:bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-500/30'
+                      : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700'
+                  }`}
+                >
+                  <Users className="w-3.5 h-3.5" />
+                  <span>
+                    الموظفون:{' '}
+                    {maxEmployees !== null
+                      ? `${companyEmployeesCount} / ${maxEmployees}`
+                      : `${companyEmployeesCount} (غير محدود)`}
+                  </span>
+                </span>
+                {isEmployeeLimitReached && (
+                  <span className="font-bold text-rose-600 dark:text-rose-400">
+                    تم بلوغ الحد الأقصى المسموح به للشركة
+                  </span>
+                )}
+              </div>
+              <span className="inline-flex items-center gap-1 text-slate-500 dark:text-slate-400">
+                <Smartphone className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400 shrink-0" />
+                <span>الدخول من جهاز واحد يطبّق على الفنيين والمتابعة فقط (المدير والمشرف غير مشمولين)</span>
+              </span>
+            </div>
+
+            {error && !formOpen && (
+              <div className="p-3 bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/25 rounded-xl text-xs text-rose-700 dark:text-rose-300 font-semibold">
+                {error}
+              </div>
+            )}
           </div>
         )}
 
@@ -1140,6 +1234,9 @@ export const AccountsManagementModal: React.FC<Props> = ({
                 account.role === 'technician' ? evaluationByTechId.get(account.id) : undefined;
               const isInactive = !isAccountActive(account);
               const isToggling = togglingUserId === account.id;
+              const isDeviceRestricted = isSingleDeviceRestrictedRole(account.role);
+              const hasActiveDeviceSession = isDeviceRestricted && Boolean(account.activeSessionId);
+              const isReleasingDevice = releasingDeviceUserId === account.id;
 
               return (
                 <div
@@ -1191,6 +1288,21 @@ export const AccountsManagementModal: React.FC<Props> = ({
                         {isSelf && (
                           <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-900 dark:bg-white text-white dark:text-slate-900">
                             أنت
+                          </span>
+                        )}
+                        {hasActiveDeviceSession && (
+                          <span
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-sky-50 dark:bg-sky-500/15 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-sky-500/30"
+                            title={
+                              account.activeSessionAt
+                                ? `آخر تسجيل دخول: ${new Date(account.activeSessionAt).toLocaleString('ar-IQ')}`
+                                : undefined
+                            }
+                          >
+                            <Smartphone className="w-3 h-3" />
+                            <span>
+                              مسجّل دخول{account.activeDeviceLabel ? ` (${account.activeDeviceLabel})` : ''}
+                            </span>
                           </span>
                         )}
                         {account.specialty &&
@@ -1329,6 +1441,19 @@ export const AccountsManagementModal: React.FC<Props> = ({
                         </>
                       ) : (
                         <>
+                          {isManager && !isSelf && hasActiveDeviceSession && onReleaseUserDevice && (
+                            <button
+                              type="button"
+                              disabled={isReleasingDevice || isSubmitting}
+                              onClick={() => handleReleaseDevice(account)}
+                              className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-sky-50 hover:bg-sky-600 dark:bg-sky-500/15 dark:hover:bg-sky-600 text-sky-700 dark:text-sky-300 hover:text-white border border-sky-200 dark:border-sky-500/30 text-xs font-bold transition-colors cursor-pointer disabled:opacity-50"
+                              title="فك ارتباط الجهاز الحالي للسماح بتسجيل الدخول من جهاز آخر"
+                            >
+                              <Unlink className="w-3.5 h-3.5" />
+                              <span>{isReleasingDevice ? 'جاري فك الارتباط...' : 'فك ارتباط الجهاز'}</span>
+                            </button>
+                          )}
+
                           {isManager && !isSelf && onToggleUserActive && (
                             <button
                               type="button"

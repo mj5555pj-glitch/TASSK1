@@ -68,16 +68,17 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'name', 'managerId', 'managerName',
           'subscriptionPlan', 'subscriptionStartedAt', 'subscriptionExpiresAt',
-          'isActive', 'createdAt', 'updatedAt', 'createdBy', 'disabledAt', 'disabledBy'
+          'isActive', 'maxEmployees', 'createdAt', 'updatedAt', 'createdBy', 'disabledAt', 'disabledBy'
         ])
         && data.id is string && data.id.size() >= 1 && data.id.size() <= 128
         && data.name is string && data.name.size() <= 120
         && data.managerId is string && data.managerId.size() >= 1 && data.managerId.size() <= 128
         && data.managerName is string && data.managerName.size() >= 1 && data.managerName.size() <= 120
-        && data.subscriptionPlan in ['1m', '6m', '1y', '3y']
+        && data.subscriptionPlan in ['1w', '1m', '6m', '1y', '3y']
         && data.subscriptionStartedAt is string && data.subscriptionStartedAt.size() <= 50
         && data.subscriptionExpiresAt is string && data.subscriptionExpiresAt.size() <= 50
         && data.isActive is bool
+        && (!('maxEmployees' in data) || data.maxEmployees == null || (data.maxEmployees is number && data.maxEmployees >= 0 && data.maxEmployees <= 10000))
         && data.createdAt is string && data.createdAt.size() <= 50
         && data.updatedAt is string && data.updatedAt.size() <= 50
         && (!('createdBy' in data) || (data.createdBy is string && data.createdBy.size() <= 120))
@@ -145,17 +146,26 @@ service cloud.firestore {
         && isValidMaterialRequest(request.resource.data)
         && request.resource.data.status == 'pending_supervisor';
       allow update: if isValidRequestId(requestId)
-        && isValidMaterialRequest(request.resource.data)
-        && request.resource.data.id == resource.data.id
-        && request.resource.data.taskId == resource.data.taskId
-        && request.resource.data.technicianId == resource.data.technicianId
-        && request.resource.data.createdAt == resource.data.createdAt
         && (
-          resource.data.status in ['pending_supervisor', 'pending_manager']
+          (
+            !('companyId' in resource.data)
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['companyId'])
+            && isOptionalValidCompanyId(request.resource.data)
+          )
           || (
-            resource.data.status == 'approved'
-            && request.resource.data.status == 'approved'
-            && request.resource.data.custodyStatus in ['pending_return', 'reconciled']
+            isValidMaterialRequest(request.resource.data)
+            && request.resource.data.id == resource.data.id
+            && request.resource.data.taskId == resource.data.taskId
+            && request.resource.data.technicianId == resource.data.technicianId
+            && request.resource.data.createdAt == resource.data.createdAt
+            && (
+              resource.data.status in ['pending_supervisor', 'pending_manager']
+              || (
+                resource.data.status == 'approved'
+                && request.resource.data.status == 'approved'
+                && request.resource.data.custodyStatus in ['pending_return', 'reconciled']
+              )
+            )
           )
         );
       allow delete: if isValidRequestId(requestId);
@@ -194,7 +204,10 @@ service cloud.firestore {
       allow create: if isValidRequestId(attemptId)
         && isValidQuizAttempt(request.resource.data)
         && request.resource.data.id == attemptId;
-      allow update: if false;
+      allow update: if isValidRequestId(attemptId)
+        && !('companyId' in resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['companyId'])
+        && isOptionalValidCompanyId(request.resource.data);
       allow delete: if isValidRequestId(attemptId);
     }
 
@@ -229,7 +242,10 @@ service cloud.firestore {
       allow create: if isValidRequestId(weekId)
         && isValidWeeklyWinner(request.resource.data)
         && request.resource.data.id == weekId;
-      allow update: if false;
+      allow update: if isValidRequestId(weekId)
+        && !('companyId' in resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['companyId'])
+        && isOptionalValidCompanyId(request.resource.data);
       allow delete: if isValidRequestId(weekId);
     }
 
@@ -318,11 +334,20 @@ service cloud.firestore {
         && isValidActivationOutletSettlement(request.resource.data)
         && request.resource.data.id == settlementId;
       allow update: if isValidRequestId(settlementId)
-        && isValidActivationOutletSettlement(request.resource.data)
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['activationIds', 'recordsCount', 'totalAmount'])
-        && request.resource.data.id == resource.data.id
-        && request.resource.data.technicianId == resource.data.technicianId
-        && request.resource.data.settledAt == resource.data.settledAt;
+        && (
+          (
+            !('companyId' in resource.data)
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['companyId'])
+            && isOptionalValidCompanyId(request.resource.data)
+          )
+          || (
+            isValidActivationOutletSettlement(request.resource.data)
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['activationIds', 'recordsCount', 'totalAmount'])
+            && request.resource.data.id == resource.data.id
+            && request.resource.data.technicianId == resource.data.technicianId
+            && request.resource.data.settledAt == resource.data.settledAt
+          )
+        );
       allow delete: if isValidRequestId(settlementId);
     }
 
@@ -359,11 +384,20 @@ service cloud.firestore {
         && isValidCollectionRecord(request.resource.data)
         && request.resource.data.id == recordId;
       allow update: if isValidRequestId(recordId)
-        && isValidCollectionRecord(request.resource.data)
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['amount'])
-        && request.resource.data.id == resource.data.id
-        && request.resource.data.taskId == resource.data.taskId
-        && request.resource.data.settledAt == resource.data.settledAt;
+        && (
+          (
+            !('companyId' in resource.data)
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['companyId'])
+            && isOptionalValidCompanyId(request.resource.data)
+          )
+          || (
+            isValidCollectionRecord(request.resource.data)
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['amount'])
+            && request.resource.data.id == resource.data.id
+            && request.resource.data.taskId == resource.data.taskId
+            && request.resource.data.settledAt == resource.data.settledAt
+          )
+        );
       allow delete: if isValidRequestId(recordId);
     }
 
@@ -391,7 +425,10 @@ service cloud.firestore {
       allow create: if isValidRequestId(resetId)
         && isValidCollectionCycleReset(request.resource.data)
         && request.resource.data.id == resetId;
-      allow update: if false;
+      allow update: if isValidRequestId(resetId)
+        && !('companyId' in resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['companyId'])
+        && isOptionalValidCompanyId(request.resource.data);
       allow delete: if isValidRequestId(resetId);
     }
 

@@ -6,6 +6,7 @@ import {
   persistentMultipleTabManager,
   collection,
   doc,
+  getDoc,
   query,
   orderBy,
   limit,
@@ -74,6 +75,7 @@ import {
   calculateSubscriptionExpiry,
   normalizeLegacyOwnerUsers,
 } from './utils/company';
+import { isSingleDeviceRestrictedRole } from './utils/device';
 import { getCollectionCategory } from './utils/collections';
 import {
   activationPriceToIqd,
@@ -576,14 +578,92 @@ export async function updateUserActiveStatusInFirebase(
 ): Promise<void> {
   if (!userId || userId === 'all' || userId === 'board') return;
   try {
-    await updateDoc(doc(db, USERS_COLLECTION, userId), {
+    const patch: Record<string, unknown> = {
       isActive,
       disabledAt: isActive ? null : new Date().toISOString(),
       disabledBy: isActive ? '' : actorName || 'المدير',
-    });
+    };
+    if (!isActive) {
+      patch.activeSessionId = null;
+      patch.activeDeviceId = null;
+      patch.activeDeviceLabel = '';
+      patch.activeSessionAt = null;
+    }
+    await updateDoc(doc(db, USERS_COLLECTION, userId), patch);
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `${USERS_COLLECTION}/${userId}`);
     throw error;
+  }
+}
+
+export async function claimDeviceSessionInFirebase(params: {
+  userId: string;
+  role: UserRole;
+  deviceId: string;
+  deviceLabel: string;
+  sessionId: string;
+}): Promise<{ ok: true; sessionId: string | null } | { ok: false; deviceLabel: string }> {
+  // Owner, manager, and supervisor are exempt from single-device restriction
+  if (!isSingleDeviceRestrictedRole(params.role)) {
+    return { ok: true, sessionId: null };
+  }
+  const userRef = doc(db, USERS_COLLECTION, params.userId);
+  const nowIso = new Date().toISOString();
+  return await runTransaction(db, async (tx) => {
+    const snap = await tx.get(userRef);
+    if (!snap.exists()) {
+      return { ok: true as const, sessionId: params.sessionId };
+    }
+    const data = snap.data() as Partial<User>;
+    const existingSession = (data.activeSessionId ?? '').trim();
+    const existingDevice = (data.activeDeviceId ?? '').trim();
+    if (existingSession && existingDevice && existingDevice !== params.deviceId) {
+      return {
+        ok: false as const,
+        deviceLabel: (data.activeDeviceLabel || '').trim() || 'جهاز آخر',
+      };
+    }
+    tx.update(userRef, {
+      activeSessionId: params.sessionId,
+      activeDeviceId: params.deviceId,
+      activeDeviceLabel: params.deviceLabel,
+      activeSessionAt: nowIso,
+    });
+    return { ok: true as const, sessionId: params.sessionId };
+  });
+}
+
+export async function releaseDeviceSessionInFirebase(params: {
+  userId: string;
+  deviceId?: string;
+  sessionId?: string | null;
+  force?: boolean;
+}): Promise<void> {
+  if (!params.userId) return;
+  const userRef = doc(db, USERS_COLLECTION, params.userId);
+  try {
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(userRef);
+      if (!snap.exists()) return;
+      const data = snap.data() as Partial<User>;
+      const existingDevice = (data.activeDeviceId ?? '').trim();
+      const existingSession = (data.activeSessionId ?? '').trim();
+      if (
+        params.force ||
+        !existingDevice ||
+        existingDevice === (params.deviceId ?? '').trim() ||
+        (params.sessionId && existingSession === params.sessionId.trim())
+      ) {
+        tx.update(userRef, {
+          activeSessionId: null,
+          activeDeviceId: null,
+          activeDeviceLabel: '',
+          activeSessionAt: null,
+        });
+      }
+    });
+  } catch (error) {
+    console.warn('Could not release device session:', error);
   }
 }
 
@@ -5494,6 +5574,7 @@ export async function createCompanyWithManagerInFirebase(params: {
   managerPassword: string;
   managerPhone: string;
   subscriptionPlan: SubscriptionPlanId;
+  maxEmployees?: number | null;
   createdBy: string;
 }): Promise<{ company: CompanyRecord; manager: User }> {
   const now = new Date();
@@ -5508,6 +5589,10 @@ export async function createCompanyWithManagerInFirebase(params: {
   const cleanPassword = params.managerPassword.trim().slice(0, 120);
   const cleanPhone = params.managerPhone.trim().slice(0, 40);
   const expiresAt = calculateSubscriptionExpiry(params.subscriptionPlan, now);
+  const cleanMaxEmployees =
+    typeof params.maxEmployees === 'number' && Number.isFinite(params.maxEmployees) && params.maxEmployees > 0
+      ? Math.min(10000, Math.floor(params.maxEmployees))
+      : null;
 
   const company: CompanyRecord = {
     id: companyId,
@@ -5518,6 +5603,7 @@ export async function createCompanyWithManagerInFirebase(params: {
     subscriptionStartedAt: nowIso,
     subscriptionExpiresAt: expiresAt,
     isActive: true,
+    maxEmployees: cleanMaxEmployees,
     createdAt: nowIso,
     updatedAt: nowIso,
     createdBy: params.createdBy.trim().slice(0, 120),
@@ -5586,6 +5672,27 @@ export async function updateCompanyNameInFirebase(params: {
       batch.update(doc(db, USERS_COLLECTION, params.managerId), { companyName: cleanName });
     }
     await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `${COMPANIES_COLLECTION}/${cleanId}`);
+    throw error;
+  }
+}
+
+export async function updateCompanyMaxEmployeesInFirebase(params: {
+  companyId: string;
+  maxEmployees: number | null;
+}): Promise<void> {
+  const cleanId = params.companyId.trim();
+  if (!cleanId) return;
+  const cleanMax =
+    typeof params.maxEmployees === 'number' && Number.isFinite(params.maxEmployees) && params.maxEmployees > 0
+      ? Math.min(10000, Math.floor(params.maxEmployees))
+      : null;
+  try {
+    await updateDoc(doc(db, COMPANIES_COLLECTION, cleanId), {
+      maxEmployees: cleanMax,
+      updatedAt: new Date().toISOString(),
+    });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `${COMPANIES_COLLECTION}/${cleanId}`);
     throw error;
@@ -5746,6 +5853,30 @@ export async function assignLegacyDataToCompanyInFirebase(params: {
       }
     } catch (err) {
       console.warn(`Legacy migration skipped for ${colName}:`, err);
+    }
+  }
+
+  // 3) Copy legacy un-scoped settings documents into the target company namespace
+  const settingBases = [
+    WHATSAPP_TEMPLATE_DOC_ID,
+    FOLLOW_UP_WHATSAPP_TEMPLATE_DOC_ID,
+    DEDUCTION_SETTINGS_DOC_ID,
+    ACTIVATION_SETTINGS_DOC_ID,
+    CARD_ORDER_SETTINGS_DOC_ID,
+    COLLECTION_CYCLES_DOC_ID,
+  ];
+  for (const base of settingBases) {
+    try {
+      const legacySnap = await getDoc(doc(db, SETTINGS_COLLECTION, base));
+      if (!legacySnap.exists()) continue;
+      const scopedRef = doc(db, SETTINGS_COLLECTION, scopedSettingsDocId(base, cleanId));
+      const scopedSnap = await getDoc(scopedRef);
+      if (!scopedSnap.exists()) {
+        await setDoc(scopedRef, legacySnap.data(), { merge: true });
+        recordsMoved += 1;
+      }
+    } catch (err) {
+      console.warn(`Legacy settings copy skipped for ${base}:`, err);
     }
   }
 

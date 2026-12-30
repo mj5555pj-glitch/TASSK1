@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { User } from '../types';
-import { Wifi, Lock, User as UserIcon, ArrowLeft, Clock, PhoneCall, Calendar, ShieldAlert, Ban } from 'lucide-react';
+import { Wifi, Lock, User as UserIcon, ArrowLeft, Clock, PhoneCall, Calendar, ShieldAlert, Ban, Smartphone } from 'lucide-react';
 import { DEFAULT_USERS } from '../utils/storage';
 import { isAccountActive } from '../utils/permissions';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -9,13 +9,15 @@ import { AppTheme } from '../utils/theme';
 
 interface Props {
   users: User[];
-  onLogin: (user: User) => void;
+  onLogin: (user: User) => Promise<string | null> | string | null | void;
   theme: AppTheme;
   onToggleTheme: () => void;
   initialShowDisabled?: boolean;
   onClearDisabledNotice?: () => void;
   credentialsChangedNotice?: boolean;
   onClearCredentialsNotice?: () => void;
+  sessionRevokedNotice?: boolean;
+  onClearSessionRevokedNotice?: () => void;
 }
 
 // Convert Eastern Arabic & Persian numerals (٠-٩) to standard ASCII (0-9)
@@ -33,10 +35,13 @@ export const LoginScreen: React.FC<Props> = ({
   onClearDisabledNotice,
   credentialsChangedNotice = false,
   onClearCredentialsNotice,
+  sessionRevokedNotice = false,
+  onClearSessionRevokedNotice,
 }) => {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [isLoggingIn, setIsLoggingIn] = useState(false);
   const [disabledAccount, setDisabledAccount] = useState<User | null>(null);
 
   // Pool of all users: use Firestore users; only add DEFAULT_USERS fallback if no owner or manager exists
@@ -52,8 +57,9 @@ export const LoginScreen: React.FC<Props> = ({
     });
   }
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isLoggingIn) return;
     setError(null);
 
     const rawUser = normalizeDigits(username.trim().toLowerCase());
@@ -115,10 +121,26 @@ export const LoginScreen: React.FC<Props> = ({
       return;
     }
 
-    // Log the user in
+    // Log the user in (await single-device session verification when applicable)
     setDisabledAccount(null);
     onClearCredentialsNotice?.();
-    onLogin(found);
+    onClearSessionRevokedNotice?.();
+    try {
+      setIsLoggingIn(true);
+      const loginError = await onLogin(found);
+      if (typeof loginError === 'string' && loginError.trim()) {
+        setError(loginError.trim());
+      }
+    } catch (err) {
+      console.error('Login error:', err);
+      setError(
+        err instanceof Error && err.message
+          ? err.message
+          : 'تعذر إتمام تسجيل الدخول، يرجى المحاولة مرة أخرى.'
+      );
+    } finally {
+      setIsLoggingIn(false);
+    }
   };
 
   return (
@@ -182,6 +204,13 @@ export const LoginScreen: React.FC<Props> = ({
               </div>
             )}
 
+            {sessionRevokedNotice && !credentialsChangedNotice && !error && (
+              <div className="p-3 bg-sky-50 dark:bg-sky-500/10 border border-sky-200 dark:border-sky-500/25 rounded-xl text-xs text-sky-800 dark:text-sky-300 font-semibold flex items-start gap-2">
+                <Smartphone className="w-4 h-4 shrink-0 text-sky-600 dark:text-sky-400 mt-0.5" />
+                <span>تم إنهاء جلسة هذا الجهاز أو فك ارتباطه — يرجى تسجيل الدخول مرة أخرى.</span>
+              </div>
+            )}
+
             {error && (
               <div className="p-3 bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/20 rounded-xl text-xs text-rose-700 dark:text-rose-300 font-medium flex items-start gap-2">
                 <ShieldAlert className="w-4 h-4 shrink-0 text-rose-600 dark:text-rose-400 mt-0.5" />
@@ -231,10 +260,11 @@ export const LoginScreen: React.FC<Props> = ({
 
             <button
               type="submit"
-              className="w-full mt-2 flex items-center justify-center gap-2 py-3 px-4 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 active:from-blue-700 active:to-indigo-700 text-white font-bold text-sm rounded-xl transition-all shadow-lg shadow-blue-600/25"
+              disabled={isLoggingIn}
+              className="w-full mt-2 flex items-center justify-center gap-2 py-3 px-4 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 active:from-blue-700 active:to-indigo-700 text-white font-bold text-sm rounded-xl transition-all shadow-lg shadow-blue-600/25 disabled:opacity-60 cursor-pointer"
             >
-              <span>تسجيل الدخول</span>
-              <ArrowLeft className="w-4 h-4" />
+              <span>{isLoggingIn ? 'جاري التحقق من الحساب...' : 'تسجيل الدخول'}</span>
+              {!isLoggingIn && <ArrowLeft className="w-4 h-4" />}
             </button>
           </form>
         </div>
